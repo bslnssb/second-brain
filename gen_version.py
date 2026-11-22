@@ -4,7 +4,9 @@
 PyInstaller 的 EXE(version=...) 吃这个文件，打出来的 exe 在
 「属性 → 详细信息」里就能看到版本号和描述，用户不用靠文件名猜是 v6.5 还是 v0.8。
 """
+import os
 import sys
+import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -21,7 +23,8 @@ def vs(s):
 
 def main():
     v = vs(brain.APP_VERSION)
-    build = brain.BUILD_DATE or '2026-01-01'
+    # 构建日期以打包当天为准，不再读 brain.py 里那个容易忘改的常量。
+    build = os.environ.get('MEMEX_BUILD_DATE') or time.strftime('%Y-%m-%d')
     num = (v[0], v[1], v[2], 0)
     vstr = '%d.%d.%d' % (v[0], v[1], v[2])
     txt = '''# 自动生成，别手改。由 gen_version.py 从 brain.APP_VERSION 读取。

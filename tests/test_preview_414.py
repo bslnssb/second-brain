@@ -122,6 +122,14 @@ class Preview414(unittest.TestCase):
         self.assertLessEqual(peak, brain.PREVIEW_RENDER_LIMIT)
         self.assertEqual(0, active)
 
+    def test_queue_budget_matches_frontend_watchdog(self):
+        """前端 30s/45s 转失败卡；后端排队预算不能再是 90+45，否则白占 HTTP 线程。"""
+        self.assertEqual(45.0, brain.preview_timeout_for(os.path.join(self.tmp, 'a.docx')))
+        self.assertEqual(30.0, brain.preview_timeout_for(os.path.join(self.tmp, 'a.pdf')))
+        self.assertEqual(30.0, brain.preview_timeout_for(os.path.join(self.tmp, 'a.png')))
+        src = brain.make_thumb_gated.__code__.co_consts
+        self.assertTrue(any('轮到它时已经超过预算' in str(c) for c in src))
+
     def test_fail_log_keeps_history_and_retry_result(self):
         pid = 'pv-log000001'
         brain._preview_note(pid, 'D:/x/a.pdf', 0, 'PDF_OPEN', '暂时打不开', False, 15, dur_ms=120)

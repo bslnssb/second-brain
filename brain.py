@@ -116,7 +116,29 @@ from pathlib import Path
 
 APP_VERSION = 'v0.9.57'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
-BUILD_DATE = '2026-11-22'
+def _build_date_from_exe(exe=None):
+    """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
+
+    以前 BUILD_DATE 是手改常量，实际构建 11-22 了属性里还写着 11-09。
+    源码运行时 sys.executable 是 python.exe，读不到就回落常量。
+    环境变量 MEMEX_BUILD_DATE 留给可复现构建 / 测试覆盖。
+    """
+    env = (os.environ.get('MEMEX_BUILD_DATE') or '').strip()
+    if env:
+        return env
+    try:
+        import win32api
+        s = win32api.GetFileVersionInfo(
+            exe or sys.executable, r'\StringFileInfo\080404B0\Comments') or ''
+        s = str(s).strip()
+        if s.lower().startswith('build '):
+            return s[6:].strip()
+    except Exception:
+        pass
+    return ''
+
+
+BUILD_DATE = _build_date_from_exe() or '2026-11-22'
 
 PY_VER = sys.version.split()[0]
 
@@ -13131,7 +13153,10 @@ except Exception:
     PREVIEW_RENDER_LIMIT = 2
 PREVIEW_RENDER_SEM = threading.BoundedSemaphore(PREVIEW_RENDER_LIMIT)
 PREVIEW_RENDER_STATS = {'active': 0, 'peak': 0}
-PREVIEW_FLIGHT_TIMEOUT = 90
+# 前端在 panels.tsx 里 30s（PDF/图片）/45s（Office）就转失败卡。
+# 后端排队必须用同一套预算，否则客户端早就放弃了，HTTP 线程还在这里等 90+45 秒。
+PREVIEW_TIMEOUT = 30.0
+PREVIEW_TIMEOUT_OFFICE = 45.0
 THUMB_FLIGHT_LOCKS = {}
 PREVIEW_FAIL_LOG = []
 PREVIEW_FAIL_LIMIT = 40
@@ -13308,17 +13333,24 @@ def _preview_flight_lock(path, page, max_w, max_h, q, hv):
         return lock
 
 
+def preview_timeout_for(path):
+    """排队预算：和后端前端看门狗同源，Office 45s，PDF/图片 30s。"""
+    return PREVIEW_TIMEOUT_OFFICE if doc_render.is_office(path) else PREVIEW_TIMEOUT
+
+
 class _PreviewRenderSlot:
     """PDF/Office 页图全局并发闸门。超时返回 False，由调用方记 TIMEOUT。"""
 
-    def __init__(self, path):
+    def __init__(self, path, timeout=None):
         ext = os.path.splitext(str(path or ''))[1].lower()
         self.heavy = ext == '.pdf' or doc_render.is_office(path)
+        self.timeout = max(0.1, float(timeout)) if timeout is not None \
+            else preview_timeout_for(path)
         self.got = True
 
     def __enter__(self):
         if self.heavy:
-            self.got = PREVIEW_RENDER_SEM.acquire(timeout=45)
+            self.got = PREVIEW_RENDER_SEM.acquire(timeout=self.timeout)
             if self.got:
                 with PREVIEW_LOCK:
                     PREVIEW_RENDER_STATS['active'] += 1
@@ -13334,22 +13366,30 @@ class _PreviewRenderSlot:
         return False
 
 
-def preview_render_slot(path):
-    return _PreviewRenderSlot(path)
+def preview_render_slot(path, timeout=None):
+    return _PreviewRenderSlot(path, timeout=timeout)
 
 
 def make_thumb_gated(path, max_w=320, max_h=400, page=0, q='', hv='', force=False, pid=''):
     """API 唯一入口：single-flight + PDF/Office 并发闸门，再走 make_thumb()。"""
     t0 = time.monotonic()
+    budget = preview_timeout_for(path)
+    deadline = t0 + budget
     lock = _preview_flight_lock(path, page, max_w, max_h, q, hv)
-    got = lock.acquire(timeout=PREVIEW_FLIGHT_TIMEOUT)
+    got = lock.acquire(timeout=budget)
     if not got:
         _preview_note(pid, path, page, 'TIMEOUT', '预览排队超时，前面的预览还没渲染完',
                       False, PREVIEW_TTL_TRANSIENT,
                       dur_ms=int((time.monotonic() - t0) * 1000))
         return None
     try:
-        with preview_render_slot(path) as ok:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            _preview_note(pid, path, page, 'TIMEOUT', '预览排队超时，轮到它时已经超过预算',
+                          False, PREVIEW_TTL_TRANSIENT,
+                          dur_ms=int((time.monotonic() - t0) * 1000))
+            return None
+        with preview_render_slot(path, timeout=remaining) as ok:
             if not ok:
                 _preview_note(pid, path, page, 'TIMEOUT',
                               '预览引擎正忙（并发上限 %d），排队超时' % PREVIEW_RENDER_LIMIT,
@@ -23950,6 +23990,8 @@ def make_server(port=8765):
                 # 官方地址也从这里发：前端只负责显示，改地址得动这个文件（跟着 exe 编译）。
 
                 body = json.dumps({'app': 'second-brain', 'ver': APP_VERSION,
+
+                                   'build_date': BUILD_DATE,
 
                                    'dir': str(app_dir()),
 

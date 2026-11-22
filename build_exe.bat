@@ -22,11 +22,11 @@ py -3.12 -m PyInstaller --noconfirm --clean second-brain-core.spec || goto :fail
 echo.
 echo 打包完成，产物在 dist 目录。
 echo 注意：dist 里只放 exe 和 _internal，别把 brain.db / scope.json 拷进去。
-pause
+if not "%SB_NO_PAUSE%"=="1" pause
 exit /b 0
 
 :fail
 echo.
 echo [!] 打包失败，看上面的报错。
-pause
+if not "%SB_NO_PAUSE%"=="1" pause
 exit /b 2
