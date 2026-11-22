@@ -14184,6 +14184,12 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False, pid
             # 第 387 项：Office 的「转不出来」统一由 doc_render 管冷却（60s，且每次
             # 都会换干净实例重试）。这里**不许**再写 THUMB_FAIL —— 那张表是 300s，
             # 会把排队 / 偶发 RPC 失败的文件按住 5 分钟，用户看到「图一直不出来」。
+            # 第 416 项：但失败原因要落诊断，前端才能说清是「导不出」还是「引擎忙」。
+            _f = doc_render.failure_for(path)
+            if _f:
+                _preview_note(pid, path, _page0, _f.get('code'), _f.get('reason'),
+                              _f.get('permanent'), _f.get('ttl'),
+                              dur_ms=int((time.monotonic() - _t0) * 1000))
             return None
 
         path = _pdf

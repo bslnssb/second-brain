@@ -4409,9 +4409,11 @@ export function Preview({
   const previewFailText = (d: PreviewDiag | null): string => {
     const code = d?.code || ''
     if (code === 'PREVIEW_MISSING') return t('preview_fail_missing')
-    if (isOfficePage) return t('preview_fail_office')
     if (code === 'ENCRYPTED') return t('preview_fail_encrypted')
     if (code === 'TIMEOUT' || code === 'OUT_OF_MEMORY') return t('preview_fail_timeout')
+    if (code === 'OFFICE_EXPORT') return t('preview_fail_office_export')
+    if (code === 'OFFICE_ENGINE') return t('preview_fail_office_engine')
+    if (isOfficePage) return t('preview_fail_office')
     if (code === 'PDF_OPEN') return t('preview_fail_pdf_open')
     if (code === 'PDF_RENDER') return t('preview_fail_pdf_render')
     if (isPdf) return t('preview_fail_pdf_render')

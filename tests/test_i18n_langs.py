@@ -83,7 +83,8 @@ class TestI18n(unittest.TestCase):
         # 920：再补「文件已被移动/删除」一种可读原因
         # 930：第 414 项预览诊断列表 + 并发上限，共 +10 键
         # 933：第 415 项行高设置旁实时示例，共 +3 键
-        self.assertEqual(933, len(self.D['ZH']))
+        # 935：第 416 项 Office 导出失败 / 引擎忙两种可读原因，共 +2 键
+        self.assertEqual(935, len(self.D['ZH']))
         for n in ('EN', 'ES', 'PT', 'HI'):
             self.assertEqual(len(self.D['ZH']), len(self.D[n]), n)
 

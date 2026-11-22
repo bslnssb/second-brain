@@ -112,6 +112,35 @@ describe('Preview 详情面板的预览（第 312 项）', () => {
     }
   })
 
+  it('第 416 项：Office 导出失败要说「导不出来」，不能只说排版失败', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', vi.fn(async () => ({
+        ok: true, status: 200,
+        json: async () => ({
+          ok: true,
+          diag: {
+            pid: 'pv-office-export', at: 1, name: '大文档.docx', page: 1,
+            code: 'OFFICE_EXPORT', reason: 'Open.ExportAsFixedFormat',
+            permanent: false, ttl: 300, status: 'failed', dur_ms: 25000,
+            attempts: 1, retry_status: 'failed',
+          },
+        }),
+      })))
+      const { container } = draw('D:\\doc\\大文档.docx', 'docx')
+      for (let i = 0; i < 32; i++) {
+        const im = container.querySelector('img') as HTMLImageElement | null
+        if (im) fireEvent.error(im)
+        act(() => { vi.advanceTimersByTime(3000) })
+      }
+      await act(async () => { await Promise.resolve() })
+      expect(container.textContent).toContain(t('preview_fail_office_export'))
+      expect(container.textContent).not.toContain(t('preview_fail_office'))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('第 388 项：页数要轮询 —— 头一份先出图，页数稍后才记下', async () => {
     // 第一次 pdfmeta 回 0（还在转），第二次才有 180 —— 翻页器必须自己等到它
     let n = 0

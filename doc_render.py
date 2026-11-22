@@ -87,6 +87,7 @@ _ENQ = {}               # key -> 入队时间（第 394 项：稳 350ms 才开�
 _LOCK = threading.Lock()
 _WORKER = None
 _CO_INIT = threading.local()
+_REAP_LAST = 0.0        # 上次扫孤儿自动化实例的时间
 
 
 def _norm(path):
@@ -108,6 +109,44 @@ def _fail_cool(key):
         return False
     cool = f[2] if len(f) > 2 else FAIL_COOLDOWN
     return time.time() - f[0] < cool
+
+
+def failure_for(path):
+    """把 doc_render 的原始报错翻译成前端可读的失败码。
+
+    第 416 项：以前 Office 转不出来只返回 None，`/api/preview_diag` 里一片空白，
+    用户只能看到「没能生成页图」。现在把原因分成：
+      OFFICE_EXPORT   文档内容导不出（WPS 在真实大文件上会卡在 ExportAsFixedFormat）
+      OFFICE_ENGINE   WPS 被占用/没响应，或 RPC 掉了
+      TIMEOUT         转换超过 25 秒
+      ENCRYPTED       受保护/加密、页数异常
+      OFFICE_CONVERT  其它转换错误
+    """
+    if not path:
+        return None
+    key = _norm(path)
+    f = _FAILED.get(key)
+    if not f or not _fail_cool(key):
+        return None
+    reason = str(f[1] if len(f) > 1 else '')
+    low = reason.lower()
+    ttl = float(f[2] if len(f) > 2 else FAIL_COOLDOWN)
+    permanent = False
+    if '受保护' in reason or '加密' in reason:
+        code, permanent = 'ENCRYPTED', True
+    elif '页数异常' in reason:
+        code, permanent = 'PREVIEW_FORMAT', True
+    elif '超时' in reason or 'timeout' in low:
+        code = 'TIMEOUT'
+    elif ('没有可用的' in reason or 'rpc' in low or '远程过程调用' in reason
+          or '消息筛选器' in reason or '应用程序正在使用中' in reason):
+        code = 'OFFICE_ENGINE'
+    elif 'exportasfixedformat' in low or '导出' in reason:
+        code = 'OFFICE_EXPORT'
+    else:
+        code = 'OFFICE_CONVERT'
+    return {'code': code, 'reason': reason[:160], 'permanent': permanent,
+            'ttl': ttl, 'at': float(f[0] if len(f) > 0 else time.time())}
 
 
 def _lower_priority(pids):
@@ -151,6 +190,78 @@ def _engine_procs(kind):
     pids = set(ent.get('pids') or ())
     pids |= _engine_pids(since) if since else set()
     return pids
+
+
+def _orphan_engine_pids(procs, now=None, min_age=20.0):
+    """找出「父进程已经没了」的 WPS/Office 自动化实例。
+
+    WPS 的 `/Automation -Embedding` 进程在转换崩溃后会留下来；它们没有窗口，
+    却会把同类的 COM 新建实例一直拒掉（实测 PPT 报「消息筛选器显示应用程序正在使用中」）。
+    只认同时满足三条的：引擎进程、命令行里带 Automation/Embedding、父进程已退出。
+    父进程还活着的一律不碰，避免误杀用户正在用的 WPS 或别的自动化调用方。
+    """
+    now = time.time() if now is None else float(now)
+    rows = []
+    for p in procs:
+        try:
+            pid = int(p.get('pid') or 0)
+            ppid = int(p.get('ppid') or 0)
+            name = str(p.get('name') or '').lower()
+            born = float(p.get('create_time') or 0)
+            cmd = ' '.join(p.get('cmdline') or ()).lower()
+        except Exception:                    # noqa: BLE001
+            continue
+        if not pid or pid == os.getpid() or name not in ENGINE_EXES:
+            continue
+        if 'automation' not in cmd and 'embedding' not in cmd:
+            continue
+        if now - born < min_age:
+            continue
+        rows.append((pid, ppid))
+    # 还要把「父进程不是自己、且不在当前进程表里」的才算孤儿；父进程是 0/4 的
+    # 是系统进程，不算（宁可放过，不能误杀）。
+    all_pids = {int(p.get('pid') or 0) for p in procs}
+    return sorted(pid for pid, ppid in rows
+                  if ppid not in all_pids and ppid not in (0, 4))
+
+
+def reap_orphan_engines(min_age=20.0, every=30.0):
+    """回收父进程已死的 WPS/Office 自动化实例；30 秒内不重复扫。
+
+    第 416 项：之前 PPT 预览被无窗口 `wpp.exe /Automation -Embedding` 拒绝，
+    重启应用也不会好，因为它们是上一个进程留下的。这里在每次拿引擎前轻量扫一遍。
+    """
+    global _REAP_LAST
+    now = time.time()
+    if now - _REAP_LAST < every:
+        return []
+    _REAP_LAST = now
+    try:
+        import psutil
+        procs = []
+        for p in psutil.process_iter(['pid', 'name', 'ppid', 'create_time', 'cmdline']):
+            try:
+                procs.append(p.info)
+            except Exception:                # noqa: BLE001
+                continue
+        pids = _orphan_engine_pids(procs, now=now, min_age=min_age)
+    except Exception:                        # noqa: BLE001
+        return []
+    killed = []
+    for pid in pids:
+        try:
+            subprocess.run(['taskkill', '/PID', str(pid), '/T', '/F'],
+                           stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                           creationflags=0x08000000, timeout=10)
+            killed.append(pid)
+        except Exception:                    # noqa: BLE001
+            pass
+    if killed:
+        try:
+            print('[i] 回收孤儿 Office/WPS 自动化实例：%s' % killed, flush=True)
+        except Exception:                    # noqa: BLE001
+            pass
+    return killed
 
 
 def _engine_pids(since=None):
@@ -513,6 +624,9 @@ def _app_for(kind):
     if ent:
         ent['last'] = time.time()
         return ent['app']
+    # 第 416 项：先清父进程已死的 WPS/Office 自动化实例，否则同类的 DispatchEx
+    # 会被它们一直拒绝（PPT 上实测「消息筛选器显示应用程序正在使用中」）。
+    reap_orphan_engines()
     import win32com.client as client
     for prog in PROGIDS[kind]:
         try:
