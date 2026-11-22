@@ -13,6 +13,9 @@ import {
   getSettings,
   getStats,
   getTimeline,
+  getPreviewDiag,
+  clearPreviewCache,
+  type PreviewDiag,
   saveSettings,
   setAutostart,
   getDiagnose,
@@ -933,6 +936,8 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   const netRef = useRef<HTMLInputElement | null>(null)
   const [exclIn, setExclIn] = useState('')
   const [saving, setSaving] = useState(false)
+  const [cacheBusy, setCacheBusy] = useState(false)
+  const [cacheMsg, setCacheMsg] = useState('')
   const [scopeMsg, setScopeMsg] = useState<{ ok: boolean; text: string } | null>(null)
   // 第 294 项（E）：保存只写 scope.json，索引本身不会动；这里做「保存后一键按新范围更新」，
   // 免得用户看到「已保存」却不知道要再去维护区点一次，也免得以为加进去就能搜到。
@@ -1311,6 +1316,27 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                       <span className="ml-1 text-[11px] opacity-60">{o.v}px</span>
                     </button>
                   ))}
+                </div>
+              </Row>
+              {/* 第 413 项：失败记录/预览图一键清。以前只能靠重启或等 5 分钟冷却，
+                  用户遇到一次空白就以为「永远坏了」。 */}
+              <Row title={t('preview_cache_title')} tip={t('preview_cache_tip')}>
+                <div className="flex flex-col items-end gap-1.5">
+                  <button
+                    type="button"
+                    disabled={cacheBusy}
+                    onClick={() => {
+                      setCacheBusy(true)
+                      clearPreviewCache()
+                        .then((r) => setCacheMsg(t('preview_cache_ok').replace('{n}', String(r.files))))
+                        .catch(() => setCacheMsg(t('preview_cache_fail')))
+                        .finally(() => setCacheBusy(false))
+                    }}
+                    className="rounded-md border border-line bg-card px-3 py-1.5 text-[12.5px] text-ink hover:border-accent/60 disabled:opacity-50"
+                  >
+                    {cacheBusy ? t('preview_cache_clearing') : t('preview_cache_btn')}
+                  </button>
+                  {cacheMsg && <span className="text-[11px] text-sub">{cacheMsg}</span>}
                 </div>
               </Row>
               {careBlock}
@@ -4076,6 +4102,11 @@ function Marked({ text }: { text: string }) {
 
 /* --------------------------------- 详情面板 -------------------------------- */
 
+/** 第 413 项：每个预览请求一个短诊断编号，失败卡能把它交给后端换回错误码/原因。 */
+function newPreviewId(): string {
+  return `pv-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 6)}`
+}
+
 export function Preview({
   row,
   q = '',
@@ -4194,6 +4225,8 @@ export function Preview({
     (isPdf && (ocrN > 0 || hitPg)
       ? `&hv=${(hitPg ? 'h' + hitPg : 'o')}-${ocrN}`
       : '') +
+    /* 第 413 项：每个预览源一个诊断编号；失败卡拿它去 /api/preview_diag 查可读原因。 */
+    `&pid=${encodeURIComponent(pgPid)}` +
     /* 重试用：只用来打破浏览器对 204 的缓存，让同一个地址能真的重发；
        第 412 项：force=1 还要绕过后端 5 分钟失败负缓存，否则重新加载永远 204 */
     (pgTry ? `&t=${pgTry}&force=1` : '')
@@ -4205,12 +4238,20 @@ export function Preview({
   const isOfficePage = isPdf && thumbExt !== 'pdf'
   const [pgTry, setPgTry] = useState(0)
   const [thmbOk, setThmbOk] = useState(false)
+  /* 第 413 项：同一份文件/同一页重试时复用同一个诊断编号；换文件或翻页才换新的。 */
+  const [pgPid, setPgPid] = useState(() => newPreviewId())
+  const [failInfo, setFailInfo] = useState<PreviewDiag | null>(null)
+  const [diagCopied, setDiagCopied] = useState(false)
   const retryTimer = useRef<number | null>(null)
   /* 第 390 项：「已经自动跳到命中页」只跳一次 —— 用户自己翻走之后不许再拽回来 */
   const jumpedHit = useRef(false)
   useEffect(() => {
     setPgTry(0)
     setThmbOk(false)
+    setThumbBad(false)
+    setPgPid(newPreviewId())
+    setFailInfo(null)
+    setDiagCopied(false)
     if (retryTimer.current) window.clearTimeout(retryTimer.current)
     retryTimer.current = null
   }, [row.p, page])
@@ -4220,6 +4261,40 @@ export function Preview({
     },
     [],
   )
+
+  /* 第 413 项：失败后拿诊断编号换可读原因。网络失败不能把失败卡本身弄没。 */
+  const loadPreviewDiag = () => {
+    if (!pgPid) return
+    getPreviewDiag(pgPid)
+      .then((r) => { if (r.diag) setFailInfo(r.diag) })
+      .catch(() => {})
+  }
+
+  /* 第 413 项：不能永远停在「正在加载」。PDF/图片 30 秒、Office 90 秒没出图就转失败卡，
+     用户至少能用「重试 / 打开原件 / 复制诊断编号」，而不是对着空白等。 */
+  useEffect(() => {
+    if (!canThumb || thmbOk || thumbBad) return
+    const ms = isOfficePage ? 90000 : 30000
+    const tm = window.setTimeout(() => {
+      setThumbBad(true)
+      loadPreviewDiag()
+    }, ms)
+    return () => window.clearTimeout(tm)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [canThumb, row.p, page, pgTry, thmbOk, thumbBad, isOfficePage, pgPid])
+  const previewFailText = (d: PreviewDiag | null): string => {
+    const code = d?.code || ''
+    if (code === 'PREVIEW_MISSING') return t('preview_fail_missing')
+    if (isOfficePage) return t('preview_fail_office')
+    if (code === 'ENCRYPTED') return t('preview_fail_encrypted')
+    if (code === 'TIMEOUT' || code === 'OUT_OF_MEMORY') return t('preview_fail_timeout')
+    if (code === 'PDF_OPEN') return t('preview_fail_pdf_open')
+    if (code === 'PDF_RENDER') return t('preview_fail_pdf_render')
+    if (isPdf) return t('preview_fail_pdf_render')
+    if (code === 'PREVIEW_FORMAT' || code === 'IMAGE_DECODE') return t('preview_fail_image')
+    return t('preview_fail_generic')
+  }
+
   const zoomRef = useRef<HTMLDivElement | null>(null)
   /* 第 332 项：← → 的语义改成「先在当前文件里翻页，翻到头才换文件」。
      用户原话：「点击→他会跳转到下一个文件，而不是下一页……如果最后一页也看完了→
@@ -4499,24 +4574,34 @@ export function Preview({
       {canThumb && (
         thumbBad ? (
           <div className="mb-1 grid min-h-[160px] place-items-center rounded-md bg-card px-4 py-6 text-center">
-            <div>
-              <div className="text-[12px] text-sub">
-                {isOfficePage
-                  ? '这份文档没能生成页图预览（排版转换失败或超时）'
-                  : (isPdf ? `第 ${page} 页的预览图暂时没能加载出来` : '预览图暂时没能加载出来')}
+            <div className="w-full">
+              <div className="text-[12px] font-medium leading-5 text-ink">
+                {previewFailText(failInfo)}
               </div>
-              <div className="mt-3 flex items-center justify-center gap-2">
+              <div className="mt-2 break-all font-mono text-[10px] text-sub/80">
+                {t('preview_diag_label')}: {pgPid}
+                {failInfo?.code ? ` · ${failInfo.code}` : ''}
+              </div>
+              <div className="mt-3 flex flex-wrap items-center justify-center gap-2">
                 <button
                   onClick={() => { setThmbOk(false); setThumbBad(false); setPgTry((v) => v + 1) }}
                   className="rounded-md border border-line bg-card px-3 py-1 text-[12px] text-ink hover:border-accent/60"
                 >
-                  重新加载
+                  {t('preview_retry')}
                 </button>
                 <button
                   onClick={() => onOpen()}
                   className="rounded-md bg-accent px-3 py-1 text-[12px] text-white hover:opacity-90"
                 >
-                  打开原件
+                  {t('preview_open_original')}
+                </button>
+                <button
+                  onClick={() => {
+                    if (copyText(pgPid)) setDiagCopied(true)
+                  }}
+                  className="rounded-md border border-line bg-card px-3 py-1 text-[12px] text-sub hover:border-accent/60 hover:text-ink"
+                >
+                  {diagCopied ? t('preview_diag_copied') : t('preview_copy_diag')}
                 </button>
               </div>
             </div>
@@ -4529,18 +4614,19 @@ export function Preview({
           >
             {!thmbOk && (
               <div className="grid min-h-[200px] w-full place-items-center px-4 text-center text-[12px] text-sub">
-                {isPdf ? `正在渲染第 ${page} 页…` : '正在加载预览…'}
+                {isPdf ? t('preview_loading_pdf').replace('{n}', String(page)) : t('preview_loading')}
               </div>
             )}
             <img
               src={thumbSrc(expand)}
               alt=""
               className={`${thmbOk ? 'block' : 'hidden'} ${expand ? 'max-h-[70vh]' : 'max-h-[420px]'} w-auto max-w-full object-contain`}
-              onLoad={() => { setThmbOk(true); setThumbBad(false) }}
+              onLoad={() => { setThmbOk(true); setThumbBad(false); setFailInfo(null) }}
               onError={() => {
                 /* 第 411 项：PDF 页图只要失败一次就永久隐藏，会留下一大片空白；
                    实测大图渲染本身只要 0.2 秒，多半是窗口缩放/切换时请求被中断。
-                   所以 PDF 也重试 3 次，仍失败才显示明确的错误与重试按钮。 */
+                   所以 PDF 也重试 3 次，仍失败才显示明确的错误与重试按钮。
+                   第 413 项：最后一次失败后拿 pid 查后端错误码，给出「打开失败/渲染失败/加密」而不是猜。 */
                 const cap = isOfficePage ? 30 : (isPdf ? 3 : 1)
                 if (pgTry + 1 < cap) {
                   if (retryTimer.current) window.clearTimeout(retryTimer.current)
@@ -4550,6 +4636,7 @@ export function Preview({
                   )
                 } else {
                   setThumbBad(true)
+                  loadPreviewDiag()
                 }
               }}
             />

@@ -93,10 +93,14 @@ class PreviewThumb312(unittest.TestCase):
         """
         src = _read('brain.py')
         self.assertIn("qs.get('big'", src)
-        self.assertIn('make_thumb(p, 900, 1200, page=pg0, q=hl, hv=hv, force=force)', src)
-        # 第 412 项：重试必须能绕过 5 分钟失败负缓存
+        self.assertIn('make_thumb(p, 900, 1200, page=pg0, q=hl, hv=hv, force=force, pid=pid)', src)
+        # 第 412 项：重试必须能绕过失败负缓存
         self.assertIn("qs.get('force'", src)
-        self.assertIn('fail_at and not force', src)
+        # 第 413 项：失败按临时/永久分级，且每个请求带诊断编号
+        self.assertIn("qs.get('pid'", src)
+        self.assertIn('isinstance(fail, dict)', src)
+        self.assertIn('PREVIEW_TTL_TRANSIENT', src)
+        self.assertIn('X-Preview-Code', src)
         # 第 403 项：前端要把高亮数据版本带上，否则扫描件那张「没框」的图会被浏览器缓存一整天
         self.assertIn('&hv=', _read('web/src/ui/panels.tsx'))
 

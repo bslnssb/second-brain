@@ -13102,9 +13102,116 @@ THUMB_MAX_BYTES = 500 * 1024 * 1024   # 缓存总量上限；超了按最旧删
 
 THUMB_MAX_AGE = 30 * 86400            # 30 天没被读过就删
 
-THUMB_FAIL = {}                       # 路径|尺寸 → 失败时间：解不开的文件别每次重试
+THUMB_FAIL = {}                       # 路径|尺寸 → 失败记录：解不开的文件别每次重试
 
 _THUMB_ERR = {'n': 0}                 # 第 403 项：静默失败的排查计数（只记前 50 条）
+
+# 第 413 项：预览失败分级。
+# 以前所有失败都按 300 秒冷却，一次「文件恰好被占用」的临时失败会被放大成
+# 5 分钟点不出来。现在临时错误只记 15 秒，明文加密/损坏才记 300 秒；
+# 用户主动重试始终 force 绕过。每条失败同时带诊断编号和可读原因。
+PREVIEW_TTL_TRANSIENT = 15
+PREVIEW_TTL_PERMANENT = 300
+PREVIEW_DIAG = {}                     # pid → 最近一次预览结果（最多 200 条）
+PREVIEW_DIAG_LIMIT = 200
+PREVIEW_LOCK = threading.Lock()
+
+
+def _preview_pid_ok(pid):
+    """诊断编号只收短字母数字，避免被当成任意键塞进内存表。"""
+    pid = str(pid or '')
+    return 6 <= len(pid) <= 40 and all(c.isalnum() or c in '-_' for c in pid)
+
+
+def _preview_note(pid, path, page, code, reason, permanent=False, ttl=0, ok=False):
+    """记一条预览诊断。只给本机设置页/失败卡用，不返回完整路径。"""
+    if not _preview_pid_ok(pid):
+        return
+    try:
+        try:
+            page_no = int(page or 0) + 1
+        except Exception:
+            page_no = 0
+        rec = {
+            'pid': pid,
+            'at': int(time.time()),
+            'name': os.path.basename(str(path or '')),
+            'page': page_no,
+            'code': '' if ok else str(code or 'PREVIEW_FAIL'),
+            'reason': '' if ok else str(reason or '')[:300],
+            'permanent': bool(permanent),
+            'ttl': int(ttl or 0),
+            'status': 'ok' if ok else 'failed',
+        }
+        with PREVIEW_LOCK:
+            if len(PREVIEW_DIAG) >= PREVIEW_DIAG_LIMIT and pid not in PREVIEW_DIAG:
+                PREVIEW_DIAG.pop(next(iter(PREVIEW_DIAG)))
+            PREVIEW_DIAG[pid] = rec
+    except Exception:
+        pass
+
+
+def preview_diag_get(pid):
+    with PREVIEW_LOCK:
+        rec = PREVIEW_DIAG.get(str(pid or ''))
+        return dict(rec) if rec else None
+
+
+def _preview_classify(exc, ext):
+    """异常 → (错误码, 人话原因, 是否永久)。
+
+    `Failed to load document` 实测同一文件 0.25 秒后就能打开，不能当损坏；
+    只有密码/加密、格式不识别、零页这类才按永久错误缓存。
+    """
+    msg = str(exc or '').lower()
+    ext = str(ext or '').lower()
+    if any(k in msg for k in ('password', 'encrypt', 'decrypt', '密码', '加密')):
+        return ('ENCRYPTED', '文件有密码或已加密，预览打不开；可以打开原件查看', True)
+    if isinstance(exc, (PermissionError,)):
+        return ('FILE_BUSY', '文件被其他程序占用或没有读取权限，稍后会自动恢复', False)
+    if isinstance(exc, (TimeoutError,)):
+        return ('TIMEOUT', '预览生成超时，文件可能较大或排版引擎正忙', False)
+    if isinstance(exc, MemoryError):
+        return ('OUT_OF_MEMORY', '内存不足，预览暂时生成不了', False)
+    if ext in ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff'):
+        return ('IMAGE_DECODE', '图片解码失败，预览图生成不了', True)
+    if any(k in msg for k in ('no pdf header', 'not a pdf', 'invalid pdf', '损坏', 'corrupt',
+                              'format error', 'format not recognized', 'cannot recognize',
+                              'unidentified image', 'cannot identify image', 'unsupported')):
+        return ('PREVIEW_FORMAT', '文件格式损坏或不受支持，无法生成预览', True)
+    if any(k in msg for k in ('failed to load document', 'cannot open', '无法打开',
+                              'file is locked', 'being used', '占用')):
+        if ext == '.pdf':
+            return ('PDF_OPEN', 'PDF 引擎暂时没能打开这份文件（可能正被其他程序占用）', False)
+        return ('PREVIEW_FAIL', '文件暂时打不开（可能正被其他程序占用）', False)
+    if ext == '.pdf':
+        return ('PDF_RENDER', 'PDF 这一页没能渲染出来', False)
+    if ext in ('.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', '.tif', '.tiff'):
+        return ('IMAGE_DECODE', '图片解码失败，预览图生成不了', True)
+    return ('PREVIEW_FAIL', '预览图暂时没能生成', False)
+
+
+def preview_cache_clear():
+    """清空内存 + 磁盘预览缓存。返回清理数量，供设置页给一句人话反馈。"""
+    mem = fail = files = 0
+    with THUMB_LOCK:
+        mem = len(THUMB_CACHE)
+        fail = len(THUMB_FAIL)
+        THUMB_CACHE.clear()
+        THUMB_FAIL.clear()
+    try:
+        if os.path.isdir(THUMB_DIR):
+            with os.scandir(THUMB_DIR) as it:
+                for f in it:
+                    try:
+                        if f.is_file() and (f.name.endswith('.png') or f.name.endswith('.tmp')):
+                            os.unlink(f.path)
+                            files += 1
+                    except OSError:
+                        pass
+    except OSError:
+        pass
+    return {'ok': True, 'files': files, 'memory': mem, 'failures': fail}
 
 
 
@@ -13772,7 +13879,7 @@ def _ocr_line_rects(path, page, tokens):
     return out
 
 
-def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False):
+def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False, pid=''):
 
     """图片/PDF → 缩略图 PNG 字节。失败返回 None，前端回落到系统图标。
 
@@ -13788,8 +13895,19 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False):
 
     - 视频等其它：交给前端用 /api/icon 显示系统大图标"""
 
-    if not path or not _local_only(path) or not os.path.exists(path):
+    # 第 413 项：失败时统一从这里落诊断，避免十几个 return None 各说各话。
+    _fail_code = 'PREVIEW_FAIL'
+    _fail_reason = '预览图暂时没能生成'
+    _fail_permanent = False
+    _exc_seen = None
+    try:
+        _page0 = int(page or 0)
+    except Exception:
+        _page0 = 0
 
+    if not path or not _local_only(path) or not os.path.exists(path):
+        _preview_note(pid, path, _page0, 'PREVIEW_MISSING', '文件不存在或不在允许预览的范围', True,
+                      PREVIEW_TTL_PERMANENT)
         return None
 
     try:
@@ -13816,16 +13934,23 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False):
 
         if k in THUMB_CACHE:
 
+            _preview_note(pid, path, _page0, '', '', ok=True)
+
             return THUMB_CACHE[k]
 
-        fail_at = THUMB_FAIL.get(k)
+        fail = THUMB_FAIL.get(k)
 
-        # 第 412 项：失败负缓存 5 分钟本意是防止反复重渲染卡住机器，
-        # 但「重新加载」也被挡住 → 0.06 秒回 204，用户以为按钮坏了。
+        # 第 413 项：失败记录带 TTL / 错误码 / 原因。
         # force=1 只由用户/前端重试带进来，正常请求仍然吃冷却。
-        if fail_at and not force and time.time() - fail_at < 300:
-
-            return None
+        if fail and not force:
+            if isinstance(fail, dict):
+                left = float(fail.get('ttl') or 0) - (time.time() - float(fail.get('at') or 0))
+                if left > 0:
+                    _preview_note(pid, path, _page0, fail.get('code'), fail.get('reason'),
+                                  fail.get('permanent'), fail.get('ttl'))
+                    return None
+            elif time.time() - fail < PREVIEW_TTL_PERMANENT:
+                return None
 
     # 第 326 项：磁盘缓存以前只存「首页、无高亮」—— 翻页 / 高亮图每次都要重渲染
     # （40 篇详情图压力测试里，最慢那张 2.5 秒，平均 100ms）。缓存键带上页码和高亮词后，
@@ -13846,6 +13971,9 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False):
 
             THUMB_CACHE[k] = hit
 
+            THUMB_FAIL.pop(k, None)
+
+        _preview_note(pid, path, _page0, '', '', ok=True)
         return hit
 
     ext = os.path.splitext(path)[1].lower()
@@ -13939,6 +14067,12 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False):
 
             png = box.get('png')
 
+            if png is None:
+                _fail_code = 'TIMEOUT' if th.is_alive() else 'VIDEO_DECODE'
+                _fail_reason = ('视频缩略图生成超时' if th.is_alive()
+                                else '视频解码失败，取不到预览帧')
+                _fail_permanent = False
+
         elif ext == '.pdf':
 
             import pdf_engine as pymupdf
@@ -13948,6 +14082,9 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False):
             from PIL import Image
 
             with pymupdf.open(path) as doc:
+
+                if getattr(doc, 'needs_pass', False):
+                    raise RuntimeError('encrypted pdf: password required')
 
                 if len(doc):
 
@@ -14041,15 +14178,25 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False):
 
                         png = buf.getvalue()
 
-    except Exception:
+                else:
+
+                    _fail_code = 'PDF_RENDER'
+                    _fail_reason = 'PDF 里没有可渲染的页面'
+                    _fail_permanent = True
+
+    except Exception as e:
 
         # 第 403 项排查：缩略图失败以前是全静默的（前端只看到 204），
-        # 结果「详情栏一片空白」只能靠猜。把前 50 条的 traceback 落进 debug.log。
+        # 结果「详情栏一片空白」只能靠猜。
+        # 第 413 项：不再截到 800 字符，完整 traceback 进日志；错误码/原因进诊断表。
+        _exc_seen = e
+        _fail_code, _fail_reason, _fail_permanent = _preview_classify(e, ext)
         try:
             if _THUMB_ERR['n'] < 50:
                 _THUMB_ERR['n'] += 1
                 import traceback
-                _log_file('thumb fail %s\n%s' % (path, traceback.format_exc()[:800]))
+                _log_file('thumb fail pid=%s code=%s path=%s\n%s' % (
+                    pid or '-', _fail_code, path, traceback.format_exc()))
         except Exception:
             pass
 
@@ -14067,15 +14214,17 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False):
 
             THUMB_FAIL.pop(k, None)
 
+        _preview_note(pid, path, _page0, '', '', ok=True)
+
         if use_disk:
 
             _thumb_to_disk(disk, png)
 
     else:
 
-        # 解不开就记一笔，5 分钟内别再试。视频尤其要紧：一个坏文件本来每次重渲染
-
-        # 都要白等 8 秒超时，网格里几个坏文件就能把同端口的 6 个连接全占满。
+        # 第 413 项：临时错误只记 15 秒，永久错误才记 5 分钟。
+        # 视频坏文件本来每次重渲要白等 8 秒，仍保留短冷却，避免网格把连接占满。
+        _ttl = PREVIEW_TTL_PERMANENT if _fail_permanent else PREVIEW_TTL_TRANSIENT
 
         with THUMB_LOCK:
 
@@ -14083,7 +14232,17 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False):
 
                 THUMB_FAIL.clear()
 
-            THUMB_FAIL[k] = time.time()
+            THUMB_FAIL[k] = {
+                'at': time.time(),
+                'code': _fail_code,
+                'reason': _fail_reason,
+                'ttl': _ttl,
+                'permanent': bool(_fail_permanent),
+                'pid': pid,
+            }
+
+        _preview_note(pid, path, _page0, _fail_code, _fail_reason,
+                      _fail_permanent, _ttl)
 
     return png
 
@@ -25226,6 +25385,11 @@ def make_server(port=8765):
                 # 第 412 项：重试必须能绕过 5 分钟失败负缓存，否则点「重新加载」永远 204。
                 force = (qs.get('force', ['0'])[0] or '') == '1'
 
+                # 第 413 项：每个预览请求带一个短诊断编号，失败卡可以复制它去查。
+                pid = (qs.get('pid', [''])[0] or '').strip()[:40]
+                if not _preview_pid_ok(pid):
+                    pid = ''
+
                 png = b''
 
                 pages = 0
@@ -25276,21 +25440,21 @@ def make_server(port=8765):
 
                         if xl:
 
-                            png = make_thumb(p, 1600, 2200, page=pg0, q=hl, hv=hv, force=force)
+                            png = make_thumb(p, 1600, 2200, page=pg0, q=hl, hv=hv, force=force, pid=pid)
 
                         elif big:
 
                             # 第 390 项：Office 也要传页码 + 查询词 —— 缓存里可能只有
                             # 「命中页 ±1」那一段，靠 q 才能定位/高亮到对的那一页
-                            png = make_thumb(p, 900, 1200, page=pg0, q=hl, hv=hv, force=force)
+                            png = make_thumb(p, 900, 1200, page=pg0, q=hl, hv=hv, force=force, pid=pid)
 
                         elif small:
 
-                            png = make_thumb(p, 200, 200, force=force)
+                            png = make_thumb(p, 200, 200, force=force, pid=pid)
 
                         else:
 
-                            png = make_thumb(p, page=pg0, q=hl, hv=hv, force=force)
+                            png = make_thumb(p, page=pg0, q=hl, hv=hv, force=force, pid=pid)
 
                         png = png or b''
 
@@ -25301,6 +25465,10 @@ def make_server(port=8765):
                     self.send_header('Content-Type', 'image/png')
 
                     self.send_header('Cache-Control', 'max-age=86400')
+
+                    if pid:
+                        self.send_header('X-Preview-Id', pid)
+                        self.send_header('X-Preview-Status', 'ok')
 
                     self.send_header('X-Pages', str(pages))
 
@@ -25314,9 +25482,30 @@ def make_server(port=8765):
 
                 self.send_response(204)
 
+                # 第 413 项：失败不允许被浏览器按图片地址缓存；带错误码和诊断编号，
+                # 前端拿到 204 后会再用 pid 查一次可读原因。
+                self.send_header('Cache-Control', 'no-store')
+
+                if pid:
+                    self.send_header('X-Preview-Id', pid)
+                    self.send_header('X-Preview-Status', 'failed')
+                    _rec = preview_diag_get(pid)
+                    if _rec and _rec.get('code'):
+                        self.send_header('X-Preview-Code', str(_rec.get('code')))
+
                 self.end_headers()
 
                 return
+
+            elif self.path.startswith('/api/preview_diag'):
+
+                # 第 413 项：失败卡用诊断编号换可读原因。只返回文件名，不返回完整路径。
+                qs = parse_qs(urlparse(self.path).query)
+
+                pid = (qs.get('pid', [''])[0] or '').strip()
+                d = preview_diag_get(pid)
+                body = json.dumps({'ok': bool(d), 'diag': d}, ensure_ascii=False).encode()
+                ctype = 'application/json; charset=utf-8'
 
             elif self.path.startswith('/api/app_pref'):
 
@@ -26504,6 +26693,18 @@ def make_server(port=8765):
 
                 self.wfile.write(body)
 
+                return
+
+            if self.path.startswith('/api/preview_cache'):
+
+                # 第 413 项：设置页「清空预览缓存」——失败记录 + 内存图 + 磁盘图一起清。
+                out = preview_cache_clear()
+                body = json.dumps(out, ensure_ascii=False).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(body)
                 return
 
             if self.path.startswith('/api/settings'):

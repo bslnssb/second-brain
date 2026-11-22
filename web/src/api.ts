@@ -101,7 +101,7 @@ export type Settings = {
   sb_counts?: boolean
   /** 第 386 项：详情栏默认展开（默认关 = 原来那条窄栏）；缺键同样按 false 处理 */
   dtl_expand?: boolean
-  /** 第 387 项：结果列表行高（px），设置里可选 6 / 10 / 14；缺键按 10 */
+  /** 第 387 项：结果列表行高（px），设置里可选 6 / 14 / 22；缺键按 14 */
   row_h?: number
   /** 桌面常驻悬浮球/悬浮窗开关 */
   floating_ball?: boolean
@@ -376,6 +376,28 @@ export const getTimeline = (days = 14, kind = 'all') => {
 export const getSettings = () => api<Settings>('/api/settings')
 export const saveSettings = (patch: Settings) =>
   api<{ ok: boolean }>('/api/settings', { method: 'POST', body: JSON.stringify(patch) })
+
+/** 第 413 项：预览失败诊断。失败卡复制的是 pid，这里换回可读原因。 */
+export type PreviewDiag = {
+  pid: string
+  at: number
+  name: string
+  page: number
+  code: string
+  reason: string
+  permanent: boolean
+  ttl: number
+  status: 'ok' | 'failed'
+}
+export const getPreviewDiag = (pid: string) =>
+  api<{ ok: boolean; diag: PreviewDiag | null }>(`/api/preview_diag?pid=${encodeURIComponent(pid)}`)
+
+/** 清空预览失败记录 + 内存/磁盘缩略图，下一次打开会重新渲染。 */
+export const clearPreviewCache = () =>
+  api<{ ok: boolean; files: number; memory: number; failures: number }>('/api/preview_cache', {
+    method: 'POST',
+    body: '{}',
+  })
 export type TranslateItem = { engine: string; text: string; extra?: string }
 export type TranslateData = { ok: boolean; src?: string; tgt?: string; text?: string; results: TranslateItem[] }
 export const translateText = (text: string, to: string = 'auto', from: string = 'auto') =>

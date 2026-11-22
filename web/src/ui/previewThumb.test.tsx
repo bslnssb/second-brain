@@ -34,6 +34,8 @@ describe('Preview 详情面板的预览（第 312 项）', () => {
     const img = container.querySelector('img')
     expect(img).toBeTruthy()
     expect(img!.getAttribute('src')).toContain('/api/thumb?p=')
+    /* 第 413 项：每个预览请求都带诊断编号 */
+    expect(img!.getAttribute('src')).toContain('&pid=pv-')
   })
 
   it('第 317 项：详情栏与灯箱都取大图（big=1），否则 PDF 首页看不清', () => {
@@ -190,10 +192,10 @@ describe('Preview 详情面板的预览（第 312 项）', () => {
       ok: true, status: 200, json: async () => ({ pages: 0, hit: 0, done: false, state: 'failed' }),
     })))
     const { container } = draw('D:\\doc\\手册.docx', 'docx')
-    await waitFor(() => expect(container.textContent).toContain('没能生成页图预览'), { timeout: 4000 })
+    await waitFor(() => expect(container.textContent).toMatch(/page preview|页图预览/), { timeout: 4000 })
     // 不再转圈：图块收起，给出「打开看原件」的说明
     expect(container.querySelector('img')).toBeNull()
-    expect(container.textContent).toContain('打开')
+    expect(container.textContent).toMatch(/Open|打开/)
   })
 
   it('exe / 音频 / 文件夹：既不画图也不自动读正文', () => {
@@ -208,12 +210,19 @@ describe('Preview 详情面板的预览（第 312 项）', () => {
     }
   })
 
-  it('图片取不到（onError）后整块隐藏，不留空框', async () => {
+  it('图片取不到（onError）后显示失败卡：可重试、可打开原件、可复制诊断编号', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true, status: 200, json: async () => ({ ok: false, diag: null }),
+    })))
     const { container } = draw('D:\\pics\\a.png', 'png')
     const img = container.querySelector('img') as HTMLImageElement
     expect(img).toBeTruthy()
-    img.dispatchEvent(new Event('error'))
+    fireEvent.error(img)
     await waitFor(() => expect(container.querySelector('button[title] img')).toBeNull())
+    await waitFor(() => expect(container.textContent).toMatch(/Retry|重试/))
+    expect(container.textContent).toMatch(/Open original|打开原件/)
+    expect(container.textContent).toMatch(/Copy diagnostic ID|复制诊断编号/)
+    expect(container.textContent).toContain('pv-')
   })
 
   it('点缩略图只放大（灯箱），不启动外部程序（第 314 项）', async () => {

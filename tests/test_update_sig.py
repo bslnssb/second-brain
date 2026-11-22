@@ -32,7 +32,7 @@ class TestUpdSignature(unittest.TestCase):
         sig = license_core.sign(seed, m)
         self.assertTrue(license_core.verify(pub, m, sig))
         self.assertFalse(license_core.verify(pub, m[:-1] + b'X', sig))
-        self.assertFalse(license_core.verify(pub, m, sig[:-1] + b'\x01'))
+        self.assertFalse(license_core.verify(pub, m, sig[:-1] + bytes([sig[-1] ^ 1])))
 
     def test_upd_sig_ok_rejects_garbage(self):
         self.assertFalse(brain.upd_sig_ok('v1', 'a.zip', 'ab' * 32, ''))
