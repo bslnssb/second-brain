@@ -321,6 +321,24 @@ describe('Preview 详情面板的预览（第 312 项）', () => {
     }
   })
 
+  it('Office 看门狗：45 秒从打开文件算起，不被自动重试重置', async () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: false, diag: null }) })))
+      const { container } = draw('D:\\doc\\slow.docx', 'docx')
+      // 第一次失败会安排 1.2 秒后自动重试；旧逻辑把 pgTry 放进依赖里，
+      // 每重试一次就重置 45 秒看门狗，实际会拖到 90 秒。
+      await act(async () => {
+        fireEvent.error(container.querySelector('img') as HTMLImageElement)
+        await vi.advanceTimersByTimeAsync(1200)
+      })
+      await act(async () => { await vi.advanceTimersByTimeAsync(43800) })
+      expect(container.textContent).toContain(t('preview_retry'))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
   it('故障注入加密：诊断说 ENCRYPTED，失败卡给人话而不是猜「中断」', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => ({
       ok: true, status: 200,

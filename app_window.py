@@ -1229,7 +1229,6 @@ def _nc_wndproc(hwnd, msg, wparam, lparam):
             except Exception as _e:
                 _log_always('ncpaint FAILED: %r' % (_e,))
         if msg == _WM_NCCALCSIZE and wparam == 1:
-            import ctypes
             import ctypes.wintypes as wt
             if ctypes.windll.user32.IsZoomed(ctypes.c_void_p(hwnd)):
                 # 最大化：带 WS_THICKFRAME 的窗口在最大化时会比工作区各边多出

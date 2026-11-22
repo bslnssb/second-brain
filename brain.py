@@ -114,9 +114,9 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.56'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.57'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
-BUILD_DATE = '2026-11-09'
+BUILD_DATE = '2026-11-22'
 
 PY_VER = sys.version.split()[0]
 

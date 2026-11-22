@@ -1663,14 +1663,14 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   <button
                     type="button"
                     onClick={() => onOpenWhy?.()}
-                    className="rounded-lg border border-line bg-card px-3 py-1.5 text-[12.5px] text-ink transition-colors hover:border-accent hover:text-accent"
+                    className="rounded-lg bg-accent px-4 py-2 text-[13px] font-medium text-white transition-opacity hover:opacity-90"
                   >
                     {t('help_why')}
                   </button>
                   <button
                     type="button"
                     onClick={() => onReplayTour?.()}
-                    className="rounded-lg border border-line bg-card px-3 py-1.5 text-[12.5px] text-ink transition-colors hover:border-accent hover:text-accent"
+                    className="rounded-lg bg-accent px-4 py-2 text-[13px] font-medium text-white transition-opacity hover:opacity-90"
                   >
                     {t('help_tour')}
                   </button>
@@ -4405,14 +4405,16 @@ export function Preview({
     }, ms)
     return () => window.clearTimeout(tm)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [canThumb, row.p, page, pgTry, thmbOk, thumbBad, isOfficePage, pgPid])
+  }, [canThumb, row.p, page, thmbOk, thumbBad, isOfficePage, pgPid])
   const previewFailText = (d: PreviewDiag | null): string => {
     const code = d?.code || ''
     if (code === 'PREVIEW_MISSING') return t('preview_fail_missing')
     if (code === 'ENCRYPTED') return t('preview_fail_encrypted')
     if (code === 'TIMEOUT' || code === 'OUT_OF_MEMORY') return t('preview_fail_timeout')
     if (code === 'OFFICE_EXPORT') return t('preview_fail_office_export')
+    if (code === 'OFFICE_CONVERT') return t('preview_fail_office_convert')
     if (code === 'OFFICE_ENGINE') return t('preview_fail_office_engine')
+    if (code === 'FILE_BUSY') return t('preview_fail_file_busy')
     if (isOfficePage) return t('preview_fail_office')
     if (code === 'PDF_OPEN') return t('preview_fail_pdf_open')
     if (code === 'PDF_RENDER') return t('preview_fail_pdf_render')

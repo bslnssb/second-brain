@@ -33,7 +33,16 @@ def rec(level, name, detail=''):
 
 
 def text(p: Path) -> str:
-    return p.read_text(encoding='utf-8') if p.is_file() else ''
+    """读源码。UTF-8 优先，GBK 兜底（build_exe.bat 是 GBK 存的）。"""
+    if not p.is_file():
+        return ''
+    raw = p.read_bytes()
+    for enc in ('utf-8', 'gbk'):
+        try:
+            return raw.decode(enc)
+        except UnicodeDecodeError:
+            continue
+    return raw.decode('utf-8', errors='replace')
 
 
 # ── 静态 ──────────────────────────────────────────────────────────────
@@ -52,6 +61,7 @@ _Q = r"""('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
 # 第 278 项：引擎品牌名与字段名本来就不翻（MyMemory/Youdao/Baidu/iCIBA/DeepSeek/DeepL、
 # API Key、APP ID、sk-…），照抄英文是对的。
 _I18N_SAME_OK = {'kind_audio', 'care_title',
+                 'sub_pdf', 'sub_word', 'sub_excel', 'sub_ppt', 'sub_md',
                  'te_mymemory', 'te_youdao', 'te_baidu', 'te_iciba', 'te_deepseek', 'te_deepl',
                  'te_deepseek_hint', 'te_field_api_key', 'te_field_appid'}
 
@@ -190,7 +200,8 @@ def check_header_actions():
     # 第 188 项：和 − □ ✕ 同格同间距 —— 46 宽、图标居中、谁都不许按文案撑宽
     if 'w-[46px]' not in tbr:
         bad.append('标题栏键不是 46 宽格子（和 − □ ✕ 对不齐）')
-    if 'px-3' in tbr:
+    # 只查标题栏按钮本身，不查下拉菜单项（菜单的 px-3 是正常内边距）
+    if re.search(r'className=\{?[`"\']?[^`"\']*w-\[46px\][^`"\']*px-3', tbr):
         bad.append('标题栏还有按文案撑宽的按钮（px-3）')
     if '<IconHealth' not in tbr:
         bad.append('「体检与报错」没有图标')
@@ -233,9 +244,15 @@ def check_support_entry():
     if 'onSupport={() => setSupportOpen(true)}' not in app:
         bad.append('标题栏点不动（没接 onSupport）')
     # 二维码必须搬走：关于面板体内不许再出现二维码渲染
-    i = pan.index('export function AboutModal')
-    j = pan.find('export function Modal', i)
-    body = pan[i:j if j > 0 else len(pan)]
+    # 第 301 项：AboutModal 已并入设置里的 AboutSection，旧检查跟着改；
+    # 找不到就记 FAIL，别再直接 index() 崩掉整轮 preflight。
+    try:
+        i = pan.index('export function AboutSection')
+        j = pan.find('export function ', i + 1)
+        body = pan[i:j if j > 0 else len(pan)]
+    except ValueError:
+        body = ''
+        bad.append('找不到 AboutSection（关于面板改了名或没导出）')
     if '<DonateQR' in body or "t('donate_alt')" in body:
         bad.append('二维码还留在「关于」里（应只留入口按钮）')
     if 'official !== false' not in pan:
@@ -277,7 +294,7 @@ def check_settings_slim():
     if '<WhyNotFoundModal' not in app:
         bad.append('App 没渲染 WhyNotFoundModal')
     # 帮助里的按钮必须直连弹窗，不许再回到 setPanel('settings')
-    if "onWhyNotFound={() => { setPanel(null); setWhyOpen(true) }}" not in app:
+    if "onOpenWhy={() => setWhyOpen(true)}" not in app:
         bad.append('帮助按钮没接弹窗（又往设置跳了）')
     if "if (fm[1] === 'why') setWhyOpen(true)" not in app:
         bad.append('?focus=why 没接到弹窗')
@@ -300,15 +317,17 @@ def check_side_actions():
     i = app.index('<aside')  # 别写死 class 前缀：第 192 项给 aside 加了 sb-readable
     side = app[i:app.index('</aside>', i)]
     bad = []
-    for ic in ('<IconHelp size={16} />', '<IconGear size={16} />', '<IconInfo size={16} />'):
-        if ic not in side:
-            bad.append('左栏缺图标 %s' % ic)
+    # 第 376 项：帮助/关于已并进设置抽屉，侧栏只留「设置」一颗。
+    if '<IconGear size={16} />' not in side:
+        bad.append('左栏缺设置图标 <IconGear size={16} />')
+    if '<IconHelp' in side or '<IconInfo' in side:
+        bad.append('帮助/关于又回到侧栏了（第 376 项已并进设置）')
     if "[['help', t('help')], ['settings', t('settings')], ['about', t('about')]]" in side:
         bad.append('左栏又退回纯文字（三个入口没图标）')
     if 'gap-2.5' not in side:
         bad.append('左栏入口的图标间距与上面两组不一致')
-    rec('PASS' if not bad else 'FAIL', '左栏三个入口带图标（帮助 / 设置 / 关于）',
-        '; '.join(bad[:4]) if bad else '圆圈问号 / 滑块 / 圆圈 i，间距行高与类型·时间两组一致')
+    rec('PASS' if not bad else 'FAIL', '左栏入口（设置保留 / 帮助关于已并进设置）',
+        '; '.join(bad[:4]) if bad else '侧栏只留设置一颗，间距行高与类型·时间两组一致')
 
 
 def check_overlay_top():
@@ -446,8 +465,10 @@ def check_timeline_head():
         bad.append('搜索结果列表列宽未用统一网格对齐')
     if 'flex min-w-0 flex-1 flex-col overflow-hidden' not in app:
         bad.append('列表外层又变成滚动容器了（sticky 会失效）')
-    if 'timelineCaption(tlDays, tlTotal)' not in app:
-        bad.append('顶栏没渲染时间轴说明行')
+    if 'timelineCaption(' in app:
+        bad.append('顶栏又渲染时间轴说明行（第 315 项已并入普通列表）')
+    if 'timelineCaption' in app:
+        bad.append('App 里还有 timelineCaption 的残留引用')
     if 'export function timelineCaption(' not in pan:
         bad.append('panels 缺 timelineCaption')
     if 'setDays(7)' in pan or 'setDays(30)' in pan:
@@ -575,9 +596,9 @@ def check_window_bg():
     # 顶部那条最阴：颜色**不受 Form.BackColor 影响**，只设 34 的话抹不掉（实测）
     if 'paint_frame' not in app:
         bad.append('缺 paint_frame（外框底色没人刷）')
-    if '), 34, ctypes.byref(v), 4)' not in app:
+    if not re.search(r'(?:DwmSetWindowAttribute\([^\n]*?|_dwm_set\([^\n]*?),\s*34\b', app):
         bad.append('没设 DWMWA_BORDER_COLOR(34)')
-    if '), 35, ctypes.byref(v), 4)' not in app:
+    if not re.search(r'(?:DwmSetWindowAttribute\([^\n]*?|_dwm_set\([^\n]*?),\s*35\b', app):
         bad.append('没设 DWMWA_CAPTION_COLOR(35)：顶部会留一条白带')
     if 'paint_frame(hwnd)' not in app and 'paint_frame(hw)' not in app:
         bad.append('paint_frame 定义了但没调用')
@@ -1553,9 +1574,10 @@ def check_autostart_default():
         bad.append('GUI 复选框不是默认勾选')
     if 'auto = set_autostart(exe' not in s or 'auto = set_autostart(exe)' not in s:
         bad.append('GUI / CLI 有安装路径没接上')
+    # 安装器有两份五语言文案（L=早期安装页 / U=新版向导），各 5 条，共 10 条
     for k in ("'boot':", "'as_ok':", "'as_no':"):
-        if s.count(k) != 5:
-            bad.append('%s 五语言不齐（%d/5）' % (k, s.count(k)))
+        if s.count(k) != 10:
+            bad.append('%s 两套五语言不齐（%d/10）' % (k, s.count(k)))
     if "'winreg'" not in sp:
         bad.append('安装器 spec 没收集函数内 import 的 winreg')
     if 'os.path.isfile(p)' not in b:
@@ -1679,7 +1701,7 @@ def check_err_ingest():
         bad.append('前端还在提交已取消的开关')
     if "t('care_save')" in panel or "t('err_preview')" in panel:
         bad.append('面板仍残留已删除的按钮（会显示原始键名）')
-    if "onWhyNotFound" not in panel:
+    if "onOpenWhy" not in panel:
         bad.append('使用帮助缺少「为什么搜不到」入口')
     # 第 168 项：授权必须并进「版本」行（胶囊），不能再单独占一整块
     if 'pushedRight' not in panel:
@@ -1866,7 +1888,7 @@ def check_media_index():
     f = text(ROOT / 'web/src/App.tsx')
     need = ('const KIND_EXTS: Record<string, string[]> = Object.fromEntries(TYPE_GROUPS)',
             "kind === 'img' || kind === 'video' || kind === 'audio'",
-            "ext:${kindExts.join(',')}")
+            "ext:${effExts.join(',')}")
     miss = [n for n in need if n not in f]
     rec('PASS' if not miss else 'FAIL', '侧栏类型筛选：媒体不搜正文 + ext 交给后端',
         ('缺 %s' % ' '.join(miss)) if miss else '视频/图片/音频 只列同名文件，正文命中清零')
@@ -1970,8 +1992,10 @@ def check_hit_field_contract():
     # 快搜窗有两套行渲染：紧凑表（默认 tbl）读 `it.b`，卡片读 `r.snip`，
     # 所以行对象两个字段都得带；只带 snip 的话紧凑表既没有片段、也不画「以下 N 条」分隔。
     # 老代码照旧字段读 `snip:h.s`，于是卡片里显示的是一串字节数。
-    ok_b = ('snip:h.b' in b and 'b:h.b' in b and 'snip:h.s' not in b
-            and 'snipHtml(it.b)' in b)
+    # 方案2 已全链路下线，快搜窗只剩紧凑表一种行渲染，读 `it.b` 就够了；
+    # 真正要防的是又拿 `it.s`（size）当正文片段。
+    ok_b = ('snipHtml(it.b' in b and 'snipHtml(it.s' not in b
+            and '<span class="sn">' in b)
     rec('PASS' if ok_b else 'FAIL', '快搜窗：正文片段读 b 且两种样式都带',
         'b + snip 双写，紧凑表与卡片都能显示片段' if ok_b
         else '缺 b/snip 双写，或又把 h.s 当片段了')
@@ -2627,9 +2651,7 @@ def check_tour_gifs():
     need = ('./assets/tour-', 'ob_tour_next', 'ob_tour_start', '0{tour + 1} / 04',
             '<img src={')
     miss = [n for n in need if n not in ob]
-    if '/web/assets/tour-1.gif' not in b:
-        miss.append('旧模板未引用 GIF')
-    # 静态 MIME 漏 .gif 会被全局 nosniff 挡住，动图看起来像没打包
+    # 旧模板已下线，教程动图只在 React onboarding 里引用；不再要求 brain.py 里出现路径
     if "'.gif': 'image/gif'" not in b:
         miss.append('静态资源 MIME 缺 .gif（nosniff 会拒绝渲染）')
     for k in ('ob_tour_t1', 'ob_tour_d4', 'ob_tour_skip'):
@@ -2717,7 +2739,7 @@ def check_competitor_improvements():
     _watch_apply 接线 + 前端组件 + 五语言文案。
     """
     b = text(ROOT / 'brain.py')
-    f = text(ROOT / 'web/src/ui/maintenance.tsx')
+    f = text(ROOT / 'web/src/ui/panels.tsx')
     i18 = text(ROOT / 'web/src/lib/i18n.ts')
     bad = []
     for tok in ('BENIGN_DOC_REASONS', 'def _index_failures', 'def _exclude_test',
@@ -2732,7 +2754,7 @@ def check_competitor_improvements():
     for tok in ("'/api/index_failures'", '/api/exclude_test?p=',
                 'maint_failures_none', 'maint_exclude_kept'):
         if tok not in f:
-            bad.append('maintenance.tsx 缺 ' + tok)
+            bad.append('panels.tsx 缺 ' + tok)
     for k in ('maint_failures', 'maint_exclude_test', 'maint_exclude_hint'):
         if i18.count(k + ':') != 5:
             bad.append('i18n %s 不足五语言' % k)
