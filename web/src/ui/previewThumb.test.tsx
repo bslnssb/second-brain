@@ -7,6 +7,7 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
+import { t } from '../lib/i18n'
 import { Preview } from './panels'
 
 const noop = () => {}
@@ -223,6 +224,95 @@ describe('Preview 详情面板的预览（第 312 项）', () => {
     expect(container.textContent).toMatch(/Open original|打开原件/)
     expect(container.textContent).toMatch(/Copy diagnostic ID|复制诊断编号/)
     expect(container.textContent).toContain('pv-')
+  })
+
+  /* 第 415 项（P2）：预览状态机故障注入。
+     204 空图、诊断接口 500/断网、看门狗超时、加密文件、请求被中断后恢复，
+     五种真实故障都要落到同一个可操作状态，不能再出现无限转圈或纯白。 */
+  it('故障注入 204：空图进失败卡，点重试后恢复', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true, status: 200,
+      json: async () => ({
+        ok: true,
+        diag: { pid: 'pv-fault204', at: 1, name: 'empty.png', page: 1, code: 'PREVIEW_FORMAT', reason: '预览文件是空的', permanent: true, ttl: 300, status: 'failed', dur_ms: 5, attempts: 1, retry_status: 'failed' },
+      }),
+    })))
+    const { container } = draw('D:\\pics\\empty.png', 'png')
+    fireEvent.error(container.querySelector('img') as HTMLImageElement)
+    await waitFor(() => expect(container.textContent).toContain(t('preview_retry')))
+    await waitFor(() => expect(container.textContent).toContain('PREVIEW_FORMAT'))
+
+    const retry = Array.from(container.querySelectorAll('button'))
+      .find((b) => (b.textContent || '').trim() === t('preview_retry'))
+    fireEvent.click(retry!)
+    const again = container.querySelector('img') as HTMLImageElement
+    expect(again).toBeTruthy()
+    expect(again.getAttribute('src')).toContain('force=1')
+    fireEvent.load(again)
+    await waitFor(() => expect(container.textContent).not.toContain(t('preview_retry')))
+    expect((container.querySelector('img') as HTMLImageElement).className).toContain('block')
+  })
+
+  it('故障注入 500/断网：诊断查不到也不能把失败卡弄没', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => { throw new Error('500') }))
+    const { container } = draw('D:\\pics\\bad.png', 'png')
+    fireEvent.error(container.querySelector('img') as HTMLImageElement)
+    await waitFor(() => expect(container.textContent).toContain(t('preview_retry')))
+    expect(container.textContent).toContain(t('preview_diag_label'))
+    expect(container.innerHTML).not.toContain('undefined')
+  })
+
+  it('故障注入超时：30 秒没出图自动转失败卡，不无限转圈', () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({ ok: false, diag: null }) })))
+      const { container } = draw('D:\\pics\\slow.png', 'png')
+      expect(container.textContent).not.toContain(t('preview_retry'))
+      act(() => { vi.advanceTimersByTime(29999) })
+      expect(container.textContent).not.toContain(t('preview_retry'))
+      act(() => { vi.advanceTimersByTime(1) })
+      expect(container.textContent).toContain(t('preview_retry'))
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('故障注入加密：诊断说 ENCRYPTED，失败卡给人话而不是猜「中断」', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => ({
+      ok: true, status: 200,
+      json: async () => ({
+        ok: true,
+        diag: { pid: 'pv-faultenc', at: 1, name: 'locked.pdf', page: 1, code: 'ENCRYPTED', reason: '文件有密码', permanent: true, ttl: 300, status: 'failed', dur_ms: 9, attempts: 1, retry_status: 'failed' },
+      }),
+    })))
+    const { container } = draw('D:\\doc\\locked.pdf', 'pdf')
+    // PDF 的自动重试间隔 1.2 秒；真计时推进两次，第三次失败才落到失败卡。
+    for (let i = 0; i < 3; i++) {
+      const im = container.querySelector('img') as HTMLImageElement
+      fireEvent.error(im)
+      if (i < 2) await act(async () => { await new Promise((r) => setTimeout(r, 1300)) })
+    }
+    await waitFor(() => expect(container.textContent).toContain(t('preview_fail_encrypted')))
+    expect(container.textContent).toContain('ENCRYPTED')
+  })
+
+  it('故障注入中断：PDF 第一次 204，自动重发成功后图正常显示', () => {
+    vi.useFakeTimers()
+    try {
+      vi.stubGlobal('fetch', vi.fn(() => new Promise<never>(() => {})))
+      const { container } = draw('D:\\doc\\one.pdf', 'pdf')
+      const img = container.querySelector('img') as HTMLImageElement
+      fireEvent.error(img)
+      expect(container.textContent).toContain(t('preview_loading_pdf').replace('{n}', '1'))
+      act(() => { vi.advanceTimersByTime(1200) })
+      const again = container.querySelector('img') as HTMLImageElement
+      expect(again.getAttribute('src')).toContain('force=1')
+      fireEvent.load(again)
+      expect(container.textContent).not.toContain(t('preview_retry'))
+      expect(again.className).toContain('block')
+    } finally {
+      vi.useRealTimers()
+    }
   })
 
   it('点缩略图只放大（灯箱），不启动外部程序（第 314 项）', async () => {

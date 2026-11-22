@@ -599,6 +599,10 @@ def _run_convert(kind, path, out, box):
                      name='doc-prio', daemon=True).start()
 
     def work():
+        # 第 415 项：COM 是**按线程**初始化的。看门狗把转换放到这条新线程里，
+        # 以前只在外层 _loop 线程 `_co()` 过，这里没初始化 → DispatchEx 全部失败，
+        # 最后只剩一句「没有可用的 Office/WPS 引擎」，Word/PPT 预览永远出不来。
+        _co()
         try:
             res['ok'] = _convert_one(kind, path, out, box)
         except Exception as e:            # noqa: BLE001

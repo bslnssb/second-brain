@@ -922,6 +922,9 @@ const HelpSection = (title: string, rows: [string, string][]) => (
 
 export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall, wallOn, onRefreshed, onPickSearch, currentQ, onOpenOcr, ocrRunning, onOpenSupport, startSec, onSettings, onOpenWhy, onReplayTour }: Props) {
   const [s, setS] = useState<Settings>({ hotkey: true, theme: 'auto', lang: 'zh' })
+  /* 第 415 项：设置 GET 还没回来时用户就点了按钮，晚到的整包 setS 会把刚点的
+     22px 覆盖回旧值。记一下「用户已经动过」，回来时只补没动过的键。 */
+  const sTouched = useRef(false)
   const [auto, setAuto] = useState(false)
   const [stats, setStats] = useState<Stats>({ files: 0, docs: 0 })
   const [cfg, setCfg] = useState<ConfigInfo | null>(null)
@@ -982,8 +985,13 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
 
   useEffect(() => {
     if (!open) return
+    sTouched.current = false
     getSettings()
-      .then((r) => setS({ ...r, theme: localStorage.getItem('sb_theme') || r.theme || 'auto' }))
+      .then((r) => setS((cur) => {
+        const theme = localStorage.getItem('sb_theme') || r.theme || 'auto'
+        /* 用户已经改过的键优先；没改过的仍用服务端最新值。 */
+        return sTouched.current ? { ...r, ...cur, theme: cur.theme || theme } : { ...r, theme }
+      }))
       .catch(() => {})
     getAutostart().then((r) => setAuto(!!r.on)).catch(() => {})
     getStats().then(setStats).catch(() => {})
@@ -1001,6 +1009,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   if (!open) return null
 
   const patch = (p: Settings) => {
+    sTouched.current = true
     setS((cur) => ({ ...cur, ...p }))
     saveSettings(p).catch(() => {})
     // 第 327 项：主界面（左栏三块）要跟着改，不能等用户重开窗口
@@ -1205,6 +1214,11 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     />
   )
 
+  // 第 415 项：设置里直接给一条实时示例。三档按钮只有数字，用户看不出
+  // 22px 到底差多少；示例行随点击立刻变，并在下面标出整行高度。
+  const rowPad = Number(s.row_h ?? 14) || 14
+  const rowSampleTotal = rowPad * 2 + 36
+
   return (
     <aside
       className="fixed inset-x-0 bottom-0 z-20 flex flex-col overflow-hidden bg-bg"
@@ -1318,26 +1332,47 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   主列表立刻跟着变（用户嫌默认密密麻麻、截图看不清）。
                   档位必须拉开：10/14 只差 8px 用户看不出来，改成 6/14/22。 */}
               <Row title={t('row_h')} tip={t('row_h_tip')}>
-                <div className="flex gap-1.5">
-                  {[
-                    { v: 6, k: 'row_h_compact' },
-                    { v: 14, k: 'row_h_standard' },
-                    { v: 22, k: 'row_h_loose' },
-                  ].map((o) => (
-                    <button
-                      key={o.v}
-                      type="button"
-                      onClick={() => patch({ row_h: o.v })}
-                      className={`rounded-md border px-3 py-1.5 text-[12.5px] transition-colors ${
-                        (s.row_h ?? 14) === o.v
-                          ? 'border-accent bg-accent/10 text-accent'
-                          : 'border-line bg-card text-ink hover:border-accent/60'
-                      }`}
+                <div className="flex flex-col items-end gap-2">
+                  <div className="flex gap-1.5">
+                    {[
+                      { v: 6, k: 'row_h_compact' },
+                      { v: 14, k: 'row_h_standard' },
+                      { v: 22, k: 'row_h_loose' },
+                    ].map((o) => (
+                      <button
+                        key={o.v}
+                        type="button"
+                        onClick={() => patch({ row_h: o.v })}
+                        className={`rounded-md border px-3 py-1.5 text-[12.5px] transition-colors ${
+                          (s.row_h ?? 14) === o.v
+                            ? 'border-accent bg-accent/10 text-accent'
+                            : 'border-line bg-card text-ink hover:border-accent/60'
+                        }`}
+                      >
+                        {t(o.k)}
+                        <span className="ml-1 text-[11px] opacity-60">{o.v}px</span>
+                      </button>
+                    ))}
+                  </div>
+                  {/* 第 415 项：实时示例行；点哪档，上下留白立刻跟着变。 */}
+                  <div className="w-[300px] max-w-full rounded-md border border-line bg-bg/60 p-1.5">
+                    <div
+                      className="rounded bg-card px-2.5 transition-all duration-150"
+                      style={{ paddingTop: rowPad, paddingBottom: rowPad }}
                     >
-                      {t(o.k)}
-                      <span className="ml-1 text-[11px] opacity-60">{o.v}px</span>
-                    </button>
-                  ))}
+                      <div className="truncate text-[13px] font-medium leading-5 text-ink">
+                        {t('row_h_sample_name')}
+                      </div>
+                      <div className="truncate text-[11.5px] leading-4 text-sub">
+                        {t('row_h_sample_snip')}
+                      </div>
+                    </div>
+                    <div className="mt-1 text-right text-[10px] tabular-nums text-sub">
+                      {t('row_h_sample_size')
+                        .replace('{h}', String(rowPad))
+                        .replace('{t}', String(rowSampleTotal))}
+                    </div>
+                  </div>
                 </div>
               </Row>
               {/* 第 413 项：失败记录/预览图一键清。以前只能靠重启或等 5 分钟冷却，

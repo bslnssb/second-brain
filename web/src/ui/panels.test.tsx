@@ -518,6 +518,24 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     expect(screen.queryByText(t('scope_title'))).toBeNull()
   })
 
+  it('行高设置旁有实时示例，点「宽松」立刻撑到 22px（第 415 项）', async () => {
+    mockSettingsFetch()
+    const { container } = render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('nav_general'))
+    const sampleName = screen.getByText(t('row_h_sample_name'))
+    const padded = sampleName.parentElement as HTMLElement
+    expect(padded.style.paddingTop).toBe('14px')
+    expect(screen.getByText(t('row_h_sample_size').replace('{h}', '14').replace('{t}', '64'))).toBeTruthy()
+
+    const loose = Array.from(container.querySelectorAll('button'))
+      .find((b) => (b.textContent || '').includes(t('row_h_loose')) && (b.textContent || '').includes('22px'))
+    fireEvent.click(loose!)
+    await waitFor(() => expect(
+      (screen.getByText(t('row_h_sample_name')).parentElement as HTMLElement).style.paddingTop,
+    ).toBe('22px'))
+    expect(screen.getByText(t('row_h_sample_size').replace('{h}', '22').replace('{t}', '80'))).toBeTruthy()
+  })
+
   it('预览诊断按需展开，显示错误码/耗时/第几次/重试结果（第 414 项）', async () => {
     mockSettingsFetch({
       ok: true,
