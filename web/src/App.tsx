@@ -348,7 +348,7 @@ export default function App() {
   /* 第 386 项：详情栏默认展开（设置 → 常规）。默认关，老行为不变。 */
   const [dtlExpand, setDtlExpand] = useState(false)
   /** 第 387 项：结果行高（px），设置里可调；默认 10 比原来的 5 松一点 */
-  const [rowH, setRowH] = useState(10)
+  const [rowH, setRowH] = useState(14)
   // `?panel=about` 直接打开某个面板：截图、演示录屏、排查「关于面板打不开」时用，
   // 正常使用没有任何人会带这个参数（和 /mini 的 ?q= 预填同一类调试入口）。
   const [panel, setPanel] = useState<null | 'settings' | 'about' | 'ocr'>(() => {
@@ -627,7 +627,7 @@ export default function App() {
       .then((r) => {
         setSb(sbFromSettings(r))
         setDtlExpand(r.dtl_expand === true)
-        setRowH(typeof r.row_h === 'number' ? r.row_h : 10)
+        setRowH(typeof r.row_h === 'number' ? r.row_h : 14)
       })
       .catch(() => {})
   }, [])

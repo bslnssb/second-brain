@@ -24192,9 +24192,9 @@ def make_server(port=8765):
                 # 第 387 项：结果列表行高（px）。用户原话「行高提高一点，不然密密麻麻，
                 # 截图给别人得放大才看得清」；默认 10（比原来的 5 高），设置里可调 6/10/14。
                 try:
-                    d['row_h'] = max(4, min(18, int(d.get('row_h', 10) or 10)))
+                    d['row_h'] = max(4, min(28, int(d.get('row_h', 14) or 14)))
                 except Exception:
-                    d['row_h'] = 10
+                    d['row_h'] = 14
                 # 第 275 项：空状态列几条（默认 4，1..10）。
                 try:
                     d['qs_home_count'] = max(1, min(10, int(d.get('qs_home_count', 4) or 4)))
@@ -26641,11 +26641,11 @@ def make_server(port=8765):
                     except Exception:
                         pass
 
-                # 第 387 项：结果列表行高（px），设置页三个档位：紧凑 6 / 标准 10 / 宽松 14
+                # 第 411 项：结果列表行高（px），设置页三个档位：紧凑 6 / 标准 14 / 宽松 22
                 if 'row_h' in req:
 
                     try:
-                        patch['row_h'] = max(4, min(18, int(req['row_h'])))
+                        patch['row_h'] = max(4, min(28, int(req['row_h'])))
                     except Exception:
                         pass
 

@@ -1287,26 +1287,28 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   onClick={() => patch({ dtl_expand: s.dtl_expand !== true })}
                 />
               </Row>
-              {/* 第 387 项：结果列表行高。三档直接点，写进 settings.json 的 row_h，
-                  主列表立刻跟着变（用户嫌默认密密麻麻、截图看不清）。 */}
+              {/* 第 411 项：结果列表行高。三档直接点，写进 settings.json 的 row_h，
+                  主列表立刻跟着变（用户嫌默认密密麻麻、截图看不清）。
+                  档位必须拉开：10/14 只差 8px 用户看不出来，改成 6/14/22。 */}
               <Row title={t('row_h')} tip={t('row_h_tip')}>
                 <div className="flex gap-1.5">
                   {[
                     { v: 6, k: 'row_h_compact' },
-                    { v: 10, k: 'row_h_standard' },
-                    { v: 14, k: 'row_h_loose' },
+                    { v: 14, k: 'row_h_standard' },
+                    { v: 22, k: 'row_h_loose' },
                   ].map((o) => (
                     <button
                       key={o.v}
                       type="button"
                       onClick={() => patch({ row_h: o.v })}
                       className={`rounded-md border px-3 py-1.5 text-[12.5px] transition-colors ${
-                        (s.row_h ?? 10) === o.v
+                        (s.row_h ?? 14) === o.v
                           ? 'border-accent bg-accent/10 text-accent'
                           : 'border-line bg-card text-ink hover:border-accent/60'
                       }`}
                     >
                       {t(o.k)}
+                      <span className="ml-1 text-[11px] opacity-60">{o.v}px</span>
                     </button>
                   ))}
                 </div>

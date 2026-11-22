@@ -78,7 +78,7 @@ class TestI18n(unittest.TestCase):
         # 881：第 386 项详情栏「默认展开」+3 键（dtl_expand / _label / _tip）
         # 882：第 401 项多表 xlsx 表头「命中行」+1 键（dtl_sheet_hit_row）
         # 894：第 404 项标签栏性能监控 +12 键（perf_*）
-        # 899：第 387 项结果行高设置 +5 键（row_h / tip / compact / standard / loose）
+        # 899：第 411 项结果行高设置 +5 键（row_h / tip / compact / standard / loose）
         self.assertEqual(899, len(self.D['ZH']))
         for n in ('EN', 'ES', 'PT', 'HI'):
             self.assertEqual(len(self.D['ZH']), len(self.D[n]), n)
