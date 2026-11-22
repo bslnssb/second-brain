@@ -81,7 +81,8 @@ class TestI18n(unittest.TestCase):
         # 899：第 411 项结果行高设置 +5 键（row_h / tip / compact / standard / loose）
         # 919：第 413 项预览失败三态 + 诊断编号 + 清空缓存，共 +20 键
         # 920：再补「文件已被移动/删除」一种可读原因
-        self.assertEqual(920, len(self.D['ZH']))
+        # 930：第 414 项预览诊断列表 + 并发上限，共 +10 键
+        self.assertEqual(930, len(self.D['ZH']))
         for n in ('EN', 'ES', 'PT', 'HI'):
             self.assertEqual(len(self.D['ZH']), len(self.D[n]), n)
 

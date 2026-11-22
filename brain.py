@@ -4919,6 +4919,9 @@ def ocr_pdf(path: Path, budget=OCR_BUDGET, pages=OCR_PAGES, on_page=None):
 
                         pass
 
+                # 第 414 项：OCR 是后台补齐索引，详情预览优先；每页最多让 3 秒。
+                preview_ocr_yield()
+
                 r = page.rect
 
                 if r.width < 1 or r.height < 1:
@@ -13116,6 +13119,42 @@ PREVIEW_DIAG = {}                     # pid → 最近一次预览结果（最�
 PREVIEW_DIAG_LIMIT = 200
 PREVIEW_LOCK = threading.Lock()
 
+# 第 414 项（P1）：预览并发闸门 / single-flight / 诊断列表。
+# 之前 8 个 HTTP 线程可以同时打开 8 个 PDF，OCR 和详情预览又各自重复打开同一份；
+# PDFium 偶发 `Failed to load document` 就是被这种资源竞争放大的。现在：
+#   · PDF/Office 页图全局最多 2 个在渲染（可用 MEMEX_PREVIEW_CONCURRENCY 调）
+#   · 同文件同页同尺寸同查询词的请求排队，后到者等前一个落缓存，不重复打开
+#   · 最近 40 条失败保留在列表里，设置页能看错误码/耗时/重试结果
+try:
+    PREVIEW_RENDER_LIMIT = max(1, min(8, int(os.environ.get('MEMEX_PREVIEW_CONCURRENCY') or '2')))
+except Exception:
+    PREVIEW_RENDER_LIMIT = 2
+PREVIEW_RENDER_SEM = threading.BoundedSemaphore(PREVIEW_RENDER_LIMIT)
+PREVIEW_RENDER_STATS = {'active': 0, 'peak': 0}
+PREVIEW_FLIGHT_TIMEOUT = 90
+THUMB_FLIGHT_LOCKS = {}
+PREVIEW_FAIL_LOG = []
+PREVIEW_FAIL_LIMIT = 40
+PREVIEW_OCR_YIELD = 3.0               # OCR 每页最多给预览让路 3 秒
+
+
+def preview_ocr_yield(max_wait=PREVIEW_OCR_YIELD):
+    """有预览在渲染时，OCR 先让路（最多 max_wait 秒）。
+
+    OCR 是后台补齐索引，用户点开详情要的是眼前这张图。以前 RapidOCR 和
+    PDFium 抢 CPU/GIL，预览会明显变慢。这里每页开头让一下；预览结束后
+    OCR 立即继续，最长只让 3 秒，避免 OCR 被无限饿死。
+    """
+    try:
+        end = time.monotonic() + max(0.0, float(max_wait))
+        while time.monotonic() < end:
+            with PREVIEW_LOCK:
+                if PREVIEW_RENDER_STATS['active'] <= 0:
+                    return
+            time.sleep(0.05)
+    except Exception:
+        pass
+
 
 def _preview_pid_ok(pid):
     """诊断编号只收短字母数字，避免被当成任意键塞进内存表。"""
@@ -13123,7 +13162,7 @@ def _preview_pid_ok(pid):
     return 6 <= len(pid) <= 40 and all(c.isalnum() or c in '-_' for c in pid)
 
 
-def _preview_note(pid, path, page, code, reason, permanent=False, ttl=0, ok=False):
+def _preview_note(pid, path, page, code, reason, permanent=False, ttl=0, ok=False, dur_ms=0):
     """记一条预览诊断。只给本机设置页/失败卡用，不返回完整路径。"""
     if not _preview_pid_ok(pid):
         return
@@ -13142,11 +13181,33 @@ def _preview_note(pid, path, page, code, reason, permanent=False, ttl=0, ok=Fals
             'permanent': bool(permanent),
             'ttl': int(ttl or 0),
             'status': 'ok' if ok else 'failed',
+            'dur_ms': max(0, int(dur_ms or 0)),
+            'attempts': 1,
+            'retry_status': '' if ok else 'failed',
         }
         with PREVIEW_LOCK:
             if len(PREVIEW_DIAG) >= PREVIEW_DIAG_LIMIT and pid not in PREVIEW_DIAG:
                 PREVIEW_DIAG.pop(next(iter(PREVIEW_DIAG)))
             PREVIEW_DIAG[pid] = rec
+            if ok:
+                # 同 pid 之前失败过：保留失败历史，但标成「重试成功」。
+                for old in PREVIEW_FAIL_LOG:
+                    if old.get('pid') == pid:
+                        old['retry_status'] = 'ok'
+                        old['retry_at'] = rec['at']
+                        old['dur_ms'] = rec['dur_ms']
+                return
+            # 同一 pid 连续失败只保留一条，attempts 累加；不同 pid 插到最前。
+            old_at = None
+            for i, old in enumerate(PREVIEW_FAIL_LOG):
+                if old.get('pid') == pid:
+                    old_at = i
+                    break
+            if old_at is not None:
+                old = PREVIEW_FAIL_LOG.pop(old_at)
+                rec['attempts'] = int(old.get('attempts') or 1) + 1
+            PREVIEW_FAIL_LOG.insert(0, rec)
+            del PREVIEW_FAIL_LOG[PREVIEW_FAIL_LIMIT:]
     except Exception:
         pass
 
@@ -13155,6 +13216,16 @@ def preview_diag_get(pid):
     with PREVIEW_LOCK:
         rec = PREVIEW_DIAG.get(str(pid or ''))
         return dict(rec) if rec else None
+
+
+def preview_diag_list(limit=20):
+    """最近失败列表，给设置页「预览诊断」用。新→旧，只返回最多 limit 条。"""
+    try:
+        n = max(1, min(PREVIEW_FAIL_LIMIT, int(limit or 20)))
+    except Exception:
+        n = 20
+    with PREVIEW_LOCK:
+        return [dict(x) for x in PREVIEW_FAIL_LOG[:n]]
 
 
 def _preview_classify(exc, ext):
@@ -13200,6 +13271,11 @@ def preview_cache_clear():
         THUMB_CACHE.clear()
         THUMB_FAIL.clear()
     try:
+        with PREVIEW_LOCK:
+            PDF_PAGES_CACHE.clear()
+    except Exception:
+        pass
+    try:
         if os.path.isdir(THUMB_DIR):
             with os.scandir(THUMB_DIR) as it:
                 for f in it:
@@ -13212,6 +13288,77 @@ def preview_cache_clear():
     except OSError:
         pass
     return {'ok': True, 'files': files, 'memory': mem, 'failures': fail}
+
+
+def _preview_flight_lock(path, page, max_w, max_h, q, hv):
+    """同文件同页同尺寸同查询词共用一把锁；后到者等前一个落缓存。"""
+    key = '%s|%d|%d|%d|%s|%s' % (
+        os.path.normcase(str(path or '')), int(page or 0), int(max_w or 0),
+        int(max_h or 0), str(q or '')[:80], str(hv or '')[:16])
+    with THUMB_LOCK:
+        lock = THUMB_FLIGHT_LOCKS.get(key)
+        if lock:
+            return lock
+        if len(THUMB_FLIGHT_LOCKS) > 1000:
+            for old_key, old_lock in list(THUMB_FLIGHT_LOCKS.items()):
+                if not old_lock.locked():
+                    THUMB_FLIGHT_LOCKS.pop(old_key, None)
+        lock = threading.Lock()
+        THUMB_FLIGHT_LOCKS[key] = lock
+        return lock
+
+
+class _PreviewRenderSlot:
+    """PDF/Office 页图全局并发闸门。超时返回 False，由调用方记 TIMEOUT。"""
+
+    def __init__(self, path):
+        ext = os.path.splitext(str(path or ''))[1].lower()
+        self.heavy = ext == '.pdf' or doc_render.is_office(path)
+        self.got = True
+
+    def __enter__(self):
+        if self.heavy:
+            self.got = PREVIEW_RENDER_SEM.acquire(timeout=45)
+            if self.got:
+                with PREVIEW_LOCK:
+                    PREVIEW_RENDER_STATS['active'] += 1
+                    PREVIEW_RENDER_STATS['peak'] = max(
+                        PREVIEW_RENDER_STATS['peak'], PREVIEW_RENDER_STATS['active'])
+        return self.got
+
+    def __exit__(self, exc_type, exc, tb):
+        if self.heavy and self.got:
+            with PREVIEW_LOCK:
+                PREVIEW_RENDER_STATS['active'] = max(0, PREVIEW_RENDER_STATS['active'] - 1)
+            PREVIEW_RENDER_SEM.release()
+        return False
+
+
+def preview_render_slot(path):
+    return _PreviewRenderSlot(path)
+
+
+def make_thumb_gated(path, max_w=320, max_h=400, page=0, q='', hv='', force=False, pid=''):
+    """API 唯一入口：single-flight + PDF/Office 并发闸门，再走 make_thumb()。"""
+    t0 = time.monotonic()
+    lock = _preview_flight_lock(path, page, max_w, max_h, q, hv)
+    got = lock.acquire(timeout=PREVIEW_FLIGHT_TIMEOUT)
+    if not got:
+        _preview_note(pid, path, page, 'TIMEOUT', '预览排队超时，前面的预览还没渲染完',
+                      False, PREVIEW_TTL_TRANSIENT,
+                      dur_ms=int((time.monotonic() - t0) * 1000))
+        return None
+    try:
+        with preview_render_slot(path) as ok:
+            if not ok:
+                _preview_note(pid, path, page, 'TIMEOUT',
+                              '预览引擎正忙（并发上限 %d），排队超时' % PREVIEW_RENDER_LIMIT,
+                              False, PREVIEW_TTL_TRANSIENT,
+                              dur_ms=int((time.monotonic() - t0) * 1000))
+                return None
+            return make_thumb(path, max_w, max_h, page=page, q=q, hv=hv, force=force, pid=pid)
+    finally:
+        lock.release()
 
 
 
@@ -13635,11 +13782,19 @@ def pdf_hit_page(path, kw, max_pages=300, snip=''):
     return page
 
 
+PDF_PAGES_CACHE = {}                  # 第 414 项：(path, mtime, size) → 页数；避免每个缩略图都开一次 PDF
+PDF_PAGES_LIMIT = 400
+
+
 def pdf_pages(path, q=''):
     """PDF 总页数（拿不到就 0）。第 325 项：详情栏要显示「12 / 36」。
 
     第 385 项：Word/Excel/PPT 报的是「转出来的那份 PDF」的页数，
-    这样详情栏的翻页器和 PDF 完全共用一套。"""
+    这样详情栏的翻页器和 PDF 完全共用一套。
+
+    第 414 项：页数缓存 + 同文件 single-flight。以前详情栏每换一页、
+    网格每格缩略图都会 `open()` 一次同一份 PDF；8 个请求就是 8 次并发打开，
+    正是 PDFium 偶发 `Failed to load document` 的放大器。"""
     try:
         _ext = os.path.splitext(str(path or ''))[1].lower()
         if _ext != '.pdf' and doc_render.is_office(path):
@@ -13651,11 +13806,32 @@ def pdf_pages(path, q=''):
                 return n
             return 0
 
-        import pdf_engine as pymupdf
+        st = os.stat(str(path))
+        key = (os.path.normcase(str(path)), int(st.st_mtime_ns), int(st.st_size))
+        with PREVIEW_LOCK:
+            cached = PDF_PAGES_CACHE.get(key)
+        if cached is not None:
+            return cached
 
-        with pymupdf.open(path) as doc:
+        lock = _preview_flight_lock('pages::' + str(path), -1, 0, 0, '', '')
+        if not lock.acquire(timeout=10):
+            return 0
+        try:
+            with PREVIEW_LOCK:
+                cached = PDF_PAGES_CACHE.get(key)
+            if cached is not None:
+                return cached
+            import pdf_engine as pymupdf
 
-            return len(doc)
+            with pymupdf.open(path) as doc:
+                n = len(doc)
+            with PREVIEW_LOCK:
+                if len(PDF_PAGES_CACHE) >= PDF_PAGES_LIMIT:
+                    PDF_PAGES_CACHE.pop(next(iter(PDF_PAGES_CACHE)))
+                PDF_PAGES_CACHE[key] = int(n)
+            return int(n)
+        finally:
+            lock.release()
 
     except Exception:
 
@@ -13904,10 +14080,11 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False, pid
         _page0 = int(page or 0)
     except Exception:
         _page0 = 0
+    _t0 = time.monotonic()
 
     if not path or not _local_only(path) or not os.path.exists(path):
         _preview_note(pid, path, _page0, 'PREVIEW_MISSING', '文件不存在或不在允许预览的范围', True,
-                      PREVIEW_TTL_PERMANENT)
+                      PREVIEW_TTL_PERMANENT, dur_ms=int((time.monotonic() - _t0) * 1000))
         return None
 
     try:
@@ -13934,7 +14111,7 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False, pid
 
         if k in THUMB_CACHE:
 
-            _preview_note(pid, path, _page0, '', '', ok=True)
+            _preview_note(pid, path, _page0, '', '', ok=True, dur_ms=int((time.monotonic() - _t0) * 1000))
 
             return THUMB_CACHE[k]
 
@@ -13947,7 +14124,8 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False, pid
                 left = float(fail.get('ttl') or 0) - (time.time() - float(fail.get('at') or 0))
                 if left > 0:
                     _preview_note(pid, path, _page0, fail.get('code'), fail.get('reason'),
-                                  fail.get('permanent'), fail.get('ttl'))
+                                  fail.get('permanent'), fail.get('ttl'),
+                                  dur_ms=int((time.monotonic() - _t0) * 1000))
                     return None
             elif time.time() - fail < PREVIEW_TTL_PERMANENT:
                 return None
@@ -13973,7 +14151,7 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False, pid
 
             THUMB_FAIL.pop(k, None)
 
-        _preview_note(pid, path, _page0, '', '', ok=True)
+        _preview_note(pid, path, _page0, '', '', ok=True, dur_ms=int((time.monotonic() - _t0) * 1000))
         return hit
 
     ext = os.path.splitext(path)[1].lower()
@@ -14214,7 +14392,7 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False, pid
 
             THUMB_FAIL.pop(k, None)
 
-        _preview_note(pid, path, _page0, '', '', ok=True)
+        _preview_note(pid, path, _page0, '', '', ok=True, dur_ms=int((time.monotonic() - _t0) * 1000))
 
         if use_disk:
 
@@ -14242,7 +14420,8 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False, pid
             }
 
         _preview_note(pid, path, _page0, _fail_code, _fail_reason,
-                      _fail_permanent, _ttl)
+                      _fail_permanent, _ttl,
+                      dur_ms=int((time.monotonic() - _t0) * 1000))
 
     return png
 
@@ -25440,21 +25619,21 @@ def make_server(port=8765):
 
                         if xl:
 
-                            png = make_thumb(p, 1600, 2200, page=pg0, q=hl, hv=hv, force=force, pid=pid)
+                            png = make_thumb_gated(p, 1600, 2200, page=pg0, q=hl, hv=hv, force=force, pid=pid)
 
                         elif big:
 
                             # 第 390 项：Office 也要传页码 + 查询词 —— 缓存里可能只有
                             # 「命中页 ±1」那一段，靠 q 才能定位/高亮到对的那一页
-                            png = make_thumb(p, 900, 1200, page=pg0, q=hl, hv=hv, force=force, pid=pid)
+                            png = make_thumb_gated(p, 900, 1200, page=pg0, q=hl, hv=hv, force=force, pid=pid)
 
                         elif small:
 
-                            png = make_thumb(p, 200, 200, force=force, pid=pid)
+                            png = make_thumb_gated(p, 200, 200, force=force, pid=pid)
 
                         else:
 
-                            png = make_thumb(p, page=pg0, q=hl, hv=hv, force=force, pid=pid)
+                            png = make_thumb_gated(p, page=pg0, q=hl, hv=hv, force=force, pid=pid)
 
                         png = png or b''
 
@@ -25500,11 +25679,30 @@ def make_server(port=8765):
             elif self.path.startswith('/api/preview_diag'):
 
                 # 第 413 项：失败卡用诊断编号换可读原因。只返回文件名，不返回完整路径。
+                # 第 414 项：不传 pid 时返回最近失败列表，给设置页「预览诊断」用。
                 qs = parse_qs(urlparse(self.path).query)
 
                 pid = (qs.get('pid', [''])[0] or '').strip()
-                d = preview_diag_get(pid)
-                body = json.dumps({'ok': bool(d), 'diag': d}, ensure_ascii=False).encode()
+                if pid:
+                    d = preview_diag_get(pid)
+                    body = json.dumps({'ok': bool(d), 'diag': d}, ensure_ascii=False).encode()
+                else:
+                    try:
+                        limit = int((qs.get('limit', ['20'])[0] or '20').strip())
+                    except ValueError:
+                        limit = 20
+                    with PREVIEW_LOCK:
+                        active = PREVIEW_RENDER_STATS['active']
+                        peak = PREVIEW_RENDER_STATS['peak']
+                        count = len(PREVIEW_FAIL_LOG)
+                    body = json.dumps({
+                        'ok': True,
+                        'items': preview_diag_list(limit),
+                        'count': count,
+                        'concurrency': PREVIEW_RENDER_LIMIT,
+                        'active': active,
+                        'peak': peak,
+                    }, ensure_ascii=False).encode()
                 ctype = 'application/json; charset=utf-8'
 
             elif self.path.startswith('/api/app_pref'):

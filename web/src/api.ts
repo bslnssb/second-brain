@@ -388,9 +388,24 @@ export type PreviewDiag = {
   permanent: boolean
   ttl: number
   status: 'ok' | 'failed'
+  dur_ms: number
+  attempts: number
+  retry_status: '' | 'ok' | 'failed'
+  retry_at?: number
 }
 export const getPreviewDiag = (pid: string) =>
   api<{ ok: boolean; diag: PreviewDiag | null }>(`/api/preview_diag?pid=${encodeURIComponent(pid)}`)
+
+/** 第 414 项：设置页「预览诊断」最近失败列表 + 当前渲染并发/峰值。 */
+export const getPreviewDiagList = (limit = 20) =>
+  api<{
+    ok: boolean
+    items: PreviewDiag[]
+    count: number
+    concurrency: number
+    active: number
+    peak: number
+  }>(`/api/preview_diag?limit=${limit}`)
 
 /** 清空预览失败记录 + 内存/磁盘缩略图，下一次打开会重新渲染。 */
 export const clearPreviewCache = () =>

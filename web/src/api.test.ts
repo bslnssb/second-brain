@@ -5,7 +5,7 @@
  * 500/403 不许被当成「空配置」悄悄吞掉。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { checkUpdate, dialogJump, getOpenDirs, getSettings, openUrl, saveConfig, saveSettings } from './api'
+import { checkUpdate, clearPreviewCache, dialogJump, getOpenDirs, getPreviewDiagList, getSettings, openUrl, saveConfig, saveSettings } from './api'
 
 function reply(body: unknown, ok = true, status = 200): Response {
   return { ok, status, json: async () => body } as unknown as Response
@@ -48,6 +48,18 @@ describe('api.ts', () => {
       include_dirs: ['D:/docs'],
       exclude_dirs: ['D:/tmp'],
     })
+  })
+
+  it('预览诊断列表带 limit，清缓存走 POST（第 414 项）', async () => {
+    const fn = vi.fn(async () => reply({ ok: true, items: [], count: 0, concurrency: 2, active: 0, peak: 0 }))
+    vi.stubGlobal('fetch', fn)
+    await getPreviewDiagList(20)
+    const [first] = fn.mock.calls as unknown as [string, RequestInit][]
+    expect(first[0]).toContain('/api/preview_diag?limit=20')
+    await clearPreviewCache()
+    const [url, init] = fn.mock.calls[1] as unknown as [string, RequestInit]
+    expect(url).toContain('/api/preview_cache')
+    expect(init.method).toBe('POST')
   })
 
   it('openUrl 只在后端明确 ok 时返回 true', async () => {

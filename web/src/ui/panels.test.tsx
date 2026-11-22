@@ -480,7 +480,7 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
   }
 
   /** 设置抽屉打开时拉 settings/autostart/stats/config 四个接口；config 给出可渲染的 scope */
-  function mockSettingsFetch() {
+  function mockSettingsFetch(diag?: unknown) {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const u = String(input)
       if (u.includes('/api/config')) {
@@ -494,6 +494,9 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
         })
       }
       if (u.includes('/api/stats')) return reply({ files: 10, docs: 3 })
+      if (u.includes('/api/preview_diag')) {
+        return reply(diag ?? { ok: true, items: [], count: 0, concurrency: 2, active: 0, peak: 0 })
+      }
       return reply({})
     }))
   }
@@ -513,6 +516,32 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     // 默认页是常规设置：界面语言行在；文件搜索页的「索引范围」卡片不在
     expect(screen.getByText(t('lang_label'))).toBeTruthy()
     expect(screen.queryByText(t('scope_title'))).toBeNull()
+  })
+
+  it('预览诊断按需展开，显示错误码/耗时/第几次/重试结果（第 414 项）', async () => {
+    mockSettingsFetch({
+      ok: true,
+      count: 1,
+      concurrency: 2,
+      active: 0,
+      peak: 1,
+      items: [{
+        pid: 'pv-test002', at: 1795338000, name: '坏页.pdf', page: 3,
+        code: 'PDF_OPEN', reason: 'PDF 引擎暂时没能打开', permanent: false, ttl: 15,
+        status: 'failed', dur_ms: 120, attempts: 2, retry_status: 'failed',
+      }],
+    })
+    render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('nav_general'))
+    expect(screen.queryByText(t('preview_diag_tip'))).toBeNull()
+    fireEvent.click(screen.getByText(t('preview_diag_show')))
+    expect(await screen.findByText(/坏页\.pdf/)).toBeTruthy()
+    const codeRow = screen.getByText(/PDF_OPEN/)
+    expect(codeRow.textContent).toContain(t('preview_diag_attempts').replace('{n}', '2'))
+    expect(codeRow.textContent).toContain('120ms')
+    expect(screen.getByText(t('preview_diag_retry_bad'))).toBeTruthy()
+    expect(screen.getByText(t('preview_diag_concurrency')
+      .replace('{n}', '2').replace('{a}', '0').replace('{p}', '1'))).toBeTruthy()
   })
 
   it('点导航切到「文件搜索」：索引范围出现，索引集默认收在「高级」里', async () => {

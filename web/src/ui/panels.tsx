@@ -14,6 +14,7 @@ import {
   getStats,
   getTimeline,
   getPreviewDiag,
+  getPreviewDiagList,
   clearPreviewCache,
   type PreviewDiag,
   saveSettings,
@@ -938,6 +939,10 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   const [saving, setSaving] = useState(false)
   const [cacheBusy, setCacheBusy] = useState(false)
   const [cacheMsg, setCacheMsg] = useState('')
+  const [diagShow, setDiagShow] = useState(false)
+  const [diagBusy, setDiagBusy] = useState(false)
+  const [diagItems, setDiagItems] = useState<PreviewDiag[]>([])
+  const [diagMeta, setDiagMeta] = useState({ count: 0, concurrency: 2, active: 0, peak: 0 })
   const [scopeMsg, setScopeMsg] = useState<{ ok: boolean; text: string } | null>(null)
   // 第 294 项（E）：保存只写 scope.json，索引本身不会动；这里做「保存后一键按新范围更新」，
   // 免得用户看到「已保存」却不知道要再去维护区点一次，也免得以为加进去就能搜到。
@@ -949,6 +954,23 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   const drag = useTitlebarDrag()
 
   const reloadCfg = () => getConfig().then(setCfg).catch(() => {})
+
+  /* 第 414 项：预览诊断按需拉，不在每次打开设置都请求。 */
+  const loadDiagList = () => {
+    setDiagBusy(true)
+    getPreviewDiagList(20)
+      .then((r) => {
+        setDiagItems(Array.isArray(r.items) ? r.items : [])
+        setDiagMeta({
+          count: r.count || 0,
+          concurrency: r.concurrency || 2,
+          active: r.active || 0,
+          peak: r.peak || 0,
+        })
+      })
+      .catch(() => setDiagItems([]))
+      .finally(() => setDiagBusy(false))
+  }
 
   useEffect(
     () => () => {
@@ -1339,6 +1361,73 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   {cacheMsg && <span className="text-[11px] text-sub">{cacheMsg}</span>}
                 </div>
               </Row>
+              {/* 第 414 项：最近 20 条预览失败，带错误码/耗时/重试结果。
+                  只显示文件名，完整路径留在日志里。 */}
+              <Row title={t('preview_diag_title')} tip={t('preview_diag_tip')}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const next = !diagShow
+                    setDiagShow(next)
+                    if (next) loadDiagList()
+                  }}
+                  className="rounded-md border border-line bg-card px-3 py-1.5 text-[12.5px] text-ink hover:border-accent/60"
+                >
+                  {diagShow ? t('preview_diag_hide') : t('preview_diag_show')}
+                </button>
+              </Row>
+              {diagShow && (
+                <div className="mb-2 rounded-md border border-line bg-card p-2">
+                  <div className="flex items-center justify-between gap-2 text-[10px] text-sub">
+                    <span>
+                      {t('preview_diag_concurrency')
+                        .replace('{n}', String(diagMeta.concurrency))
+                        .replace('{a}', String(diagMeta.active))
+                        .replace('{p}', String(diagMeta.peak))}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={loadDiagList}
+                      disabled={diagBusy}
+                      className="shrink-0 rounded border border-line px-2 py-0.5 hover:text-ink disabled:opacity-50"
+                    >
+                      {t('preview_diag_refresh')}
+                    </button>
+                  </div>
+                  <div className="mt-1 max-h-[220px] overflow-auto">
+                    {diagBusy && !diagItems.length ? (
+                      <div className="py-3 text-center text-[11px] text-sub">…</div>
+                    ) : !diagItems.length ? (
+                      <div className="py-3 text-center text-[11px] text-sub">{t('preview_diag_empty')}</div>
+                    ) : (
+                      diagItems.map((it) => (
+                        <div key={`${it.pid}-${it.at}-${it.attempts}`} className="flex gap-2 border-t border-line/60 py-1.5 first:border-t-0">
+                          <div className="min-w-0 flex-1">
+                            <div className="truncate text-[12px] text-ink">
+                              {it.name || '-'} <span className="text-sub">p.{it.page}</span>
+                            </div>
+                            <div className="truncate font-mono text-[10px] text-sub">
+                              {it.code} · {it.dur_ms}ms · {it.pid} · {t('preview_diag_attempts').replace('{n}', String(it.attempts || 1))}
+                            </div>
+                            {it.reason && (
+                              <div className="truncate text-[10px] text-sub/80" title={it.reason}>{it.reason}</div>
+                            )}
+                          </div>
+                          <span
+                            className={`shrink-0 self-start rounded px-1.5 py-0.5 text-[10px] ${
+                              it.retry_status === 'ok'
+                                ? 'bg-emerald-500/10 text-emerald-600'
+                                : 'bg-red-500/10 text-red-600'
+                            }`}
+                          >
+                            {it.retry_status === 'ok' ? t('preview_diag_retry_ok') : t('preview_diag_retry_bad')}
+                          </span>
+                        </div>
+                      ))
+                    )}
+                  </div>
+                </div>
+              )}
               {careBlock}
               </>
           )}
