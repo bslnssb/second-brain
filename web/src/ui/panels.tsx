@@ -4495,38 +4495,67 @@ export function Preview({
           </button>
         </div>
       </div>
-      {canThumb && !thumbBad && (
-        /* 第 317 项：这块以前 max-h 200px + 320×400 的缩略图，PDF 首页的正文小字糊成一片
-           （用户截图「看 pdf 完全看不清」）。现在取 900×1200 的大图、框也放到 420px；
-           真正要读字就点一下进灯箱（灯箱按原始像素铺，可以滚）。
-           第 325 项：展开后换 1600×2200 的超清图，并把框抬高到 70vh。 */
-        <button
-          onClick={() => setZoom(true)}
-          title={t('preview')}
-          className={`mb-1 grid ${expand ? 'max-h-[70vh]' : 'max-h-[420px]'} w-full cursor-zoom-in place-items-center overflow-hidden rounded-md bg-card`}
-        >
-          <img
-            src={thumbSrc(expand)}
-            alt=""
-            className={`${expand ? 'max-h-[70vh]' : 'max-h-[420px]'} w-auto max-w-full object-contain`}
-            onLoad={() => { setThmbOk(true); setThumbBad(false) }}
-            onError={() => {
-              /* 第 387 项：Office 在后台排队转换，这里等它转好；其它格式一次失败就回落。 */
-              const cap = isOfficePage ? 30 : 1
-              if (pgTry + 1 < cap) {
-                if (retryTimer.current) window.clearTimeout(retryTimer.current)
-                retryTimer.current = window.setTimeout(
-                  () => setPgTry((v) => v + 1),
-                  pgTry < 4 ? 1200 : 2500,
-                )
-              } else {
-                setThumbBad(true)
-              }
-            }}
-          />
-        </button>
+      {canThumb && (
+        thumbBad ? (
+          <div className="mb-1 grid min-h-[160px] place-items-center rounded-md bg-card px-4 py-6 text-center">
+            <div>
+              <div className="text-[12px] text-sub">
+                {isOfficePage
+                  ? '这份文档没能生成页图预览（排版转换失败或超时）'
+                  : (isPdf ? `第 ${page} 页的预览图没能显示出来（渲染被中断，或文件暂时读不到）` : '预览图没能显示出来')}
+              </div>
+              <div className="mt-3 flex items-center justify-center gap-2">
+                <button
+                  onClick={() => { setThmbOk(false); setThumbBad(false); setPgTry((v) => v + 1) }}
+                  className="rounded-md border border-line bg-card px-3 py-1 text-[12px] text-ink hover:border-accent/60"
+                >
+                  重新加载
+                </button>
+                <button
+                  onClick={() => onOpen()}
+                  className="rounded-md bg-accent px-3 py-1 text-[12px] text-white hover:opacity-90"
+                >
+                  打开原件
+                </button>
+              </div>
+            </div>
+          </div>
+        ) : (
+          <button
+            onClick={() => setZoom(true)}
+            title={t('preview')}
+            className={`mb-1 grid ${expand ? 'max-h-[70vh]' : 'max-h-[420px]'} w-full cursor-zoom-in place-items-center overflow-hidden rounded-md bg-card`}
+          >
+            {!thmbOk && (
+              <div className="grid min-h-[200px] w-full place-items-center px-4 text-center text-[12px] text-sub">
+                {isPdf ? `正在渲染第 ${page} 页…` : '正在加载预览…'}
+              </div>
+            )}
+            <img
+              src={thumbSrc(expand)}
+              alt=""
+              className={`${thmbOk ? 'block' : 'hidden'} ${expand ? 'max-h-[70vh]' : 'max-h-[420px]'} w-auto max-w-full object-contain`}
+              onLoad={() => { setThmbOk(true); setThumbBad(false) }}
+              onError={() => {
+                /* 第 411 项：PDF 页图只要失败一次就永久隐藏，会留下一大片空白；
+                   实测大图渲染本身只要 0.2 秒，多半是窗口缩放/切换时请求被中断。
+                   所以 PDF 也重试 3 次，仍失败才显示明确的错误与重试按钮。 */
+                const cap = isOfficePage ? 30 : (isPdf ? 3 : 1)
+                if (pgTry + 1 < cap) {
+                  if (retryTimer.current) window.clearTimeout(retryTimer.current)
+                  retryTimer.current = window.setTimeout(
+                    () => setPgTry((v) => v + 1),
+                    pgTry < 4 ? 1200 : 2500,
+                  )
+                } else {
+                  setThumbBad(true)
+                }
+              }}
+            />
+          </button>
+        )
       )}
-      {canThumb && isOfficePage && !thmbOk && !inlinePrimary && (
+      {canThumb && isOfficePage && !thmbOk && !inlinePrimary && !thumbBad && (
         <div className="-mt-0.5 mb-2 text-center text-[10px] text-sub">
           {thumbBad
             ? '这份文档没能生成页图预览（文件太大或排版引擎卡住了），点「打开」直接看原件即可'
