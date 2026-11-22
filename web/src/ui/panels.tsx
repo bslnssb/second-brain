@@ -1287,6 +1287,30 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   onClick={() => patch({ dtl_expand: s.dtl_expand !== true })}
                 />
               </Row>
+              {/* 第 387 项：结果列表行高。三档直接点，写进 settings.json 的 row_h，
+                  主列表立刻跟着变（用户嫌默认密密麻麻、截图看不清）。 */}
+              <Row title={t('row_h')} tip={t('row_h_tip')}>
+                <div className="flex gap-1.5">
+                  {[
+                    { v: 6, k: 'row_h_compact' },
+                    { v: 10, k: 'row_h_standard' },
+                    { v: 14, k: 'row_h_loose' },
+                  ].map((o) => (
+                    <button
+                      key={o.v}
+                      type="button"
+                      onClick={() => patch({ row_h: o.v })}
+                      className={`rounded-md border px-3 py-1.5 text-[12.5px] transition-colors ${
+                        (s.row_h ?? 10) === o.v
+                          ? 'border-accent bg-accent/10 text-accent'
+                          : 'border-line bg-card text-ink hover:border-accent/60'
+                      }`}
+                    >
+                      {t(o.k)}
+                    </button>
+                  ))}
+                </div>
+              </Row>
               {careBlock}
               </>
           )}
@@ -4454,16 +4478,16 @@ export function Preview({
       <div className="flex items-center justify-between pb-2">
         <span className="text-[11px] uppercase tracking-wide text-sub">{t('dtl_title')}</span>
         <div className="flex items-center gap-2">
-          {/* 第 325 项：展开 / 收起。展开后详情栏和 PDF 页面一起变大，正文小字才读得清。 */}
-          {(canThumb || isPdf) && (
-            <button
-              onClick={() => setExpand((x) => !x)}
-              title={expand ? t('collapse') : t('expand')}
-              className="rounded border border-line px-1.5 py-0.5 text-[10px] text-sub hover:text-ink"
-            >
-              {expand ? t('collapse') : t('expand')}
-            </button>
-          )}
+          {/* 第 325 项：展开 / 收起。展开后详情栏和 PDF 页面一起变大，正文小字才读得清。
+              第 410 项：表格 / 幻灯片这类内嵌预览也要能展开，否则 340px 宽的详情栏里
+              表格挤成一条、幻灯片一行一断，教程和实际使用都看不清。 */}
+          <button
+            onClick={() => setExpand((x) => !x)}
+            title={expand ? t('collapse') : t('expand')}
+            className="rounded border border-line px-1.5 py-0.5 text-[10px] text-sub hover:text-ink"
+          >
+            {expand ? t('collapse') : t('expand')}
+          </button>
           <button onClick={onClose} className="text-sub hover:text-ink" aria-label={t('dtl_close')}>
             <IconClose size={14} />
           </button>
@@ -4483,7 +4507,7 @@ export function Preview({
             src={thumbSrc(expand)}
             alt=""
             className={`${expand ? 'max-h-[70vh]' : 'max-h-[420px]'} w-auto max-w-full object-contain`}
-            onLoad={() => setThmbOk(true)}
+            onLoad={() => { setThmbOk(true); setThumbBad(false) }}
             onError={() => {
               /* 第 387 项：Office 在后台排队转换，这里等它转好；其它格式一次失败就回落。 */
               const cap = isOfficePage ? 30 : 1

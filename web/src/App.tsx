@@ -347,6 +347,8 @@ export default function App() {
   const [sb, setSb] = useState({ types: true, folders: false, time: true, counts: false })
   /* 第 386 项：详情栏默认展开（设置 → 常规）。默认关，老行为不变。 */
   const [dtlExpand, setDtlExpand] = useState(false)
+  /** 第 387 项：结果行高（px），设置里可调；默认 10 比原来的 5 松一点 */
+  const [rowH, setRowH] = useState(10)
   // `?panel=about` 直接打开某个面板：截图、演示录屏、排查「关于面板打不开」时用，
   // 正常使用没有任何人会带这个参数（和 /mini 的 ?q= 预填同一类调试入口）。
   const [panel, setPanel] = useState<null | 'settings' | 'about' | 'ocr'>(() => {
@@ -625,6 +627,7 @@ export default function App() {
       .then((r) => {
         setSb(sbFromSettings(r))
         setDtlExpand(r.dtl_expand === true)
+        setRowH(typeof r.row_h === 'number' ? r.row_h : 10)
       })
       .catch(() => {})
   }, [])
@@ -2109,10 +2112,10 @@ export default function App() {
                   }}
                   onDoubleClick={() => openRow(r.p)}
                   onClick={() => { setPicked(i); pinRow(r.p) }}
-                  className={`grid w-full cursor-default items-center gap-x-2 rounded-md px-2 py-[5px] ${
+                  className={`grid w-full cursor-default items-center gap-x-2 rounded-md px-2 ${
                     i === curIdx ? 'bg-card' : 'hover:bg-card/60'
                   }`}
-                  style={{ gridTemplateColumns: gridCols2 }}
+                  style={{ gridTemplateColumns: gridCols2, paddingTop: rowH, paddingBottom: rowH }}
                 >
                   <span className="w-4 shrink-0 text-sub">
                     {r.ty === 'hit' ? <IconDoc size={15} /> : <RowIcon row={r} />}
@@ -2244,6 +2247,7 @@ export default function App() {
         /* 第 327 项：设置里关掉左栏某一块，抽屉不用关也不用重开，主界面立刻跟着变 */
         onSettings={(p) => {
           setDtlExpand((cur) => (p.dtl_expand !== undefined ? p.dtl_expand : cur))
+          setRowH((cur) => (p.row_h !== undefined ? p.row_h : cur))
           setSb((cur) => ({
             types: p.sb_types !== undefined ? p.sb_types : cur.types,
             folders: p.sb_folders !== undefined ? p.sb_folders : cur.folders,

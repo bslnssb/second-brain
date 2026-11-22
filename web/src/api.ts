@@ -101,6 +101,8 @@ export type Settings = {
   sb_counts?: boolean
   /** 第 386 项：详情栏默认展开（默认关 = 原来那条窄栏）；缺键同样按 false 处理 */
   dtl_expand?: boolean
+  /** 第 387 项：结果列表行高（px），设置里可选 6 / 10 / 14；缺键按 10 */
+  row_h?: number
   /** 桌面常驻悬浮球/悬浮窗开关 */
   floating_ball?: boolean
   floating_ball_x?: number
