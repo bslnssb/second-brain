@@ -4357,7 +4357,7 @@ export function Preview({
 
   /* 第 387 项：Office 首次预览要后台把文档转成 PDF，**几秒到几十秒都有可能**
      （实测 57MB 的 docx 25 秒都转不完，第 385 项那版的同步超时就是在这里把整机拖卡的）。
-     所以详情栏不再「失败一次就判死」：隔一会儿自动重发，最多 30 次（约 70 秒）。
+     所以详情栏不再「失败一次就判死」：隔一会儿自动重发，最多 20 次（约 45 秒）。
      PDF 与图片不依赖转换，仍旧一次失败就回落。 */
   const isOfficePage = isPdf && thumbExt !== 'pdf'
   const [pgTry, setPgTry] = useState(0)
@@ -4394,11 +4394,11 @@ export function Preview({
       .catch(() => {})
   }
 
-  /* 第 413 项：不能永远停在「正在加载」。PDF/图片 30 秒、Office 90 秒没出图就转失败卡，
+  /* 第 413 项：不能永远停在「正在加载」。PDF/图片 30 秒、Office 45 秒没出图就转失败卡，
      用户至少能用「重试 / 打开原件 / 复制诊断编号」，而不是对着空白等。 */
   useEffect(() => {
     if (!canThumb || thmbOk || thumbBad) return
-    const ms = isOfficePage ? 90000 : 30000
+    const ms = isOfficePage ? 45000 : 30000
     const tm = window.setTimeout(() => {
       setThumbBad(true)
       loadPreviewDiag()
@@ -4483,6 +4483,8 @@ export function Preview({
              直接停掉重试、显示失败提示（还能用「打开」看原件）。 */
           if (j.state === 'failed') {
             setThumbBad(true)
+            /* 第 417 项：后台已经判死时顺手取诊断原因，别让失败卡先显示泛化文案。 */
+            loadPreviewDiag()
             return
           }
           const op = j.ocr ? [Number(j.ocr[0]), Number(j.ocr[1])] as [number, number] : null
@@ -4753,7 +4755,7 @@ export function Preview({
                    实测大图渲染本身只要 0.2 秒，多半是窗口缩放/切换时请求被中断。
                    所以 PDF 也重试 3 次，仍失败才显示明确的错误与重试按钮。
                    第 413 项：最后一次失败后拿 pid 查后端错误码，给出「打开失败/渲染失败/加密」而不是猜。 */
-                const cap = isOfficePage ? 30 : (isPdf ? 3 : 1)
+                const cap = isOfficePage ? 20 : (isPdf ? 3 : 1)
                 if (pgTry + 1 < cap) {
                   if (retryTimer.current) window.clearTimeout(retryTimer.current)
                   retryTimer.current = window.setTimeout(

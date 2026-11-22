@@ -217,12 +217,27 @@ describe('Preview 详情面板的预览（第 312 项）', () => {
     await waitFor(() => expect(container.textContent).toContain('8 / 180'))
   })
 
-  it('第 391 项：后台说这份转不出来（state=failed）就停掉重试、直接给原因', async () => {
-    vi.stubGlobal('fetch', vi.fn(async () => ({
-      ok: true, status: 200, json: async () => ({ pages: 0, hit: 0, done: false, state: 'failed' }),
-    })))
+  it('第 391/417 项：后台说转不出来就停重试，并直接给出诊断原因', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (u: string) => {
+      if (String(u).includes('/api/pdfmeta')) {
+        return { ok: true, status: 200, json: async () => ({ pages: 0, hit: 0, done: false, state: 'failed' }) }
+      }
+      return {
+        ok: true, status: 200,
+        json: async () => ({
+          ok: true,
+          diag: {
+            pid: 'pv-state-failed', at: 1, name: '手册.docx', page: 1,
+            code: 'OFFICE_EXPORT', reason: 'Open.ExportAsFixedFormat',
+            permanent: false, ttl: 300, status: 'failed', dur_ms: 25000,
+            attempts: 1, retry_status: 'failed',
+          },
+        }),
+      }
+    }))
     const { container } = draw('D:\\doc\\手册.docx', 'docx')
-    await waitFor(() => expect(container.textContent).toMatch(/page preview|页图预览/), { timeout: 4000 })
+    await waitFor(() => expect(container.textContent).toContain(t('preview_fail_office_export')),
+      { timeout: 4000 })
     // 不再转圈：图块收起，给出「打开看原件」的说明
     expect(container.querySelector('img')).toBeNull()
     expect(container.textContent).toMatch(/Open|打开/)
