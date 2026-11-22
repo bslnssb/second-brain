@@ -4503,7 +4503,7 @@ export function Preview({
               <div className="text-[12px] text-sub">
                 {isOfficePage
                   ? '这份文档没能生成页图预览（排版转换失败或超时）'
-                  : (isPdf ? `第 ${page} 页的预览图没能显示出来（渲染被中断，或文件暂时读不到）` : '预览图没能显示出来')}
+                  : (isPdf ? `第 ${page} 页的预览图暂时没能加载出来` : '预览图暂时没能加载出来')}
               </div>
               <div className="mt-3 flex items-center justify-center gap-2">
                 <button
