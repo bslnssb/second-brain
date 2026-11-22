@@ -517,8 +517,8 @@ def check_custom_titlebar():
     # 第 223 项：改名防回退守卫 —— sync 按清单从开发根覆盖仓库，218 项的 Memex
     # 改名只改了仓库副本、开发根母本没改，一次 sync 就把五份使用说明全部回退
     #（实测）。手册里出现旧品牌名 = 母本没改，直接红。
-    for f in ('使用说明.md', '使用说明.en.md', '使用说明.es.md',
-              '使用说明.hi.md', '使用说明.pt.md'):
+    for f in ('UserGuide.zh-CN.md', 'UserGuide.en.md', 'UserGuide.es.md',
+              'UserGuide.hi.md', 'UserGuide.pt.md'):
         s = text(ROOT / f)
         if '第二大脑' in s or 'Second Brain' in s:
             bad.append('%s 仍含旧品牌名（改名被 sync 回退）' % f)
@@ -1161,7 +1161,7 @@ def check_sync():
     （第 188 项改图标时实测踩到）。现在把整个 `web/src` 递归比一遍。
     """
     files = ('brain.py', 'app_window.py', 'web/src/App.tsx', 'web/src/ui/context.tsx',
-             'web/src/ui/onboarding.tsx', 'web/src/lib/i18n.ts', '使用说明.md')
+             'web/src/ui/onboarding.tsx', 'web/src/lib/i18n.ts', 'UserGuide.zh-CN.md')
     diff = []
     for f in files:
         a, b = ROOT / f, REPO / f

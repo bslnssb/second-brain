@@ -117,11 +117,11 @@ sync  gen_icon.py
 # README 只在这个仓库维护（开发根没有 README，它本来就是给外人看的）
 local README.md
 local README.en.md
-sync  使用说明.md
-sync  使用说明.en.md
-sync  使用说明.es.md
-sync  使用说明.hi.md
-sync  使用说明.pt.md
+sync  UserGuide.zh-CN.md
+sync  UserGuide.en.md
+sync  UserGuide.es.md
+sync  UserGuide.hi.md
+sync  UserGuide.pt.md
 sync  version.json
 sync  update_sources.example.json
 
