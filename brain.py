@@ -13772,7 +13772,7 @@ def _ocr_line_rects(path, page, tokens):
     return out
 
 
-def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv=''):
+def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv='', force=False):
 
     """图片/PDF → 缩略图 PNG 字节。失败返回 None，前端回落到系统图标。
 
@@ -13820,7 +13820,10 @@ def make_thumb(path, max_w=320, max_h=400, page=0, q='', hv=''):
 
         fail_at = THUMB_FAIL.get(k)
 
-        if fail_at and time.time() - fail_at < 300:
+        # 第 412 项：失败负缓存 5 分钟本意是防止反复重渲染卡住机器，
+        # 但「重新加载」也被挡住 → 0.06 秒回 204，用户以为按钮坏了。
+        # force=1 只由用户/前端重试带进来，正常请求仍然吃冷却。
+        if fail_at and not force and time.time() - fail_at < 300:
 
             return None
 
@@ -25220,6 +25223,9 @@ def make_server(port=8765):
                 hv = ''.join(ch for ch in (qs.get('hv', [''])[0] or '')
                              if ch.isalnum())[:16]
 
+                # 第 412 项：重试必须能绕过 5 分钟失败负缓存，否则点「重新加载」永远 204。
+                force = (qs.get('force', ['0'])[0] or '') == '1'
+
                 png = b''
 
                 pages = 0
@@ -25270,21 +25276,21 @@ def make_server(port=8765):
 
                         if xl:
 
-                            png = make_thumb(p, 1600, 2200, page=pg0, q=hl, hv=hv)
+                            png = make_thumb(p, 1600, 2200, page=pg0, q=hl, hv=hv, force=force)
 
                         elif big:
 
                             # 第 390 项：Office 也要传页码 + 查询词 —— 缓存里可能只有
                             # 「命中页 ±1」那一段，靠 q 才能定位/高亮到对的那一页
-                            png = make_thumb(p, 900, 1200, page=pg0, q=hl, hv=hv)
+                            png = make_thumb(p, 900, 1200, page=pg0, q=hl, hv=hv, force=force)
 
                         elif small:
 
-                            png = make_thumb(p, 200, 200)
+                            png = make_thumb(p, 200, 200, force=force)
 
                         else:
 
-                            png = make_thumb(p, page=pg0, q=hl, hv=hv)
+                            png = make_thumb(p, page=pg0, q=hl, hv=hv, force=force)
 
                         png = png or b''
 
