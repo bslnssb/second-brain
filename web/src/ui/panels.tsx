@@ -1282,18 +1282,21 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     </button>
   )
 
-  const Row = ({ title, tip, children }: { title: React.ReactNode; tip?: string; children: React.ReactNode }) => (
+  const Row = ({ title, tip, desc, children }: { title: React.ReactNode; tip?: string; desc?: string; children: React.ReactNode }) => (
     <div className="flex items-center justify-between gap-4 border-b border-line/70 py-4">
-      <div className="flex items-center gap-1.5 text-[14px]">
-        <span>{title}</span>
-        {tip && (
-          <span
-            title={tip}
-            className="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-sub/40 text-[11px] font-medium text-sub hover:border-accent hover:text-accent"
-          >
-            ?
-          </span>
-        )}
+      <div className="min-w-0 flex-1">
+        <div className="flex items-center gap-1.5 text-[14px]">
+          <span>{title}</span>
+          {tip && (
+            <span
+              title={tip}
+              className="inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-sub/40 text-[11px] font-medium text-sub hover:border-accent hover:text-accent"
+            >
+              ?
+            </span>
+          )}
+        </div>
+        {desc && <div className="mt-1 max-w-[520px] text-[12px] leading-[18px] text-sub">{desc}</div>}
       </div>
       {children}
     </div>
@@ -1492,8 +1495,8 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
               </Row>
               {/* 第 413 项：失败记录/预览图一键清。以前只能靠重启或等 5 分钟冷却，
                   用户遇到一次空白就以为「永远坏了」。 */}
-              <Row title={t('preview_cache_title')} tip={t('preview_cache_tip')}>
-                <div className="flex flex-col items-end gap-1.5">
+              <Row title={t('preview_cache_title')} desc={t('preview_cache_tip')}>
+                <div className="flex shrink-0 flex-col items-end gap-1.5">
                   <button
                     type="button"
                     disabled={cacheBusy}
@@ -1513,7 +1516,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
               </Row>
               {/* 第 414 项：最近 20 条预览失败，带错误码/耗时/重试结果。
                   只显示文件名，完整路径留在日志里。 */}
-              <Row title={t('preview_diag_title')} tip={t('preview_diag_tip')}>
+              <Row title={t('preview_diag_title')} desc={t('preview_diag_tip')}>
                 <button
                   type="button"
                   onClick={() => {
@@ -1521,7 +1524,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                     setDiagShow(next)
                     if (next) loadDiagList()
                   }}
-                  className="rounded-md border border-line bg-card px-3 py-1.5 text-[12.5px] text-ink hover:border-accent/60"
+                  className="shrink-0 rounded-md border border-line bg-card px-3 py-1.5 text-[12.5px] text-ink hover:border-accent/60"
                 >
                   {diagShow ? t('preview_diag_hide') : t('preview_diag_show')}
                 </button>

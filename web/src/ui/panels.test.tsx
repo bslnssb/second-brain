@@ -551,7 +551,9 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     })
     render(<SettingsDrawer {...drawerProps} />)
     await screen.findByText(t('nav_general'))
-    expect(screen.queryByText(t('preview_diag_tip'))).toBeNull()
+    // 第 423 项：归属说明改成行内常显，不用悬停问号；失败列表仍按需展开
+    expect(screen.getByText(t('preview_diag_tip'))).toBeTruthy()
+    expect(screen.queryByText(/坏页\.pdf/)).toBeNull()
     fireEvent.click(screen.getByText(t('preview_diag_show')))
     expect(await screen.findByText(/坏页\.pdf/)).toBeTruthy()
     const codeRow = screen.getByText(/PDF_OPEN/)
