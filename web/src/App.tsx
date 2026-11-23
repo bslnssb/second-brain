@@ -1,6 +1,7 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { baseName, dirName, fmtSize, fmtTime, mergeHits, midName, nextSortCol, setTimeFormat, SORT_KEYS, type Hit, type SortCol, type SortColState, type SortKey } from './lib/hits'
 import { parseQSyn } from './lib/qsyn'
+import { previewOpenOnStart } from './lib/previewState'
 import { DiagnosticsModal, Preview, SettingsDrawer, SupportModal, WhyNotFoundModal } from './ui/panels'
 import { useColResize } from './ui/useColResize'
 import { TitleBar } from './ui/titlebar'
@@ -674,8 +675,17 @@ export default function App() {
     window.addEventListener('sb-lang', h)
     return () => window.removeEventListener('sb-lang', h)
   }, [])
-  // 详情面板默认关闭（用户明确要求：别一进来就占掉三分之一宽度）；只有手动开过才记住
-  const [pv, setPv] = useState(() => localStorage.getItem('sb_pv') === '1')
+  // 第 427 项：首次启动默认打开详情栏（很多人用它看文档/图片）；
+  // 之后严格记住用户最后一次选择：用户按 X 关掉也会落盘，下次不再自动打开。
+  const [pv, setPvState] = useState(previewOpenOnStart)
+  const setPv = (open: boolean) => {
+    try {
+      localStorage.setItem('sb_pv', open ? '1' : '0')
+    } catch {
+      // 隐私模式/禁用存储时只影响记忆，不影响本次使用
+    }
+    setPvState(open)
+  }
   const [view, setView] = useState<'list' | 'grid'>(() =>
     localStorage.getItem('sb_view') === 'grid' ? 'grid' : 'list',
   )
@@ -1612,11 +1622,7 @@ export default function App() {
         </button>
         <button
           className={`grid h-8 w-8 place-items-center rounded-lg border border-line ${pv ? 'text-accent' : 'text-sub'} hover:text-ink`}
-          onClick={() => {
-            const next = !pv
-            localStorage.setItem('sb_pv', next ? '1' : '0')
-            setPv(next)
-          }}
+          onClick={() => setPv(!pv)}
           title={t('preview')}
           aria-label={t('preview')} data-act="preview"
         >
