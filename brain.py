@@ -19342,6 +19342,7 @@ MINI_UI = {
         'img_pill': '点击放大查看图片（按 Enter 识字搜索，Delete 删除）',
         'img_pill_del': '删除图片 (Delete)',
         'trans_title': '翻译', 'trans_auto': '自动（译成中文）',
+        'trans_pin': '固定', 'trans_pin_hint': '固定显示：切到截图工具也不收起；再点一次恢复点外面自动关闭',
 'trans_ph': '请在上方搜索框输入想要翻译的内容', 'trans_doing': '翻译中...',
 'trans_timeout': '翻译超时',
 'trans_fail': '未获取到翻译结果（可能引擎只返回了原文或这会儿连不上）',
@@ -19380,6 +19381,7 @@ MINI_UI = {
         'img_pill': 'Click to enlarge (Enter to OCR-search, Delete to remove)',
         'img_pill_del': 'Remove image (Delete)',
         'trans_title': 'Translate', 'trans_auto': 'Auto (into English)',
+        'trans_pin': 'Pin', 'trans_pin_hint': 'Keep visible while switching to a screenshot tool; click again to resume auto-close',
         'trans_ph': 'Type the text to translate in the search box above',
         'trans_doing': 'Translating...', 'trans_timeout': 'Translation timed out',
         'trans_fail': 'No translation returned (the engine may have echoed the source, '
@@ -19422,6 +19424,7 @@ MINI_UI = {
         'img_pill': 'Clic para ampliar (Enter para OCR, Delete para quitar)',
         'img_pill_del': 'Quitar imagen (Delete)',
         'trans_title': 'Traducir', 'trans_auto': 'Automático (a español)',
+        'trans_pin': 'Fijar', 'trans_pin_hint': 'Mantener visible al cambiar a una herramienta de captura; pulsa de nuevo para cerrar al hacer clic fuera',
         'trans_ph': 'Escribe arriba, en el buscador, el texto que quieres traducir',
         'trans_doing': 'Traduciendo...', 'trans_timeout': 'La traducción tardó demasiado',
         'trans_fail': 'No se obtuvo traducción (puede que el motor solo devolviera el original '
@@ -19464,6 +19467,7 @@ MINI_UI = {
         'img_pill': 'Clique para ampliar (Enter para OCR, Delete para remover)',
         'img_pill_del': 'Remover imagem (Delete)',
         'trans_title': 'Traduzir', 'trans_auto': 'Automático (para português)',
+        'trans_pin': 'Fixar', 'trans_pin_hint': 'Manter visível ao mudar para uma ferramenta de captura; clique novamente para voltar a fechar ao clicar fora',
         'trans_ph': 'Digite acima, na caixa de busca, o texto que quer traduzir',
         'trans_doing': 'Traduzindo...', 'trans_timeout': 'A tradução demorou demais',
         'trans_fail': 'Nenhuma tradução recebida (o motor pode ter devolvido o original '
@@ -19504,6 +19508,7 @@ MINI_UI = {
         'img_pill': 'बड़ा करने के लिए क्लिक करें (Enter से खोज, Delete से हटाएँ)',
         'img_pill_del': 'चित्र हटाएँ (Delete)',
         'trans_title': 'अनुवाद', 'trans_auto': 'स्वतः (हिन्दी में)',
+        'trans_pin': 'पिन', 'trans_pin_hint': 'स्क्रीनशॉट टूल पर जाने पर भी दिखाए रखें; फिर दबाकर बाहर क्लिक पर बंद करना बहाल करें',
         'trans_ph': 'ऊपर खोज बॉक्स में वह टेक्स्ट लिखें जिसका अनुवाद चाहिए',
         'trans_doing': 'अनुवाद हो रहा है...', 'trans_timeout': 'अनुवाद में समय लगा',
         'trans_fail': 'कोई अनुवाद नहीं मिला (शायद इंजन ने मूल टेक्स्ट लौटाया या कनेक्शन नहीं है)',
@@ -19943,6 +19948,9 @@ line-height:1;padding:0 2px}
 .tb-lang-select{font-size:11px;color:rgb(var(--sb-ink));background:rgb(var(--sb-line) / .4);border:1px solid rgb(var(--sb-line));padding:2px 6px;border-radius:5px;outline:none;cursor:pointer;max-width:180px;text-overflow:ellipsis}
 .tb-lang-select:hover{border-color:rgb(var(--sb-accent))}
 .tb-lang-note{font-size:10.5px;color:rgb(var(--sb-sub));white-space:nowrap;max-width:110px;overflow:hidden;text-overflow:ellipsis}
+.tb-pin-btn{font-size:11px;font-weight:500;color:rgb(var(--sb-sub));background:transparent;border:1px solid rgb(var(--sb-line));padding:2px 7px;border-radius:5px;cursor:pointer;white-space:nowrap}
+.tb-pin-btn:hover{border-color:rgb(var(--sb-accent))}
+.tb-pin-btn.on{color:#fff;background:rgb(var(--sb-accent));border-color:rgb(var(--sb-accent))}
 .tb-run-btn{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:#fff;background:rgb(var(--sb-accent));border:none;padding:3px 9px;border-radius:5px;cursor:pointer;transition:opacity .15s}
 .tb-run-btn:hover{opacity:.9}
 .tb-results{display:flex;flex-direction:column;gap:6px;overflow-y:auto;max-height:200px}
@@ -20119,6 +20127,7 @@ line-height:1;padding:0 2px}
           <option value="vi">Tiếng Việt</option>
         </select>
         <span class="tb-lang-note" id="tbLangNote"></span>
+        <button class="tb-pin-btn" id="tbPinBtn" onclick="toggleTransPin(event)" title="__U_trans_pin_hint__" aria-pressed="false">__U_trans_pin__</button>
         <button class="tb-run-btn" id="tbBtnRun" onclick="doMiniTranslate(event)" title="__TIP_RUN__">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>
           <span>__U_trans_title__</span>
@@ -22166,11 +22175,26 @@ function scheduleTrans(){
 // 第 429 项：中文界面给目标语言补中文备注（Italiano → 意大利语 Italiano），
 // 并在下拉框旁显示「当前：意大利语」。其他界面语言仍保持原生写法。
 var UI_CODE = '__UI_CODE__';
+var transPinned = false;
 var TRANS_LANG_CN = {
   'en': '英语', 'ja': '日语', 'ko': '韩语', 'fr': '法语', 'de': '德语',
   'es': '西班牙语', 'ru': '俄语', 'pt': '葡萄牙语', 'it': '意大利语',
   'ar': '阿拉伯语', 'th': '泰语', 'vi': '越南语'
 };
+
+function setTransPin(on){
+  transPinned = !!on;
+  var b = document.getElementById('tbPinBtn');
+  if(b){
+    b.classList.toggle('on', transPinned);
+    b.setAttribute('aria-pressed', transPinned ? 'true' : 'false');
+  }
+}
+
+function toggleTransPin(e){
+  if(e && e.stopPropagation) e.stopPropagation();
+  setTransPin(!transPinned);
+}
 
 function updateTransLangNote(){
   var sel = document.getElementById('tbLangSelect');
@@ -22264,6 +22288,7 @@ function toggleTransPanel(e){
     closeSnipBox();
     closeClipPanel();
     closeImgPreview();
+    setTransPin(false);
     LIST.innerHTML = '';
     FOOT.classList.add('hide');
     RH.classList.add('hide');
@@ -22282,6 +22307,7 @@ function closeTransPanel(e){
   var box = document.getElementById('transBox');
   if(box && !box.classList.contains('hide')){
     box.classList.add('hide');
+    setTransPin(false);
     var resDiv = document.getElementById('tbResults');
     if(resDiv) resDiv.innerHTML = '';
     if(Q && Q.value.trim()){
@@ -22292,6 +22318,17 @@ function closeTransPanel(e){
     resize();
   }
 }
+
+/* 第 430 项：翻译面板打开时，点窗口里其它区域就收起（不用先点 ×）。
+   点翻译按钮本身不在这里关，交给 toggleTransPanel 处理。 */
+document.addEventListener('click', function(e){
+  var box = document.getElementById('transBox');
+  if(!box || box.classList.contains('hide')) return;
+  var t = e.target;
+  if(box.contains(t)) return;
+  if(t && t.closest && t.closest('#btnTrans')) return;
+  closeTransPanel();
+});
 
 function doMiniTranslate(e){
   if(e && e.stopPropagation) e.stopPropagation();
@@ -22533,20 +22570,19 @@ window.addEventListener('blur',function(){
 
     if(document.hasFocus())return;
 
-    /* 第 428 项：翻译卡片打开时不要因为失焦把它清掉。
-       用户要截图/复制译文时，截图工具或别的窗口会抢焦点；
-       旧逻辑在这里 closeTransPanel()，结果一失焦就退回搜索结果，
-       截图根本来不及。翻译面板由用户点 × 或 Esc 主动关闭。 */
+    /* 第 430 项：默认恢复「点外面就收起」。只有用户主动点了「固定」才在失焦时保留，
+       这样截图前按一下固定即可，不必再牺牲正常关闭。 */
     var trBox = document.getElementById('transBox');
     var trOpen = !!(trBox && !trBox.classList.contains('hide'));
-    if(!trOpen) closeTransPanel();
+    var trKeep = trOpen && transPinned;
+    if(!trKeep) closeTransPanel();
     closeClipPanel();
     closeSnipBox();
     closeImgPreview();
 
-    if(API&&API.blurred)API.blurred(trOpen);
+    if(API&&API.blurred)API.blurred(trKeep);
 
-    else if(!trOpen&&API&&API.hide)API.hide();
+    else if(!trKeep&&API&&API.hide)API.hide();
 
   },180);
 

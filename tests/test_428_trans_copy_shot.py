@@ -24,13 +24,6 @@ class TestQuickTransCopyShot(unittest.TestCase):
         self.assertIn("copyText(txt, '__U_trans_copied__')", html)
         self.assertIn('.tb-card-text{font-size:12.5px;line-height:1.4;color:rgb(var(--sb-ink));user-select:text}', html)
 
-    def test_blur_keeps_translation_panel(self):
-        html = read('brain.py')
-        self.assertIn("var trOpen = !!(trBox && !trBox.classList.contains('hide'));", html)
-        self.assertIn('if(!trOpen) closeTransPanel();', html)
-        self.assertIn('API.blurred(trOpen);', html)
-        self.assertIn('else if(!trOpen&&API&&API.hide)API.hide();', html)
-
     def test_host_accepts_keep_on_blur(self):
         src = read('app_window.py')
         self.assertIn('def blurred(self, keep=False):', src)
