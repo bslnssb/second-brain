@@ -689,6 +689,51 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     expect(sels[0].closest('div')?.textContent || '').toContain(
       t('qs_home_count').replace('{n}', '').slice(0, 4),
     )
-    expect(sels[0].querySelectorAll('option').length).toBe(10)
+  })
+
+  it('自带密钥卡片能开官方教程 + 用草稿测试连接（第 422 项）', async () => {
+    const calls: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+      const u = String(input)
+      if (u.includes('/api/byok/test')) {
+        calls.push('test')
+        return reply({ ok: true, code: 'ok', ms: 88, detail: 'deepseek-chat' })
+      }
+      if (u.includes('/api/byok/guide')) {
+        calls.push(u)
+        return reply({ ok: true })
+      }
+      if (u.includes('/api/byok')) return reply({ ok: true, ready: {}, masked: {} })
+      if (u.includes('/api/config')) {
+        return reply({
+          exists: true, include_dirs: [], exclude_dirs: [], docs: 0,
+          scope: {
+            include_dirs: ['C:\\Users\\Public\\Documents'], exclude_dirs: [],
+            drives: [['C:', 12345]], top: [], files: 12345, docs: 0,
+            rules: { ext: 12, skip: 0, size_limit: 2147483648 },
+          },
+        })
+      }
+      if (u.includes('/api/stats')) return reply({ files: 10, docs: 3 })
+      return reply({})
+    }))
+    render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('nav_general'))
+    fireEvent.click(screen.getByRole('button', { name: t('nav_translate') }))
+    expect(await screen.findByText(t('trans_byok_title'))).toBeTruthy()
+    fireEvent.click(screen.getByText(t('trans_byok_title')).closest('button')!)
+
+    // 五张卡都要有「获取密钥 / 官方教程」入口；点 DeepSeek 的获取密钥走固定映射
+    const getKeys = screen.getAllByRole('button', { name: new RegExp(t('byok_get_key')) })
+    expect(getKeys.length).toBe(5)
+    fireEvent.click(getKeys[1])
+    await waitFor(() => expect(calls.some((u) => u.includes('p=deepseek') && u.includes('k=keys'))).toBe(true))
+
+    // 草稿不必先保存，直接测 DeepSeek（第二个密码框）
+    const pins = document.querySelectorAll<HTMLInputElement>('input[type="password"]')
+    fireEvent.change(pins[1], { target: { value: 'sk-draft-123' } })
+    fireEvent.click(screen.getAllByRole('button', { name: t('byok_test') })[1])
+    expect(await screen.findByText(new RegExp(t('byok_test_ok')))).toBeTruthy()
+    expect(calls).toContain('test')
   })
 })

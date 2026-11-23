@@ -559,6 +559,91 @@ class TestByokEngines(unittest.TestCase):
                                       tgt_lang='zh-CN')
         self.assertEqual('https://api.siliconflow.cn/v1/chat/completions', seen['url'])
 
+    def test_byok_guides_cover_all_and_are_https(self):
+        """第 422 项：每张密钥卡都要有官方「获取密钥 / 教程」链接，且只能是 https。"""
+        for pid in translator.BYOK_IDS:
+            g = translator.BYOK_GUIDES.get(pid) or {}
+            for kind in ('keys', 'docs'):
+                self.assertTrue(str(g.get(kind) or '').startswith('https://'),
+                                '%s 的 %s 链接缺失或不是 https' % (pid, kind))
+
+    def test_byok_test_empty_never_calls_network(self):
+        calls = []
+
+        def boom(*a, **kw):
+            calls.append(1)
+            raise AssertionError('没密钥不该发测试请求')
+
+        with mock.patch.object(translator, 'byok_cfg', return_value=self._cfg()), \
+                mock.patch.object(translator, '_open', boom):
+            res = translator.byok_test('deepseek', {})
+        self.assertEqual([], calls)
+        self.assertFalse(res['ok'])
+        self.assertEqual('empty', res['code'])
+
+    def test_byok_test_uses_draft_before_save(self):
+        """第 422 项：输入框里的草稿要先能测，不用先保存。"""
+        seen = {}
+
+        def fake(req, timeout=None):
+            seen['url'] = req.full_url
+            seen['auth'] = req.headers.get('Authorization')
+            seen['body'] = json.loads(req.data.decode('utf-8'))
+            return self._Resp({'model': 'deepseek-chat',
+                               'choices': [{'message': {'content': 'OK'}}]})
+
+        with mock.patch.object(translator, 'byok_cfg', return_value=self._cfg()), \
+                mock.patch.object(translator, '_open', fake):
+            res = translator.byok_test('deepseek', {'key': 'sk-draft-123'})
+        self.assertTrue(res['ok'])
+        self.assertEqual('ok', res['code'])
+        self.assertIn('sk-draft-123', seen['auth'])
+        self.assertIn('/chat/completions', seen['url'])
+        self.assertEqual(8, seen['body']['max_tokens'], '测试只发极短请求，别烧额度')
+
+    def test_byok_test_http_401_maps_auth(self):
+        import io as _io
+        import urllib.error as _ue
+
+        def boom(req, timeout=None):
+            raise _ue.HTTPError(req.full_url, 401, 'Unauthorized', {},
+                                _io.BytesIO(b'{"error": {"message": "Invalid API key"}}'))
+
+        with mock.patch.object(translator, 'byok_cfg', return_value=self._cfg()), \
+                mock.patch.object(translator, '_open', boom):
+            res = translator.byok_test('openai', {'key': 'sk-bad'})
+        self.assertFalse(res['ok'])
+        self.assertEqual('auth', res['code'])
+        self.assertEqual(401, res['status'])
+        self.assertIn('Invalid API key', res['detail'])
+
+    def test_byok_test_network_error_maps_network(self):
+        import urllib.error as _ue
+
+        def boom(req, timeout=None):
+            raise _ue.URLError('proxy unreachable')
+
+        with mock.patch.object(translator, 'byok_cfg', return_value=self._cfg()), \
+                mock.patch.object(translator, '_open', boom):
+            res = translator.byok_test('deepl', {'key': 'abc:fx'})
+        self.assertFalse(res['ok'])
+        self.assertEqual('network', res['code'])
+
+    def test_byok_test_redacts_key_from_provider_error(self):
+        """第 422 项：官方错误会把 key 前后几位回显，细节要给用户看，但密钥不能跟着出去。"""
+        import io as _io
+        import urllib.error as _ue
+
+        def boom(req, timeout=None):
+            raise _ue.HTTPError(req.full_url, 401, 'Unauthorized', {},
+                                _io.BytesIO(b'{"error": {"message": "Incorrect API key: sk-abc12345***-422"}}'))
+
+        with mock.patch.object(translator, 'byok_cfg', return_value=self._cfg()), \
+                mock.patch.object(translator, '_open', boom):
+            res = translator.byok_test('openai', {'key': 'sk-abc123456789-422'})
+        self.assertNotIn('sk-abc', res['detail'])
+        self.assertIn('sk-****', res['detail'])
+
     def test_byok_ready_covers_new_providers(self):
         ready = translator.byok_ready(self._cfg(google_api={'key': 'AIza'}, openai={'key': 'sk'}))
         self.assertTrue(ready['google_api'])

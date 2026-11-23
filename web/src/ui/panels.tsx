@@ -408,6 +408,33 @@ const BYOK_FORMS = [
   { id: 'baidu_api', nameKey: 'te_baidu_api', hintKey: 'byok_hint_baidu', fields: [{ k: 'appid', labelKey: 'te_field_appid' }, { k: 'secret', labelKey: 'byok_field_secret' }] },
 ]
 
+/** 第 422 项：一张密钥卡的测试状态。code 由后端给，界面负责翻成当前语言。 */
+type ByokTestState = {
+  busy: boolean
+  ok?: boolean
+  code?: string
+  ms?: number
+  status?: number
+  detail?: string
+}
+
+/** 第 422 项：测试失败时把后端 code 翻成人话；原始细节只作为补充，密钥永不回显。 */
+function byokErrText(st: ByokTestState): string {
+  const key =
+    st.code === 'empty' ? 'byok_test_empty'
+    : st.code === 'auth' ? 'byok_err_auth'
+    : st.code === 'quota' ? 'byok_err_quota'
+    : st.code === 'model' ? 'byok_err_model'
+    : st.code === 'network' ? 'byok_err_network'
+    : st.code === 'timeout' ? 'byok_err_timeout'
+    : st.code === 'bad' ? 'byok_err_bad'
+    : 'byok_err_http'
+  let text = t(key)
+  if (key === 'byok_err_http') text = text.replace('{status}', String(st.status || '?'))
+  if (st.detail && st.code !== 'empty') text = `${text} · ${st.detail}`
+  return text
+}
+
 export function TranslateSection({
   targetLang,
   onTargetLang,
@@ -432,6 +459,8 @@ export function TranslateSection({
   const [byokDraft, setByokDraft] = useState<Record<string, Record<string, string>>>({})
   const [byokMasked, setByokMasked] = useState<Record<string, Record<string, string>>>({})
   const [saveBusy, setSaveBusy] = useState('')
+  /** 第 422 项：每张卡的「测试连接」状态（成功/失败/进行中），不落盘。 */
+  const [byokTest, setByokTest] = useState<Record<string, ByokTestState>>({})
   /** 第 346 项：自带密钥那五张卡默认折叠 —— 绝大多数人不会填，摆出来只是刷屏。
    *  有任意一家已经配好密钥时自动展开（他要改/要清空，得看得见）。 */
   const [byokOpen, setByokOpen] = useState(false)
@@ -473,6 +502,37 @@ export function TranslateSection({
       setSaveBusy('')
     }
   }
+  const openByokGuide = (id: string, kind: 'keys' | 'docs') => {
+    // 第 422 项：桌面端由后端用系统浏览器打开；地址固定映射在 translator.BYOK_GUIDES，
+    // 前端不传 URL，避免给页面一个「打开任意链接」的入口。
+    fetch(`/api/byok/guide?p=${encodeURIComponent(id)}&k=${kind}`).catch(() => {})
+  }
+
+  const testByok = async (id: string) => {
+    setByokTest((prev) => ({ ...prev, [id]: { busy: true } }))
+    try {
+      const res = await fetch('/api/byok/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
+        body: JSON.stringify({ provider: id, fields: byokDraft[id] || {} }),
+      })
+      const d = await res.json()
+      setByokTest((prev) => ({
+        ...prev,
+        [id]: {
+          busy: false,
+          ok: !!d?.ok,
+          code: d?.code,
+          ms: typeof d?.ms === 'number' ? d.ms : undefined,
+          status: typeof d?.status === 'number' ? d.status : undefined,
+          detail: typeof d?.detail === 'string' ? d.detail : '',
+        },
+      }))
+    } catch {
+      setByokTest((prev) => ({ ...prev, [id]: { busy: false, ok: false, code: 'network' } }))
+    }
+  }
+
   const [results, setResults] = useState<{ engine: string; engine_id?: string; text: string; extra?: string; extra_code?: string }[]>([])
   // 第 271 项：后端会说明哪几家这次没参与（限流冷却 / 本机连不上 / 只用于词语），
   // 不然用户只看到一条结果，不知道另外四家是被自己省掉了还是坏了。
@@ -654,11 +714,16 @@ export function TranslateSection({
           {byokOpen && (
             <>
               <div className="text-[12.5px] text-sub mt-0.5 leading-5">{t('trans_byok_tip')}</div>
+              <div className="mt-1 text-[11.5px] text-sub/65 leading-5">{t('byok_test_note')}</div>
               <div className="mt-3 space-y-3">
             {BYOK_FORMS.map((f) => {
               const ready = !!byokReady?.[f.id]
               const draft = byokDraft[f.id] || {}
               const mask = byokMasked?.[f.id] || {}
+              const st = byokTest[f.id]
+              const busy = !!st?.busy
+              const hasDraft = f.fields.some((fd) => !!String(draft[fd.k] || '').trim())
+              const canTest = ready || hasDraft
               return (
                 <div key={f.id} className="rounded border border-line/60 bg-bg/20 p-2.5">
                   <div className="flex items-center gap-2">
@@ -667,7 +732,23 @@ export function TranslateSection({
                     <span className={`text-[11px] ${ready ? 'text-emerald-600' : 'text-sub/70'}`}>
                       {ready ? t('trans_byok_ready') : t('trans_byok_empty')}
                     </span>
-                    <span className="text-[11px] text-sub/60 ml-auto">{t(f.hintKey)}</span>
+                  </div>
+                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-5 text-sub/65">
+                    <span>{t(f.hintKey)}</span>
+                    <button
+                      type="button"
+                      onClick={() => openByokGuide(f.id, 'keys')}
+                      className="ml-auto text-accent hover:underline cursor-pointer"
+                    >
+                      ↗ {t('byok_get_key')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openByokGuide(f.id, 'docs')}
+                      className="text-accent hover:underline cursor-pointer"
+                    >
+                      ↗ {t('byok_docs')}
+                    </button>
                   </div>
                   <div className="mt-2 flex flex-wrap items-center gap-2">
                     {f.fields.map((fd) => (
@@ -675,9 +756,16 @@ export function TranslateSection({
                         key={fd.k}
                         type="password"
                         value={draft[fd.k] ?? ''}
-                        onChange={(e) =>
+                        onChange={(e) => {
                           setByokDraft((prev) => ({ ...prev, [f.id]: { ...(prev[f.id] || {}), [fd.k]: e.target.value } }))
-                        }
+                          // 改了输入，上一次的测试结论就过期了
+                          setByokTest((prev) => {
+                            if (!prev[f.id]) return prev
+                            const next = { ...prev }
+                            delete next[f.id]
+                            return next
+                          })
+                        }}
                         placeholder={
                           mask[fd.k]
                             ? `${t('trans_byok_placeholder')} ${mask[fd.k]}`
@@ -686,6 +774,15 @@ export function TranslateSection({
                         className="flex-1 min-w-[140px] rounded-md border border-line bg-bg/50 px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-accent"
                       />
                     ))}
+                    <button
+                      type="button"
+                      onClick={() => testByok(f.id)}
+                      disabled={busy || saveBusy === f.id || !canTest}
+                      className="flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-medium rounded-md border border-line/70 bg-bg/40 text-ink hover:bg-bg/60 disabled:opacity-50 disabled:cursor-default transition-colors cursor-pointer"
+                    >
+                      {busy && <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-ink/20 border-t-ink" />}
+                      <span>{busy ? t('byok_testing') : t('byok_test')}</span>
+                    </button>
                     <button
                       type="button"
                       onClick={() => saveByok(f.id, false)}
@@ -704,6 +801,24 @@ export function TranslateSection({
                       </button>
                     )}
                   </div>
+                  {st && !st.busy && (
+                    <div
+                      aria-live="polite"
+                      className={`mt-1.5 text-[11.5px] leading-5 break-words ${
+                        st.ok ? 'text-emerald-600' : 'text-rose-600'
+                      }`}
+                    >
+                      {st.ok ? (
+                        <span>
+                          ✓ {t('byok_test_ok')}
+                          {typeof st.ms === 'number' ? ` · ${st.ms} ms` : ''}
+                          {st.detail ? ` · ${st.detail}` : ''}
+                        </span>
+                      ) : (
+                        <span>✕ {t('byok_test_fail')} · {byokErrText(st)}</span>
+                      )}
+                    </div>
+                  )}
                 </div>
               )
             })}

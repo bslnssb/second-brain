@@ -23884,6 +23884,28 @@ def make_server(port=8765):
                 body = json.dumps({'ok': True, 'items': rows}, ensure_ascii=False).encode('utf-8')
                 ctype = 'application/json; charset=utf-8'
 
+            elif self.path.split('?')[0] == '/api/byok/guide':
+                # 第 422 项：「怎么获取 API」入口。前端只传 provider + keys/docs，
+                # 真正打开的地址由 translator.BYOK_GUIDES 固定映射 —— 不让页面传任意 URL。
+                import translator
+                qs = parse_qs(urlparse(self.path).query)
+                pid = (qs.get('p', [''])[0] or '').strip().lower()
+                kind = (qs.get('k', ['keys'])[0] or 'keys').strip().lower()
+                u = ((translator.BYOK_GUIDES.get(pid) or {}).get(kind)) if kind in ('keys', 'docs') else ''
+                if not u:
+                    body = json.dumps({'ok': False, 'err': 'no such guide'},
+                                      ensure_ascii=False).encode('utf-8')
+                else:
+                    try:
+                        import webbrowser
+                        opened = bool(webbrowser.open(u))
+                        body = json.dumps({'ok': opened, 'url': u},
+                                          ensure_ascii=False).encode('utf-8')
+                    except Exception as e:
+                        body = json.dumps({'ok': False, 'err': str(e)},
+                                          ensure_ascii=False).encode('utf-8')
+                ctype = 'application/json; charset=utf-8'
+
             elif self.path.split('?')[0] == '/api/byok':
                 # 第 274 项：自带密钥状态。**只回掩码和"配好了没"** ——
                 # 密钥本身永远不下发给前端、不写日志，用户填完就只有 settings.json 里那一份。
@@ -26691,6 +26713,21 @@ def make_server(port=8765):
                 body = json.dumps({'ok': ok, 'pinned': val}, ensure_ascii=False).encode('utf-8')
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if self.path.split('?')[0] == '/api/byok/test':
+                # 第 422 项：只测试、不保存。字段用当前输入框草稿；空字段沿用已保存值，
+                # 这样用户可以先粘 key 测通再保存，也能直接测已经存好的 key。
+                import translator
+                provider = (req.get('provider') or '').strip().lower() if isinstance(req, dict) else ''
+                fields = req.get('fields') if isinstance(req, dict) and isinstance(req.get('fields'), dict) else {}
+                res = translator.byok_test(provider, fields)
+                body = json.dumps(res, ensure_ascii=False).encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
                 self.end_headers()
                 self.wfile.write(body)
                 return

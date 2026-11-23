@@ -27,6 +27,7 @@ import concurrent.futures
 import json
 import os
 import re
+import socket
 import threading
 import time
 import urllib.error
@@ -141,6 +142,8 @@ _OVERALL = 3.0
 # 只有这一批真的在本次请求里，才把总等待放大到 6.5s；否则一切照旧 3.0s。
 _BYOK_TIMEOUT = 12.0
 _BYOK_OVERALL = 6.5
+# 第 422 项：设置页的「测试连接」只发一条极短请求，反馈要快，别让用户等 12 秒。
+_BYOK_TEST_TIMEOUT = 10.0
 # 词典类（有道/百度/金山）只适合词语，句子发了也是空结果还白烧配额。
 _DICT_ONLY = ('youdao', 'baidu', 'iciba')
 _WORD_MAX_WORDS = 3      # 英文等拉丁文本：≤3 个词算短语
@@ -549,6 +552,32 @@ BYOK_REQUIRED = {
 }
 BYOK_FIELDS = ('key', 'model', 'appid', 'secret')
 
+# 第 422 项：每张密钥卡的「获取密钥 / 官方教程」入口。
+# 只在后端按 provider id 映射固定官方地址，前端不能传任意 URL —— 这条路由会真的
+# 调起系统浏览器，开放任意地址等于给页面一个「随手打开钓鱼站」的按钮。
+BYOK_GUIDES = {
+    'google_api': {
+        'keys': 'https://console.cloud.google.com/apis/credentials',
+        'docs': 'https://docs.cloud.google.com/translate/docs/setup',
+    },
+    'deepseek': {
+        'keys': 'https://platform.deepseek.com/api_keys',
+        'docs': 'https://api-docs.deepseek.com/',
+    },
+    'deepl': {
+        'keys': 'https://www.deepl.com/your-account/keys',
+        'docs': 'https://developers.deepl.com/docs/getting-started/auth',
+    },
+    'openai': {
+        'keys': 'https://platform.openai.com/api-keys',
+        'docs': 'https://platform.openai.com/docs/quickstart',
+    },
+    'baidu_api': {
+        'keys': 'https://fanyi-api.baidu.com/manage/developer',
+        'docs': 'https://fanyi-api.baidu.com/doc/21',
+    },
+}
+
 # 译文语言给 DeepSeek 看的自然语言名字（提示词里用中文名最稳）
 _LANG_CN = {
     'zh-CN': '简体中文', 'zh': '简体中文', 'en': '英文', 'ja': '日文', 'ko': '韩文',
@@ -799,6 +828,238 @@ def _fetch_baidu_api(text, src_lang, tgt_lang):
     if looks_echo(text, out):
         return {'engine': '百度开放平台', 'echo': True}
     return {'engine': '百度开放平台', 'text': out, 'extra': '官方 API'}
+
+
+# ------------------------------------------------ 第 422 项：自带密钥「测试连接」
+# 目标和翻译时完全一致：真发一条极短请求，验证 key / base URL / 模型名 / 账号额度都能用。
+# 不落盘、不改 settings、不写日志；前端把当前输入框里的草稿传过来，留空的字段沿用已保存值，
+# 所以用户可以先粘上 key 点测试，确认通了再保存。
+class _ByokTestError(Exception):
+    def __init__(self, code, detail):
+        super().__init__(detail)
+        self.code = code
+        self.detail = str(detail or '')
+
+
+def _byok_test_json(req):
+    with _open(req, timeout=_BYOK_TEST_TIMEOUT) as resp:
+        raw = resp.read().decode('utf-8', 'replace')
+    try:
+        return json.loads(raw)
+    except Exception:
+        raise _ByokTestError('bad', raw[:160] or 'not JSON')
+
+
+def _byok_detail_from_body(raw, fallback=''):
+    """从各家错误体里挑一句人看得懂的话；挑不到就用原始片段。"""
+    raw = (raw or '').strip()
+    try:
+        obj = json.loads(raw)
+    except Exception:
+        return raw[:160] or fallback
+    if isinstance(obj, dict):
+        err = obj.get('error')
+        if isinstance(err, dict) and err.get('message'):
+            return str(err['message'])[:180]
+        if isinstance(err, str) and err:
+            return err[:180]
+        for k in ('message', 'error_msg', 'msg', 'detail', 'error_description'):
+            if obj.get(k):
+                return str(obj[k])[:180]
+        if obj.get('error_code'):
+            return ('%s: %s' % (obj.get('error_code'), obj.get('error_msg') or '')).strip()[:180]
+    return raw[:160] or fallback
+
+
+def _byok_redact_detail(detail, cfg=None):
+    """官方错误偶尔会把密钥前后几位回显出来（OpenAI 就是 `sk-inval*******-422`）。
+    这条细节要显示在设置页，所以先把完整密钥/疑似 token 抹掉，只留人话。"""
+    s = str(detail or '')
+    cfg = cfg or {}
+    for f in ('key', 'secret'):
+        v = str(cfg.get(f) or '')
+        if len(v) >= 6:
+            s = s.replace(v, '******')
+    s = re.sub(r'(?i)\b(?:sk|AIza)[A-Za-z0-9*_\-]{6,}',
+               lambda m: m.group(0)[:3] + '****', s)
+    return s[:180]
+
+
+def _byok_test_fail(exc, cfg=None):
+    """把网络/HTTP/接口体错误收敛成前端能翻译的 code + 一句原始细节。"""
+    if isinstance(exc, _ByokTestError):
+        return {'ok': False, 'code': exc.code,
+                'detail': _byok_redact_detail(exc.detail, cfg)}
+    if isinstance(exc, urllib.error.HTTPError):
+        try:
+            raw = exc.read().decode('utf-8', 'replace')
+        except Exception:
+            raw = ''
+        detail = _byok_redact_detail(_byok_detail_from_body(raw, str(exc.reason or '')), cfg)
+        low = detail.lower()
+        if exc.code in (401, 403):
+            code = 'auth'
+        elif exc.code in (402, 429, 456):
+            code = 'quota'
+        elif exc.code == 400 and any(k in low for k in ('model', 'deployment', 'not exist', 'not found')):
+            code = 'model'
+        else:
+            code = 'http'
+        return {'ok': False, 'code': code, 'status': int(exc.code), 'detail': detail}
+    if isinstance(exc, urllib.error.URLError):
+        reason = exc.reason
+        if isinstance(reason, (TimeoutError, socket.timeout)):
+            return {'ok': False, 'code': 'timeout',
+                    'detail': _byok_redact_detail(reason, cfg)}
+        return {'ok': False, 'code': 'network',
+                'detail': _byok_redact_detail(reason, cfg)}
+    if isinstance(exc, (TimeoutError, socket.timeout)):
+        return {'ok': False, 'code': 'timeout',
+                'detail': _byok_redact_detail(exc, cfg)}
+    return {'ok': False, 'code': 'unknown',
+            'detail': _byok_redact_detail(exc, cfg)}
+
+
+def _test_google_api(cfg):
+    form = {'q': 'hello', 'target': 'zh-CN', 'format': 'text', 'key': cfg.get('key') or ''}
+    req = urllib.request.Request(
+        'https://translation.googleapis.com/language/translate/v2',
+        data=urllib.parse.urlencode(form).encode('utf-8'),
+        headers={'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': _UA})
+    data = _byok_test_json(req)
+    tr = ((data.get('data') or {}).get('translations') or [])
+    if not tr:
+        raise _ByokTestError('bad', 'Google returned no translation')
+    return 'Google Cloud Translation'
+
+
+def _test_deepseek(cfg):
+    base = 'https://api.deepseek.com'
+    model = 'deepseek-chat'
+    raw = (cfg.get('model') or '').strip()
+    if raw.startswith('http'):
+        base = raw.rstrip('/')
+    elif raw:
+        model = raw
+    body = {
+        'model': model,
+        'messages': [{'role': 'user', 'content': 'Reply with exactly: OK'}],
+        'temperature': 0,
+        'max_tokens': 8,
+        'stream': False,
+    }
+    req = urllib.request.Request(
+        base + '/chat/completions', data=json.dumps(body).encode('utf-8'),
+        headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg['key'],
+                 'User-Agent': _UA})
+    data = _byok_test_json(req)
+    if not (data.get('choices') or []):
+        raise _ByokTestError('bad', 'DeepSeek returned no choices')
+    return str(data.get('model') or model)
+
+
+def _test_deepl(cfg):
+    key = cfg.get('key') or ''
+    host = 'https://api-free.deepl.com' if key.endswith(':fx') else 'https://api.deepl.com'
+    form = {'text': 'hello', 'target_lang': 'ZH'}
+    req = urllib.request.Request(
+        host + '/v2/translate', data=urllib.parse.urlencode(form).encode('utf-8'),
+        headers={'Authorization': 'DeepL-Auth-Key ' + key, 'User-Agent': _UA,
+                 'Content-Type': 'application/x-www-form-urlencoded'})
+    data = _byok_test_json(req)
+    if not (data.get('translations') or []):
+        raise _ByokTestError('bad', 'DeepL returned no translation')
+    return 'DeepL Free' if key.endswith(':fx') else 'DeepL Pro'
+
+
+def _test_openai(cfg):
+    base = 'https://api.openai.com/v1'
+    model = 'gpt-4o-mini'
+    raw = (cfg.get('model') or '').strip()
+    if raw.startswith('http'):
+        base = raw.rstrip('/')
+    elif raw:
+        model = raw
+    body = {
+        'model': model,
+        'messages': [{'role': 'user', 'content': 'Reply with exactly: OK'}],
+        'temperature': 0,
+        'max_tokens': 8,
+        'stream': False,
+    }
+    req = urllib.request.Request(
+        base + '/chat/completions', data=json.dumps(body).encode('utf-8'),
+        headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg['key'],
+                 'User-Agent': _UA})
+    data = _byok_test_json(req)
+    if not (data.get('choices') or []):
+        raise _ByokTestError('bad', 'OpenAI-compatible endpoint returned no choices')
+    return str(data.get('model') or model)
+
+
+def _test_baidu_api(cfg):
+    import hashlib
+    appid = cfg.get('appid') or ''
+    secret = cfg.get('secret') or ''
+    text = 'hello'
+    salt = str(int(time.time() * 1000))
+    sign = hashlib.md5((appid + text + salt + secret).encode('utf-8')).hexdigest()
+    form = {'q': text, 'from': 'en', 'to': 'zh', 'appid': appid, 'salt': salt, 'sign': sign}
+    req = urllib.request.Request(
+        'https://fanyi-api.baidu.com/api/trans/vip/translate',
+        data=urllib.parse.urlencode(form).encode('utf-8'),
+        headers={'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': _UA})
+    data = _byok_test_json(req)
+    err = str(data.get('error_code') or '')
+    if err:
+        low = (str(data.get('error_msg') or '')).lower()
+        if err in ('52003', '54001', '58001') or 'sign' in low or 'auth' in low:
+            code = 'auth'
+        elif err in ('54003', '54004', '54005') or 'limit' in low or 'balance' in low:
+            code = 'quota'
+        else:
+            code = 'http'
+        raise _ByokTestError(code, '%s: %s' % (err, data.get('error_msg') or ''))
+    parts = [str(x.get('dst') or '') for x in (data.get('trans_result') or [])]
+    if not parts:
+        raise _ByokTestError('bad', 'Baidu returned no translation')
+    return 'Baidu Translate API'
+
+
+_BYOK_TESTERS = {
+    'google_api': _test_google_api,
+    'deepseek': _test_deepseek,
+    'deepl': _test_deepl,
+    'openai': _test_openai,
+    'baidu_api': _test_baidu_api,
+}
+
+
+def byok_test(provider, fields=None):
+    """测试一家自带密钥。返回 {ok, code, ms, detail}，绝不回显密钥。"""
+    pid = str(provider or '').strip().lower()
+    if pid not in BYOK_IDS:
+        return {'ok': False, 'code': 'unknown_provider', 'detail': pid}
+    cfg = dict(byok_cfg().get(pid) or {})
+    if isinstance(fields, dict):
+        for f in BYOK_FIELDS:
+            if f not in fields:
+                continue
+            v = str(fields.get(f) or '').strip()
+            if v:
+                cfg[f] = v
+    missing = [f for f in BYOK_REQUIRED[pid] if not cfg.get(f)]
+    if missing:
+        return {'ok': False, 'code': 'empty', 'detail': ','.join(missing)}
+    t0 = time.monotonic()
+    try:
+        detail = _BYOK_TESTERS[pid](cfg)
+    except Exception as e:
+        out = _byok_test_fail(e, cfg)
+        out['ms'] = int((time.monotonic() - t0) * 1000)
+        return out
+    return {'ok': True, 'code': 'ok', 'ms': int((time.monotonic() - t0) * 1000),
+            'detail': detail}
 
 
 # ------------------------------------------------ 引擎注册表（第 268 项）
