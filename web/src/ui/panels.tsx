@@ -4489,9 +4489,13 @@ export function Preview({
      是因为后面所有翻页/展开/箭头逻辑都挂在它身上，改名只会制造噪音。 */
   const PAGE_EXT = ['pdf', 'doc', 'docx', 'wps', 'rtf', 'ppt', 'pptx', 'dps']
   const isPdf = PAGE_EXT.includes(String(row.e || row.p.split('.').pop() || '').replace(/^\./, '').toLowerCase())
-  const thumbSrc = (xl: boolean) =>
-    `/api/thumb?p=${encodeURIComponent(row.p)}&big=1${xl ? '&xl=1' : ''}` +
-    (isPdf ? `&pg=${page}` : '') +
+  /* 第 426 项：GIF 不能走 /api/thumb —— 后端会把它缩成静态 PNG 首帧，
+     用户看到的就是「不会动」。详情和灯箱都改用原图出口，浏览器才会按 GIF 播放动画。 */
+  const isAnimatedGif = thumbExt === 'gif'
+  const thumbSrc = (xl: boolean) => {
+    if (isAnimatedGif) return `/api/raw?p=${encodeURIComponent(row.p)}`
+    return `/api/thumb?p=${encodeURIComponent(row.p)}&big=1${xl ? '&xl=1' : ''}` +
+      (isPdf ? `&pg=${page}` : '') +
     /* 第 390 项：Office 页图也带 q —— 后端用它在 Word 里定出命中页、只导那几页。
        第 387 项当初去掉 q 是怕每敲一个字就重排一次转换；现在 key 按文件去重、
        已经排队没开工的任务只会把 q 换新，不会重复转换，所以可以带回来。 */
@@ -4510,6 +4514,7 @@ export function Preview({
     /* 重试用：只用来打破浏览器对 204 的缓存，让同一个地址能真的重发；
        第 412 项：force=1 还要绕过后端 5 分钟失败负缓存，否则重新加载永远 204 */
     (pgTry ? `&t=${pgTry}&force=1` : '')
+  }
 
   /* 第 387 项：Office 首次预览要后台把文档转成 PDF，**几秒到几十秒都有可能**
      （实测 57MB 的 docx 25 秒都转不完，第 385 项那版的同步超时就是在这里把整机拖卡的）。
