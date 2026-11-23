@@ -60,10 +60,13 @@ _Q = r"""('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
 # 允许与英文完全相同的键：西语里 General/Audio 本来就写成一样。
 # 第 278 项：引擎品牌名与字段名本来就不翻（MyMemory/Youdao/Baidu/iCIBA/DeepSeek/DeepL、
 # API Key、APP ID、sk-…），照抄英文是对的。
+# row_h_sample_* 是设置页的「示例文件」，故意统一用英文，展示国际化效果；
+# 它不是界面文案，不能按漏翻处理。
 _I18N_SAME_OK = {'kind_audio', 'care_title',
                  'sub_pdf', 'sub_word', 'sub_excel', 'sub_ppt', 'sub_md',
                  'te_mymemory', 'te_youdao', 'te_baidu', 'te_iciba', 'te_deepseek', 'te_deepl',
-                 'te_deepseek_hint', 'te_field_api_key', 'te_field_appid'}
+                 'te_deepseek_hint', 'te_field_api_key', 'te_field_appid',
+                 'row_h_sample_name', 'row_h_sample_snip'}
 
 
 def _i18n_dicts(s):

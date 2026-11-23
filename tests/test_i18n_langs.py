@@ -18,7 +18,9 @@ Q = r"""('(?:[^'\\]|\\.)*'|"(?:[^"\\]|\\.)*")"""
 SAME_OK = {'kind_audio', 'care_title',
            'sub_pdf', 'sub_word', 'sub_excel', 'sub_ppt', 'sub_md',
            'te_mymemory', 'te_youdao', 'te_baidu', 'te_iciba', 'te_deepseek', 'te_deepl',
-           'te_deepseek_hint', 'te_field_api_key', 'te_field_appid'}
+           'te_deepseek_hint', 'te_field_api_key', 'te_field_appid',
+           # 设置页行高示例故意统一用英文，展示国际化；不是漏翻
+           'row_h_sample_name', 'row_h_sample_snip'}
 
 
 def dicts():
