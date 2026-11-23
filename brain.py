@@ -32,11 +32,19 @@
 
 """
 
+import base64
+
 import csv
 
 import ctypes
 
+import datetime
+
 import hashlib
+
+import hmac
+
+import secrets
 
 import io
 
@@ -114,7 +122,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.57'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.58'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
@@ -15557,6 +15565,474 @@ def _settings_mark(key, val):
 
 
 
+# ── AI 接入（MCP + 本地 REST）────────────────────────────────────────────
+#
+# 对标 Gety 的做法：本地索引不搬家，只把「搜索 / 取全文 / 列数据源」三件事
+# 以 MCP（Streamable HTTP）和 REST 暴露给外部 AI 客户端。所有请求仍然只走
+# 127.0.0.1，鉴权用每客户端独立的一把 sk-memex-api-… key，索引内容不出本机。
+
+AI_SETTINGS_KEY = 'ai_integrations'
+AI_KEY_PREFIX = 'sk-memex-api-'
+AI_DOC_MAX = 200000          # 单次 GetDoc 返回的正文上限，避免把 AI 上下文撑爆
+
+AI_MCP_TOOLS = (
+    {
+        'name': 'Search',
+        'description': ('Search the user\'s local Memex file index. Returns matching '
+                        'documents with connector_id, doc_id, path and a short snippet. '
+                        'Call GetDoc with connector_id/doc_id to read the full text.'),
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'query': {'type': 'string', 'description': 'Keywords, file name or natural-language query.'},
+                'folders': {'type': 'array', 'items': {'type': 'string'},
+                            'description': 'Optional folder paths or connector ids to limit the search.'},
+                'connector_names_filter': {'type': 'array', 'items': {'type': 'string'},
+                                           'description': 'Optional connector names to limit the search.'},
+                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50, 'default': 10},
+                'semantic_search': {'type': 'boolean', 'default': True,
+                                    'description': 'Accepted for Gety compatibility; Memex searches its local FTS index.'},
+                'update_time_filter': {
+                    'type': 'object',
+                    'properties': {'from': {'type': 'string'}, 'to': {'type': 'string'}},
+                    'description': 'ISO 8601 lower/upper bound on file modified time.',
+                },
+                'sort_by': {'type': 'string', 'enum': ['default', 'update_time']},
+                'sort_order': {'type': 'string', 'enum': ['asc', 'desc']},
+            },
+            'required': ['query'],
+        },
+    },
+    {
+        'name': 'GetDoc',
+        'description': 'Read the full text of one indexed document by connector_id and doc_id.',
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'connector_id': {'type': 'string'},
+                'doc_id': {'type': 'string'},
+            },
+            'required': ['connector_id', 'doc_id'],
+        },
+    },
+    {
+        'name': 'ListConnectors',
+        'description': 'List the local data sources (folders) that Memex exposes to AI.',
+        'inputSchema': {'type': 'object', 'properties': {}},
+    },
+)
+
+
+def _ai_key():
+    return AI_KEY_PREFIX + secrets.token_hex(24)
+
+
+def _ai_items_read():
+    """读 settings.json 里的集成列表；坏数据当作空，绝不让设置页打不开。"""
+    raw = _settings_read().get(AI_SETTINGS_KEY)
+    out = []
+    if isinstance(raw, list):
+        for it in raw:
+            if not isinstance(it, dict):
+                continue
+            k = str(it.get('key') or '')
+            if not k.startswith(AI_KEY_PREFIX):
+                continue
+            out.append({
+                'id': str(it.get('id') or '') or hashlib.sha1(k.encode()).hexdigest()[:12],
+                'name': str(it.get('name') or 'AI 接入')[:60],
+                'key': k,
+                'created': it.get('created') or int(time.time()),
+            })
+    return out
+
+
+def _ai_items_write(items):
+    return _settings_update({AI_SETTINGS_KEY: items})[0]
+
+
+def _ai_public(it):
+    """给设置页的视图：key 只露尾巴，复制配置时前端用 reveal 字段。"""
+    key = str(it.get('key') or '')
+    return {
+        'id': it.get('id'),
+        'name': it.get('name'),
+        'created': it.get('created'),
+        'key_masked': (key[:len(AI_KEY_PREFIX) + 6] + '…' + key[-4:]) if len(key) > 12 else '…',
+        'key': key,
+    }
+
+
+def _ai_bearer(headers):
+    raw = str((headers or {}).get('Authorization') or '').strip()
+    if not raw.lower().startswith('bearer '):
+        return ''
+    return raw[7:].strip()
+
+
+def _ai_auth(headers):
+    """返回命中的集成 dict；没有/不对返回 None。constant-time 比对。"""
+    tok = _ai_bearer(headers)
+    if not tok:
+        return None
+    for it in _ai_items_read():
+        if hmac.compare_digest(tok, str(it.get('key') or '')):
+            return it
+    return None
+
+
+def _ai_connector_roots():
+    """数据源 = scope.json 的 include_dirs；没配就退回应用目录。
+
+    每个 connector 的 id 由路径哈希得到，稳定、可回传给 Search 的 folders。
+    """
+    conf = _scope_conf()
+    raw = conf.get('include_dirs') if isinstance(conf, dict) else None
+    roots = []
+    for p in (raw or []):
+        p = str(p or '').strip()
+        if not p:
+            continue
+        try:
+            p = os.path.abspath(os.path.expanduser(p))
+        except Exception:
+            continue
+        if p and p not in roots:
+            roots.append(p)
+    if not roots:
+        roots = [str(app_dir())]
+    out = []
+    for p in roots:
+        cid = 'folder:' + hashlib.sha1(os.path.normcase(p).encode('utf-8')).hexdigest()[:12]
+        out.append({'id': cid, 'name': os.path.basename(p.rstrip('\\/')) or p,
+                    'type': 'folder', 'rootPath': p})
+    # 文件名索引覆盖全盘，正文范围之外的命中也要能打开；给一个「全部索引」兜底数据源。
+    out.append({'id': 'folder:all', 'name': '全部索引', 'type': 'all', 'rootPath': ''})
+    return out
+
+
+def _ai_connector_for_path(path):
+    np = os.path.normcase(os.path.abspath(path))
+    best = None
+    for c in _ai_connector_roots():
+        root = os.path.normcase(os.path.abspath(c['rootPath']))
+        pref = root.rstrip('\\/') + os.sep
+        if np == root or np.startswith(pref):
+            if best is None or len(root) > len(best['rootPath']):
+                best = c
+    return best or {'id': 'folder:all', 'name': '全部索引', 'type': 'all', 'rootPath': ''}
+
+
+def _ai_doc_id(path):
+    return base64.urlsafe_b64encode(str(path).encode('utf-8')).decode('ascii').rstrip('=')
+
+
+def _ai_doc_path(doc_id):
+    s = str(doc_id or '').strip()
+    if not s or len(s) > 8192:
+        return ''
+    try:
+        pad = '=' * (-len(s) % 4)
+        return base64.urlsafe_b64decode((s + pad).encode('ascii')).decode('utf-8')
+    except Exception:
+        return ''
+
+
+def _ai_clean_snippet(s):
+    s = re.sub(r'[\x01\x02]', '', str(s or ''))
+    return re.sub(r'\s+', ' ', s).strip()
+
+
+def _ai_iso(ts):
+    try:
+        return datetime.datetime.fromtimestamp(float(ts)).astimezone().isoformat(timespec='seconds')
+    except Exception:
+        return ''
+
+
+def _ai_parse_iso(s):
+    s = str(s or '').strip()
+    if not s:
+        return None
+    try:
+        if s.endswith('Z'):
+            s = s[:-1] + '+00:00'
+        dt = datetime.datetime.fromisoformat(s)
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=datetime.timezone.utc)
+        return dt.timestamp()
+    except Exception:
+        return None
+
+
+def _ai_filters(args):
+    """把 MCP/REST 参数收成可执行条件；坏参数一律回清晰错误。"""
+    args = args if isinstance(args, dict) else {}
+    q = str(args.get('query') or '').strip()
+    if not q:
+        return None, {'code': 'REQUEST_VALIDATION_FAILED', 'message': 'query is required'}
+    try:
+        raw_limit = args.get('limit', 10)
+        if raw_limit is None or raw_limit == '':
+            raw_limit = 10
+        limit = int(raw_limit)
+    except Exception:
+        limit = 10
+    limit = max(1, min(50, limit))
+    folders = args.get('folders') or []
+    if isinstance(folders, str):
+        folders = [folders]
+    folders = [str(x).strip() for x in folders if str(x or '').strip()]
+    names = args.get('connector_names_filter') or []
+    if isinstance(names, str):
+        names = [names]
+    names = [str(x).strip().lower() for x in names if str(x or '').strip()]
+    utf = args.get('update_time_filter') or {}
+    frm = _ai_parse_iso(utf.get('from')) if isinstance(utf, dict) else None
+    to = _ai_parse_iso(utf.get('to')) if isinstance(utf, dict) else None
+    if frm is not None and to is not None and frm > to:
+        frm, to = to, frm
+    sort_by = str(args.get('sort_by') or 'default')
+    if sort_by not in ('default', 'update_time'):
+        sort_by = 'default'
+    sort_order = str(args.get('sort_order') or 'desc').lower()
+    if sort_order not in ('asc', 'desc'):
+        sort_order = 'desc'
+    return {
+        'query': q, 'limit': limit, 'folders': folders, 'names': names,
+        'from': frm, 'to': to, 'sort_by': sort_by, 'sort_order': sort_order,
+        'content_only': False,
+        'semantic_search': bool(args.get('semantic_search', True)),
+    }, None
+
+
+def _ai_filter_items(items, f, connectors):
+    """按 folders / 数据源名 / 修改时间过滤。folders 同时接受路径和 connector id。"""
+    root_paths = []
+    for x in f['folders']:
+        for c in connectors:
+            if x == c['id']:
+                root_paths.append(c['rootPath'])
+                break
+        else:
+            root_paths.append(x)
+    roots = [os.path.normcase(os.path.abspath(p)) for p in root_paths if p]
+
+    def _under(p):
+        np = os.path.normcase(os.path.abspath(p))
+        for r in roots:
+            rr = r.rstrip('\\/')
+            if np == rr or np.startswith(rr + os.sep):
+                return True
+        return False
+
+    out = []
+    for it in items:
+        p = str(it.get('p') or '')
+        if not p:
+            continue
+        if roots and not _under(p):
+            continue
+        if f['names']:
+            cname = str(_ai_connector_for_path(p).get('name') or '').lower()
+            if not any(n in cname for n in f['names']):
+                continue
+        m = it.get('m')
+        try:
+            m = float(m)
+        except Exception:
+            m = None
+        if f['from'] is not None and (m is None or m < f['from']):
+            continue
+        if f['to'] is not None and (m is None or m > f['to']):
+            continue
+        out.append(it)
+    if f['sort_by'] == 'update_time':
+        out.sort(key=lambda x: float(x.get('m') or 0), reverse=(f['sort_order'] == 'desc'))
+    return out
+
+
+def ai_search(args):
+    """Search 工具/REST 的共同实现：复用快搜窗同一套 mini_search（名字 + 正文）。"""
+    f, err = _ai_filters(args)
+    if err:
+        return {'ok': False, **err}
+    q = f['query']
+    syn = parse_qsyn(q)
+    body_q = syn.get('q') or q
+    if not body_q.strip():
+        return {'ok': False, 'code': 'REQUEST_VALIDATION_FAILED',
+                'message': 'query has no keywords after removing Memex syntax'}
+    try:
+        with ro_db('ai:search') as con:
+            res = mini_search(con, body_q, limit=f['limit'], deep=True, body=True,
+                              content_only=syn.get('content'), force_body=True)
+    except LockBusy:
+        return {'ok': False, 'code': 'QUOTA_EXCEEDED', 'message': 'index busy, retry shortly'}
+    except Exception as e:
+        _log_file('ai search failed: %r' % (e,))
+        return {'ok': False, 'code': 'INTERNAL_ERROR', 'message': 'search failed'}
+    items = _ai_filter_items(list(res.get('items') or []), f, _ai_connector_roots())[:f['limit']]
+    results = []
+    for it in items:
+        p = str(it.get('p') or '')
+        if not p:
+            continue
+        c = _ai_connector_for_path(p)
+        m, sz = it.get('m'), it.get('s')
+        if m is None or sz is None:
+            try:
+                st = os.stat(p)
+                m, sz = st.st_mtime, st.st_size
+            except OSError:
+                pass
+        results.append({
+            'connector_id': c['id'],
+            'connector_name': c['name'],
+            'doc_id': _ai_doc_id(p),
+            'title': it.get('n') or os.path.basename(p),
+            'path': p,
+            'folder': it.get('d') or os.path.dirname(p),
+            'ext': it.get('e') or os.path.splitext(p)[1].lower(),
+            'size': sz,
+            'updated_at': _ai_iso(m),
+            'snippet': _ai_clean_snippet(it.get('b'))[:240],
+            'match': 'body' if _ai_clean_snippet(it.get('b')) else 'name',
+        })
+    return {
+        'ok': True,
+        'query': q,
+        'total': len(results),
+        'search_mode': 'local_fts+body',
+        'results': results,
+        'hint': 'Use GetDoc with connector_id and doc_id to read the full text.',
+    }
+
+
+def ai_list_connectors():
+    return {'ok': True, 'connectors': _ai_connector_roots()}
+
+
+def ai_get_doc(connector_id, doc_id):
+    path = _ai_doc_path(doc_id)
+    if not path:
+        return {'ok': False, 'code': 'REQUEST_VALIDATION_FAILED', 'message': 'invalid doc_id'}
+    c = _ai_connector_for_path(path)
+    cid = str(connector_id or '').strip()
+    if cid and cid != c['id']:
+        return {'ok': False, 'code': 'RESOURCE_NOT_FOUND',
+                'message': 'doc_id does not belong to this connector'}
+    try:
+        path = os.path.abspath(path)
+    except Exception:
+        return {'ok': False, 'code': 'REQUEST_VALIDATION_FAILED', 'message': 'invalid path'}
+    if not os.path.isfile(path):
+        return {'ok': False, 'code': 'RESOURCE_NOT_FOUND', 'message': 'file is gone'}
+    # 只允许读已进过索引的文件；避免 key 泄露后变成任意文件读取器。
+    indexed = False
+    text = ''
+    try:
+        with ro_db('ai:getdoc') as con:
+            row = con.execute('SELECT 1 FROM files WHERE path=? LIMIT 1', (path,)).fetchone()
+            if row:
+                indexed = True
+                text = doc_body_get(con, None, path) or ''
+    except Exception as e:
+        _log_file('ai getdoc db failed: %r' % (e,))
+    if not indexed:
+        return {'ok': False, 'code': 'RESOURCE_NOT_FOUND', 'message': 'file is not indexed'}
+    if not text:
+        try:
+            text = extract_text(Path(path)) or ''
+        except Exception as e:
+            _log_file('ai getdoc extract failed: %r' % (e,))
+            text = ''
+    if not text:
+        return {'ok': False, 'code': 'RESOURCE_NOT_FOUND',
+                'message': 'no extractable text (binary or unsupported format)'}
+    truncated = len(text) > AI_DOC_MAX
+    try:
+        st = os.stat(path)
+        m, sz = st.st_mtime, st.st_size
+    except OSError:
+        m, sz = None, None
+    return {
+        'ok': True,
+        'connector_id': c['id'],
+        'connector_name': c['name'],
+        'doc_id': _ai_doc_id(path),
+        'title': os.path.basename(path),
+        'path': path,
+        'updated_at': _ai_iso(m),
+        'size': sz,
+        'truncated': truncated,
+        'content': text[:AI_DOC_MAX],
+    }
+
+
+def _ai_mcp_error(mid, code, message):
+    return {'jsonrpc': '2.0', 'id': mid,
+            'error': {'code': int(code), 'message': str(message)}}
+
+
+def _ai_mcp_result(mid, payload):
+    return {'jsonrpc': '2.0', 'id': mid,
+            'result': {'content': [{'type': 'text',
+                                    'text': json.dumps(payload, ensure_ascii=False)}],
+                       'structuredContent': payload}}
+
+
+def ai_mcp_handle(req):
+    """一条 JSON-RPC 消息 → 响应 dict；通知返回 None。"""
+    if not isinstance(req, dict):
+        return _ai_mcp_error(None, -32600, 'Invalid Request')
+    mid = req.get('id')
+    method = str(req.get('method') or '')
+    is_note = 'id' not in req
+    params = req.get('params') or {}
+    if not isinstance(params, dict):
+        params = {}
+    if method == 'initialize':
+        asked = str(params.get('protocolVersion') or '')
+        ver = asked if asked in ('2024-11-05', '2025-03-26', '2025-06-18') else '2025-06-18'
+        return {'jsonrpc': '2.0', 'id': mid, 'result': {
+            'protocolVersion': ver,
+            'capabilities': {'tools': {'listChanged': False}},
+            'serverInfo': {'name': 'memex', 'title': 'Memex', 'version': APP_VERSION},
+            'instructions': ('Memex exposes the user\'s local file index. Call Search first, '
+                             'then GetDoc with the returned connector_id and doc_id. '
+                             'Content stays on this machine.'),
+        }}
+    if method.startswith('notifications/'):
+        return None
+    if method == 'ping':
+        return {'jsonrpc': '2.0', 'id': mid, 'result': {}}
+    if method == 'tools/list':
+        return {'jsonrpc': '2.0', 'id': mid, 'result': {'tools': list(AI_MCP_TOOLS)}}
+    if method == 'tools/call':
+        name = str(params.get('name') or '')
+        args = params.get('arguments') or {}
+        if not isinstance(args, dict):
+            return _ai_mcp_error(mid, -32602, 'arguments must be an object')
+        if name == 'Search':
+            payload = ai_search(args)
+        elif name == 'ListConnectors':
+            payload = ai_list_connectors()
+        elif name == 'GetDoc':
+            payload = ai_get_doc(args.get('connector_id'), args.get('doc_id'))
+        else:
+            return _ai_mcp_error(mid, -32602, 'unknown tool: %s' % name)
+        if not payload.get('ok'):
+            return {'jsonrpc': '2.0', 'id': mid, 'result': {
+                'content': [{'type': 'text', 'text': json.dumps(payload, ensure_ascii=False)}],
+                'isError': True,
+            }}
+        return _ai_mcp_result(mid, payload)
+    if is_note:
+        return None
+    return _ai_mcp_error(mid, -32601, 'Method not found: %s' % method)
+
+
 def first_run_need():
 
     """还没建过库、也没被用户主动拒绝过 → True。"""
@@ -23893,6 +24369,65 @@ def make_server(port=8765):
             return _same_origin_ok(self.headers.get('Sec-Fetch-Site'),
                                    self.headers.get('Referer'))
 
+        def _ai_send(self, status, payload):
+
+            """AI 接口专用响应：带状态码与 Content-Length，不走下面的 200 收尾。"""
+            body = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+            self.send_response(int(status))
+            self.send_header('Content-Type', 'application/json; charset=utf-8')
+            self.send_header('Content-Length', str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+        def _ai_auth_or_401(self):
+
+            it = _ai_auth({'Authorization': self.headers.get('Authorization')})
+            if it is None:
+                self._ai_send(401, {'ok': False, 'code': 'UNAUTHORIZED',
+                                    'message': 'missing or invalid Bearer token'})
+                return None
+            return it
+
+        def _ai_file_send(self, connector_id, doc_id):
+
+            """GET …/file：下载原文件。只允许下载已索引且属于该 connector 的文件。"""
+            if not self._ai_auth_or_401():
+                return
+            path = _ai_doc_path(doc_id)
+            if not path:
+                self._ai_send(400, {'ok': False, 'code': 'REQUEST_VALIDATION_FAILED',
+                                    'message': 'invalid doc_id'})
+                return
+            c = _ai_connector_for_path(path)
+            if str(connector_id or '') != c['id']:
+                self._ai_send(404, {'ok': False, 'code': 'RESOURCE_NOT_FOUND',
+                                    'message': 'doc_id does not belong to this connector'})
+                return
+            try:
+                path = os.path.abspath(path)
+                if not os.path.isfile(path):
+                    raise OSError('gone')
+                with ro_db('ai:file') as con:
+                    if not con.execute('SELECT 1 FROM files WHERE path=? LIMIT 1',
+                                       (path,)).fetchone():
+                        raise OSError('not indexed')
+                data = Path(path).read_bytes()
+                if len(data) > 64 * 1024 * 1024:
+                    raise OSError('too large')
+            except Exception:
+                self._ai_send(404, {'ok': False, 'code': 'RESOURCE_NOT_FOUND',
+                                    'message': 'file is gone, not indexed or too large'})
+                return
+            import mimetypes
+            ctype = mimetypes.guess_type(path)[0] or 'application/octet-stream'
+            self.send_response(200)
+            self.send_header('Content-Type', ctype)
+            self.send_header('Content-Length', str(len(data)))
+            self.send_header('Content-Disposition',
+                             'attachment; filename="%s"' % os.path.basename(path).replace('"', ''))
+            self.end_headers()
+            self.wfile.write(data)
+
         def do_GET(self):
 
             # 第 277 项：handle_error 里拿不到 handler 对象，这里留一条「最后处理的
@@ -23940,7 +24475,7 @@ def make_server(port=8765):
 
                 _bare = p0.split('?')[0]
 
-                if _bare not in ('/api/ping', '/api/selftest'):
+                if _bare not in ('/api/ping', '/api/selftest') and not _bare.startswith('/api/v1/'):
 
                     if not self._same_origin():
 
@@ -23949,6 +24484,76 @@ def make_server(port=8765):
                         self.end_headers()
 
                         return
+
+            _bare0 = p0.split('?')[0]
+
+            if _bare0 in ('/mcp', '/mcp/'):
+
+                self._ai_send(405, {'ok': False, 'code': 'REQUEST_VALIDATION_FAILED',
+
+                                    'message': 'MCP uses POST (Streamable HTTP)'})
+
+                return
+
+            if _bare0 == '/api/ai_integrations':
+
+                port_now = int(self.server.server_address[1])
+
+                self._ai_send(200, {
+
+                    'ok': True,
+
+                    'items': [_ai_public(x) for x in _ai_items_read()],
+
+                    'mcp_url': 'http://127.0.0.1:%d/mcp' % port_now,
+
+                    'rest_url': 'http://127.0.0.1:%d/api/v1' % port_now,
+
+                })
+
+                return
+
+            if _bare0 == '/api/v1/connectors':
+
+                if not self._ai_auth_or_401():
+
+                    return
+
+                self._ai_send(200, ai_list_connectors())
+
+                return
+
+            if _bare0.startswith('/api/v1/connectors/'):
+
+                if not self._ai_auth_or_401():
+
+                    return
+
+                from urllib.parse import unquote
+
+                rest = _bare0[len('/api/v1/connectors/'):]
+
+                parts = [unquote(x) for x in rest.split('/')]
+
+                if len(parts) < 3 or parts[1] != 'docs':
+
+                    self._ai_send(404, {'ok': False, 'code': 'RESOURCE_NOT_FOUND',
+
+                                        'message': 'unknown endpoint'})
+
+                    return
+
+                cid, did = parts[0], parts[2]
+
+                if len(parts) >= 4 and parts[3] == 'file':
+
+                    self._ai_file_send(cid, did)
+
+                    return
+
+                out = ai_get_doc(cid, did)
+                self._ai_send(200 if out.get('ok') else 404, out)
+                return
 
             if self.path.startswith('/api/selftest'):
 
@@ -26673,7 +27278,9 @@ def make_server(port=8765):
                 return
 
             # 写配置/改开机自启这类动作，同样只收页面自己发的同源请求
-            if self.path.startswith('/api/') and not self._same_origin():
+            # /api/v1/ 是给外部 AI 客户端的，没有 Origin；它自己走 Bearer 鉴权。
+            if (self.path.startswith('/api/') and not self.path.startswith('/api/v1/')
+                    and not self._same_origin()):
                 self.close_connection = True
                 self.send_response(403)
                 self.end_headers()
@@ -26718,6 +27325,118 @@ def make_server(port=8765):
                 self.end_headers()
 
                 self.wfile.write(body)
+
+                return
+
+            p_ai = self.path.split('?')[0]
+
+            if p_ai in ('/mcp', '/mcp/'):
+
+                if not self._ai_auth_or_401():
+
+                    return
+
+                resp = ai_mcp_handle(req)
+
+                if resp is None:
+
+                    self.send_response(202)
+
+                    self.end_headers()
+
+                    return
+
+                self._ai_send(200, resp)
+
+                return
+
+            if p_ai == '/api/v1/search':
+
+                if not self._ai_auth_or_401():
+
+                    return
+
+                out = ai_search(req)
+
+                code = out.get('code')
+
+                status = 200 if out.get('ok') else (400 if code == 'REQUEST_VALIDATION_FAILED'
+
+                                                    else 404 if code == 'RESOURCE_NOT_FOUND'
+
+                                                    else 429 if code == 'QUOTA_EXCEEDED' else 500)
+
+                self._ai_send(status, out)
+
+                return
+
+            if p_ai == '/api/ai_integrations':
+
+                op = str(req.get('op') or '').strip()
+
+                items = _ai_items_read()
+
+                if op == 'create':
+
+                    name = str(req.get('name') or '').strip()[:60] or 'AI 接入'
+
+                    it = {'id': secrets.token_hex(8), 'name': name,
+
+                          'key': _ai_key(), 'created': int(time.time())}
+
+                    items.append(it)
+
+                    if not _ai_items_write(items):
+
+                        self._ai_send(500, {'ok': False, 'err': 'settings write failed'})
+
+                        return
+
+                    self._ai_send(200, {'ok': True, 'item': _ai_public(it),
+
+                                        'items': [_ai_public(x) for x in items]})
+
+                    return
+
+                if op == 'delete':
+
+                    did = str(req.get('id') or '').strip()
+
+                    items = [x for x in items if x.get('id') != did]
+
+                    if not _ai_items_write(items):
+
+                        self._ai_send(500, {'ok': False, 'err': 'settings write failed'})
+
+                        return
+
+                    self._ai_send(200, {'ok': True, 'items': [_ai_public(x) for x in items]})
+
+                    return
+
+                if op == 'rename':
+
+                    did = str(req.get('id') or '').strip()
+
+                    name = str(req.get('name') or '').strip()[:60] or 'AI 接入'
+
+                    for x in items:
+
+                        if x.get('id') == did:
+
+                            x['name'] = name
+
+                    if not _ai_items_write(items):
+
+                        self._ai_send(500, {'ok': False, 'err': 'settings write failed'})
+
+                        return
+
+                    self._ai_send(200, {'ok': True, 'items': [_ai_public(x) for x in items]})
+
+                    return
+
+                self._ai_send(400, {'ok': False, 'err': 'unknown op'})
 
                 return
 

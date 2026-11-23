@@ -57,6 +57,7 @@ import { baseName, dayLabel, dirName, fmtSize, fmtTime, midName, shortPath } fro
 // 第 332 项：详情灯箱 ← → 先翻页、翻到头才换文件
 import { resolveStep } from '../lib/paging'
 import { IconCheck, IconClose, IconCoffee, IconDoc, IconFile, IconFolder, IconFolderSearch, IconGear, IconGlobe, IconHelp, IconImage, IconInfo, IconKeyboard, IconList, IconMini, IconPlug, IconTranslate, IconZip } from './icons'
+import { AiSection } from './AiSection'
 import { Maintenance } from './maintenance'
 import { AppearanceSection, Wallpaper } from './appearance'
 import { useTitlebarDrag } from './titlebar'
@@ -333,6 +334,7 @@ export type SecId =
   | 'mini'
   | 'web'
   | 'network'
+  | 'ai'
   | 'translate'
   | 'help'
   | 'about'
@@ -1353,6 +1355,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     { id: 'mini', label: t('nav_mini'), icon: <IconMini size={22} /> },
     { id: 'web', label: t('web_search'), icon: <IconGlobe size={22} /> },
     { id: 'network', label: t('nav_network'), icon: <IconPlug size={22} /> },
+    { id: 'ai', label: t('nav_ai'), icon: <IconPlug size={22} /> },
     { id: 'translate', label: t('nav_translate'), icon: <IconTranslate size={22} /> },
     /* 第 358 项：原「使用帮助」弹窗并进设置 —— 弹窗里的语法/命令/其它操作全搬过来，
        只把和「热键」页重复的快捷键列删掉，一处维护一份。 */
@@ -1790,6 +1793,9 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
               port={Number(s.proxy_port) || 7890}
               onSave={(p) => patch(p)}
             />
+          )}
+          {sec === 'ai' && (
+            <AiSection />
           )}
           {sec === 'translate' && (
             <TranslateSection

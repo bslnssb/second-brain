@@ -17,7 +17,7 @@ from pathlib import Path
 APP_ZH = 'Memex'
 APP_EN = 'Memex'
 DIR_NAME = 'Memex'   # 安装目录固定英文名，不跟界面语言变
-VERSION = '0.9.57'
+VERSION = '0.9.58'
 
 SILENT = os.environ.get('SB_SILENT') == '1'
 NO_LAUNCH = os.environ.get('SB_NO_LAUNCH') == '1'
