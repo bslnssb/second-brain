@@ -3096,10 +3096,15 @@ class MiniApi:
         self._app.hide_mini()
         return True
 
-    def blurred(self):
+    def blurred(self, keep=False):
         """页面报告失焦时调用。这里不直接关窗，先分两种情况：
         鼠标还在窗口上 → 是自己 resize 引起的瞬时失焦，把焦点抢回来接着打字；
-        鼠标在窗口外 → 用户真的点了别处，收起。"""
+        鼠标在窗口外 → 用户真的点了别处，收起。
+        第 428 项：keep=True 表示翻译面板还开着，用户可能在截图/复制译文，
+        这时不能收窗，否则一截屏就退回搜索页。"""
+        if keep:
+            _log('blur → 翻译面板打开，保持显示')
+            return False
         return self._app.on_mini_blur()
 
     def open_path(self, p):

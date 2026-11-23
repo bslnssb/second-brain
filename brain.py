@@ -19954,7 +19954,7 @@ line-height:1;padding:0 2px}
 .tb-card-head{display:flex;align-items:center;justify-content:space-between;font-size:11px}
 .tb-engine{font-weight:600;color:rgb(var(--sb-accent))}
 .tb-extra{color:rgb(var(--sb-sub))}
-.tb-card-text{font-size:12.5px;line-height:1.4;color:rgb(var(--sb-ink))}
+.tb-card-text{font-size:12.5px;line-height:1.4;color:rgb(var(--sb-ink));user-select:text}
 
 /* 第 245 项：方案2（.tbl 紧凑表）整段 CSS 已删除，弹窗样式只保留方案1。 */
 </style></head><body>
@@ -22273,7 +22273,7 @@ function doMiniTranslate(e){
       var html = '';
       for(var i=0; i<d.results.length; i++){
         var r = d.results[i];
-        html += '<div class="tb-card" onclick="copyTransText(' + JSON.stringify(r.text) + ', event)" title="__TIP_COPY_TEXT__">'
+        html += '<div class="tb-card" data-text="' + esc(r.text) + '" onclick="copyTransText(this.dataset.text, event)" title="__TIP_COPY_TEXT__">'
           + '<div class="tb-card-head"><span class="tb-engine">' + esc(r.engine) + '</span><span class="tb-extra">' + esc(r.extra || '') + '</span></div>'
           + '<div class="tb-card-text">' + esc(r.text) + '</div>'
           + '</div>';
@@ -22298,10 +22298,11 @@ function doMiniTranslate(e){
 
 function copyTransText(txt, e){
   if(e && e.stopPropagation) e.stopPropagation();
-  if(navigator.clipboard){
-    navigator.clipboard.writeText(txt);
-  }
-  toast('__U_trans_copied__');
+  /* 第 428 项：先走服务端 Win32 剪贴板（/api/snip/copy_text），
+     再退回浏览器 Clipboard API。原来只调 navigator.clipboard.writeText
+     且不 await —— WebView2 里经常静默失败，却照样弹「已复制」。
+     快搜窗里已有同一套 copyText，直接复用，避免两条复制路各自漂。 */
+  copyText(txt, '__U_trans_copied__');
 }
 
 document.getElementById('btnSearch').onclick=function(){
@@ -22490,14 +22491,20 @@ window.addEventListener('blur',function(){
 
     if(document.hasFocus())return;
 
+    /* 第 428 项：翻译卡片打开时不要因为失焦把它清掉。
+       用户要截图/复制译文时，截图工具或别的窗口会抢焦点；
+       旧逻辑在这里 closeTransPanel()，结果一失焦就退回搜索结果，
+       截图根本来不及。翻译面板由用户点 × 或 Esc 主动关闭。 */
+    var trBox = document.getElementById('transBox');
+    var trOpen = !!(trBox && !trBox.classList.contains('hide'));
+    if(!trOpen) closeTransPanel();
     closeClipPanel();
-    closeTransPanel();
     closeSnipBox();
     closeImgPreview();
 
-    if(API&&API.blurred)API.blurred();
+    if(API&&API.blurred)API.blurred(trOpen);
 
-    else if(API&&API.hide)API.hide();
+    else if(!trOpen&&API&&API.hide)API.hide();
 
   },180);
 
