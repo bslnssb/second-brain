@@ -19940,8 +19940,9 @@ line-height:1;padding:0 2px}
 .tb-head{display:flex;align-items:center;gap:8px}
 .tb-title{display:flex;align-items:center;gap:5px;font-size:12.5px;font-weight:600;color:rgb(var(--sb-ink))}
 .tb-actions{display:flex;align-items:center;gap:6px;margin-left:auto}
-.tb-lang-select{font-size:11px;color:rgb(var(--sb-ink));background:rgb(var(--sb-line) / .4);border:1px solid rgb(var(--sb-line));padding:2px 6px;border-radius:5px;outline:none;cursor:pointer}
+.tb-lang-select{font-size:11px;color:rgb(var(--sb-ink));background:rgb(var(--sb-line) / .4);border:1px solid rgb(var(--sb-line));padding:2px 6px;border-radius:5px;outline:none;cursor:pointer;max-width:180px;text-overflow:ellipsis}
 .tb-lang-select:hover{border-color:rgb(var(--sb-accent))}
+.tb-lang-note{font-size:10.5px;color:rgb(var(--sb-sub));white-space:nowrap;max-width:110px;overflow:hidden;text-overflow:ellipsis}
 .tb-run-btn{display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:600;color:#fff;background:rgb(var(--sb-accent));border:none;padding:3px 9px;border-radius:5px;cursor:pointer;transition:opacity .15s}
 .tb-run-btn:hover{opacity:.9}
 .tb-results{display:flex;flex-direction:column;gap:6px;overflow-y:auto;max-height:200px}
@@ -20117,6 +20118,7 @@ line-height:1;padding:0 2px}
           <option value="th">ไทย</option>
           <option value="vi">Tiếng Việt</option>
         </select>
+        <span class="tb-lang-note" id="tbLangNote"></span>
         <button class="tb-run-btn" id="tbBtnRun" onclick="doMiniTranslate(event)" title="__TIP_RUN__">
           <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="M5 12h14"/><path d="M12 5l7 7-7 7"/></svg>
           <span>__U_trans_title__</span>
@@ -22161,12 +22163,50 @@ function scheduleTrans(){
   }, 350);
 }
 
+// 第 429 项：中文界面给目标语言补中文备注（Italiano → 意大利语 Italiano），
+// 并在下拉框旁显示「当前：意大利语」。其他界面语言仍保持原生写法。
+var UI_CODE = '__UI_CODE__';
+var TRANS_LANG_CN = {
+  'en': '英语', 'ja': '日语', 'ko': '韩语', 'fr': '法语', 'de': '德语',
+  'es': '西班牙语', 'ru': '俄语', 'pt': '葡萄牙语', 'it': '意大利语',
+  'ar': '阿拉伯语', 'th': '泰语', 'vi': '越南语'
+};
+
+function updateTransLangNote(){
+  var sel = document.getElementById('tbLangSelect');
+  var note = document.getElementById('tbLangNote');
+  if(!sel || !note) return;
+  if(UI_CODE !== 'zh-CN'){ note.style.display = 'none'; return; }
+  var opt = sel.options[sel.selectedIndex];
+  var native = opt ? (opt.dataset.native || (opt.textContent || '').trim()) : '';
+  if(sel.value === 'auto' && opt) native = (opt.textContent || '').trim();
+  var cn = TRANS_LANG_CN[sel.value] || '';
+  note.textContent = '当前：' + (cn || native);
+  note.title = note.textContent;
+  note.style.display = '';
+}
+
+function applyTransLangLabels(){
+  var sel = document.getElementById('tbLangSelect');
+  if(!sel) return;
+  for(var i = 0; i < sel.options.length; i++){
+    var opt = sel.options[i];
+    if(!opt.dataset.native) opt.dataset.native = (opt.textContent || '').trim();
+    if(UI_CODE === 'zh-CN' && TRANS_LANG_CN[opt.value]){
+      opt.textContent = TRANS_LANG_CN[opt.value] + ' ' + opt.dataset.native;
+    }
+  }
+  updateTransLangNote();
+}
+
+applyTransLangLabels();
+
 function fetchTransSettings(){
   fetch('/api/settings').then(function(r){ return r.json(); }).then(function(s){
     if(s){
       if(s.trans_target_lang){
         var sel = document.getElementById('tbLangSelect');
-        if(sel) sel.value = s.trans_target_lang;
+        if(sel){ sel.value = s.trans_target_lang; updateTransLangNote(); }
       }
       if(s.trans_live !== undefined){
         transLiveEnabled = !!s.trans_live;
@@ -22174,7 +22214,8 @@ function fetchTransSettings(){
       // 第 273 项：「自动」不是"只在中英之间互转"，而是"译成界面语言"，文字由后端算好下发
       if(s.trans_auto_label){
         var av = document.getElementById('tbLangAuto');
-        if(av) av.textContent = s.trans_auto_label;
+        if(av){ av.textContent = s.trans_auto_label; av.dataset.native = s.trans_auto_label; }
+        updateTransLangNote();
       }
     }
   }).catch(function(){});
@@ -22209,6 +22250,7 @@ function onTransLangChange(e){
     headers: {'Content-Type': 'application/json'},
     body: JSON.stringify({trans_target_lang: val})
   }).catch(function(){});
+  updateTransLangNote();
   doMiniTranslate();
 }
 
@@ -23597,6 +23639,7 @@ def make_server(port=8765):
         for _k, _v in _ui.items():
             html = html.replace('__U_%s__' % _k, str(_v))
         return (html.replace('__TIP_SNIP__', _tp['snip'])
+                    .replace('__UI_CODE__', _ml)
                     .replace('__TIP_CLIP__', _tp['clip'])
                     .replace('__TIP_TRANS__', _tp['trans'])
                     .replace('__TIP_RUN__', _tp['run'])

@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { t } from '../lib/i18n'
+import { transLangLabel } from '../lib/transLangNames'
 import { IconTranslate } from './icons'
 
 interface TranslationResult {
@@ -19,7 +20,7 @@ interface TranslateModalProps {
   initialQuery?: string
 }
 
-/** 第 278 项：语言名一律用母语写法（中英西葡印界面都一样），不再缀中文注释 */
+/** 第 429 项：语言名保留原生写法，中文界面额外补中文备注（Italiano → 意大利语 Italiano）。 */
 const MODAL_LANGUAGES = [
   { code: 'auto', label: '' },
   { code: 'zh-CN', label: '简体中文' },
@@ -256,11 +257,11 @@ export function TranslateModal({ isOpen, onClose, onToast, initialQuery = '' }: 
             <select
               value={targetLang}
               onChange={(e) => handleLangChange(e.target.value)}
-              className="text-[11px] text-ink bg-line/40 hover:bg-line/60 px-2 py-0.5 rounded border border-line/60 outline-none cursor-pointer transition-colors"
+              className="text-[11px] text-ink bg-line/40 hover:bg-line/60 px-2 py-0.5 rounded border border-line/60 outline-none cursor-pointer transition-colors max-w-[180px]"
             >
               {MODAL_LANGUAGES.map((opt) => (
                 <option key={opt.code} value={opt.code}>
-                  {opt.code === 'auto' ? t('trans_lang_auto') : opt.label}
+                  {opt.code === 'auto' ? t('trans_lang_auto') : transLangLabel(opt.code, opt.label)}
                 </option>
               ))}
             </select>

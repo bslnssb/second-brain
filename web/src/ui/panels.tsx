@@ -62,6 +62,7 @@ import { AppearanceSection, Wallpaper } from './appearance'
 import { useTitlebarDrag } from './titlebar'
 import type { WallState } from '../api'
 import { t, LANGS, setLang, getLang } from '../lib/i18n'
+import { transLangLabel } from '../lib/transLangNames'
 // 第 270 项：删掉的内置搜索引警要能一键补回（普通用户不会手填三栏加回来）
 import { missingDefaultEngines, restoreDefaultEngines } from '../lib/websearch'
 // 第 379 项：docx/xlsx 的真版面预览（原始文件字节 + 前端渲染）
@@ -336,9 +337,8 @@ export type SecId =
   | 'help'
   | 'about'
 
-/** 第 281 项：语言名一律写成「该语言自己的写法」，前面不再挂「英语/日语…」中文前缀——
- *  阿拉伯用户看到「英语 (English)」只会更懵。auto 那项走 i18n（译成界面语言）。
- *  用函数而不是常量：切语言要跟着重渲染。 */
+/** 第 429 项：语言名保留原生写法，中文界面额外补中文备注（Italiano → 意大利语 Italiano）；
+ *  auto 那项走 i18n（译成界面语言）。用函数而不是常量：切语言要跟着重渲染。 */
 const transLangOptions = () => [
   { code: 'auto', label: t('trans_auto_opt') },
   { code: 'zh-CN', label: '中文 (简体)' },
@@ -609,11 +609,11 @@ export function TranslateSection({
             <select
               value={targetLang || 'auto'}
               onChange={(e) => onTargetLang(e.target.value)}
-              className="rounded-md border border-line bg-bg/50 px-3 py-1.5 text-[13px] text-ink outline-none focus:border-accent"
+              className="rounded-md border border-line bg-bg/50 px-3 py-1.5 text-[13px] text-ink outline-none focus:border-accent max-w-[190px]"
             >
               {transLangOptions().map((opt) => (
                 <option key={opt.code} value={opt.code}>
-                  {opt.code === 'auto' ? t('trans_lang_auto') : opt.label}
+                  {opt.code === 'auto' ? t('trans_lang_auto') : transLangLabel(opt.code, opt.label)}
                 </option>
               ))}
             </select>
