@@ -657,15 +657,16 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
 
   /* 第 304 项：用户「这些字应该要打一些，不然都看不清」+「鼠标移到按钮上自动演示」。
      断言两件事：① 说明文字在（内容不再只是灰灰一小行靠 CSS 撑场面）；
-     ② 演示图平时是静态封面，鼠标移上去才换成 GIF，移开又回到封面（不在后台空转）。 */
-  it('网络搜索页有可读说明 + 悬停才播放演示 GIF（第 304 项）', async () => {
+     ② 演示图平时是静态封面，鼠标移上去才换成 GIF，移开又回到封面（不在后台空转）。
+     第 424 项：点击演示图要能放大，Esc / 点遮罩关闭。 */
+  it('网络搜索页有可读说明 + 悬停才播放演示 GIF + 点击放大（第 304/424 项）', async () => {
     mockSettingsFetch()
     render(<SettingsDrawer {...drawerProps} />)
     await screen.findByText(t('nav_general'))
     fireEvent.click(screen.getByRole('button', { name: t('web_search') }))
 
     expect(await screen.findByText(t('web_search_hint'))).toBeTruthy()
-    const demo = screen.getByRole('img', { name: t('web_demo_alt') })
+    const demo = screen.getByRole('button', { name: `${t('web_demo_alt')} · ${t('web_demo_hint')}` })
     expect(demo.getAttribute('data-act')).toBe('websearch-demo')
     // 默认是静态封面
     expect(document.querySelector('img[src="/web/websearch-demo.png"]')).toBeTruthy()
@@ -676,6 +677,14 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     // 移开 → 回到封面
     fireEvent.mouseLeave(demo)
     await waitFor(() => expect(document.querySelector('img[src="/web/websearch-demo.gif"]')).toBeNull())
+
+    // 点击放大：遮罩里单独挂一张 GIF；Esc 关闭，不残留
+    fireEvent.click(demo)
+    expect(await screen.findByRole('button', { name: t('close') })).toBeTruthy()
+    expect(document.querySelectorAll('img[src="/web/websearch-demo.gif"]').length).toBe(1)
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => expect(screen.queryByRole('button', { name: t('close') })).toBeNull())
+    expect(document.querySelector('img[src="/web/websearch-demo.gif"]')).toBeNull()
   })
 
   it('弹窗样式只剩方案1：固定展示，没有可切换的下拉框', async () => {

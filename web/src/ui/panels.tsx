@@ -912,6 +912,16 @@ function WebSearchSection({
   const cls = 'rounded-md border border-line bg-card px-3 py-2.5 text-[13px]'
   // 第 304 项：鼠标移到演示图上才挂载 GIF（挂载即从第一帧开始，GIF 也不会在后台空转）
   const [demo, setDemo] = useState(false)
+  // 第 424 项：演示图点击放大；放大后播放 GIF，Esc / 点遮罩关闭
+  const [demoZoom, setDemoZoom] = useState(false)
+  useEffect(() => {
+    if (!demoZoom) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDemoZoom(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [demoZoom])
   const upd = (i: number, field: string, val: string | boolean) => {
     const next = engines.map((e, j) => (j === i ? { ...e, [field]: val } : e))
     onChange(next)
@@ -931,15 +941,16 @@ function WebSearchSection({
           {/* 第 310 项：列表按「国内常用 → 国外常用」排好，这里把分组说清楚 */}
           <div className="mt-1 text-[12.5px] leading-5 text-sub/80">{t('web_search_order_tip')}</div>
         </div>
-        <div
-          className="relative w-[240px] shrink-0 cursor-default overflow-hidden rounded-lg border border-line bg-card/60"
+        <button
+          type="button"
+          className="relative w-[240px] shrink-0 cursor-zoom-in overflow-hidden rounded-lg border border-line bg-card/60 text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/60"
           onMouseEnter={() => setDemo(true)}
           onMouseLeave={() => setDemo(false)}
           onFocus={() => setDemo(true)}
           onBlur={() => setDemo(false)}
-          tabIndex={0}
-          role="img"
-          aria-label={t('web_demo_alt')}
+          onClick={() => setDemoZoom(true)}
+          title={t('web_demo_hint')}
+          aria-label={`${t('web_demo_alt')} · ${t('web_demo_hint')}`}
           data-act="websearch-demo"
         >
           {demo ? (
@@ -960,8 +971,35 @@ function WebSearchSection({
               </span>
             </div>
           )}
-        </div>
+        </button>
       </div>
+      {demoZoom && createPortal(
+        <div
+          className="fixed inset-x-0 bottom-0 z-[80] grid place-items-center bg-black/80 p-6"
+          style={{ top: 'var(--sb-title, 0px)' }}
+          onClick={() => setDemoZoom(false)}
+          title={t('donate_close')}
+        >
+          <button
+            type="button"
+            onClick={() => setDemoZoom(false)}
+            aria-label={t('close')}
+            className="absolute right-5 top-5 grid h-9 w-9 place-items-center rounded-full bg-white/15 text-[20px] leading-none text-white hover:bg-white/25"
+          >
+            ×
+          </button>
+          <img
+            src="/web/websearch-demo.gif"
+            alt={t('web_demo_alt')}
+            width={640}
+            height={300}
+            onClick={(e) => e.stopPropagation()}
+            style={{ width: 'min(92vw, 183vh, 1100px)' }}
+            className="block h-auto rounded-lg bg-white shadow-2xl"
+          />
+        </div>,
+        document.body,
+      )}
       {/* 第 216 项：列标题 —— 「g / b」这些关键字光看值猜不出含义，给每列表头
           （复用输入框的占位符键，不新增 i18n 键）。 */}
       <div className="flex items-center gap-1 text-[12px] text-sub/80">
