@@ -22176,11 +22176,45 @@ function scheduleTrans(){
 // 并在下拉框旁显示「当前：意大利语」。其他界面语言仍保持原生写法。
 var UI_CODE = '__UI_CODE__';
 var transPinned = false;
-var TRANS_LANG_CN = {
-  'en': '英语', 'ja': '日语', 'ko': '韩语', 'fr': '法语', 'de': '德语',
-  'es': '西班牙语', 'ru': '俄语', 'pt': '葡萄牙语', 'it': '意大利语',
-  'ar': '阿拉伯语', 'th': '泰语', 'vi': '越南语'
+// 第 431 项：目标语言名按界面语言本地化。中文界面「意大利语 Italiano」，
+// 西班牙语界面「Italiano」，英语界面「Italian Italiano」。
+var TRANS_LANG_NAMES = {
+  'zh-CN': {
+    'en': '英语', 'ja': '日语', 'ko': '韩语', 'fr': '法语', 'de': '德语',
+    'es': '西班牙语', 'ru': '俄语', 'pt': '葡萄牙语', 'it': '意大利语',
+    'ar': '阿拉伯语', 'th': '泰语', 'vi': '越南语'
+  },
+  'en': {
+    'zh-CN': 'Chinese (Simplified)', 'en': 'English', 'ja': 'Japanese',
+    'ko': 'Korean', 'fr': 'French', 'de': 'German', 'es': 'Spanish',
+    'ru': 'Russian', 'pt': 'Portuguese', 'it': 'Italian', 'ar': 'Arabic',
+    'th': 'Thai', 'vi': 'Vietnamese'
+  },
+  'es': {
+    'zh-CN': 'Chino (simplificado)', 'en': 'Inglés', 'ja': 'Japonés',
+    'ko': 'Coreano', 'fr': 'Francés', 'de': 'Alemán', 'es': 'Español',
+    'ru': 'Ruso', 'pt': 'Portugués', 'it': 'Italiano', 'ar': 'Árabe',
+    'th': 'Tailandés', 'vi': 'Vietnamita'
+  },
+  'pt': {
+    'zh-CN': 'Chinês (simplificado)', 'en': 'Inglês', 'ja': 'Japonês',
+    'ko': 'Coreano', 'fr': 'Francês', 'de': 'Alemão', 'es': 'Espanhol',
+    'ru': 'Russo', 'pt': 'Português', 'it': 'Italiano', 'ar': 'Árabe',
+    'th': 'Tailandês', 'vi': 'Vietnamita'
+  },
+  'hi': {
+    'zh-CN': 'चीनी (सरलीकृत)', 'en': 'अंग्रेज़ी', 'ja': 'जापानी',
+    'ko': 'कोरियाई', 'fr': 'फ़्रेंच', 'de': 'जर्मन', 'es': 'स्पैनिश',
+    'ru': 'रूसी', 'pt': 'पुर्तगाली', 'it': 'इतालवी', 'ar': 'अरबी',
+    'th': 'थाई', 'vi': 'वियतनामी'
+  }
 };
+var TRANS_CURRENT = {'zh-CN': '当前', 'en': 'Current', 'es': 'Actual', 'pt': 'Atual', 'hi': 'वर्तमान'};
+
+function transLangLocalName(code){
+  var map = TRANS_LANG_NAMES[UI_CODE] || TRANS_LANG_NAMES['zh-CN'];
+  return map[code] || '';
+}
 
 function setTransPin(on){
   transPinned = !!on;
@@ -22200,12 +22234,12 @@ function updateTransLangNote(){
   var sel = document.getElementById('tbLangSelect');
   var note = document.getElementById('tbLangNote');
   if(!sel || !note) return;
-  if(UI_CODE !== 'zh-CN'){ note.style.display = 'none'; return; }
   var opt = sel.options[sel.selectedIndex];
   var native = opt ? (opt.dataset.native || (opt.textContent || '').trim()) : '';
   if(sel.value === 'auto' && opt) native = (opt.textContent || '').trim();
-  var cn = TRANS_LANG_CN[sel.value] || '';
-  note.textContent = '当前：' + (cn || native);
+  var loc = transLangLocalName(sel.value);
+  var cur = TRANS_CURRENT[UI_CODE] || 'Current';
+  note.textContent = cur + (UI_CODE === 'zh-CN' ? '：' : ': ') + (loc || native);
   note.title = note.textContent;
   note.style.display = '';
 }
@@ -22216,8 +22250,10 @@ function applyTransLangLabels(){
   for(var i = 0; i < sel.options.length; i++){
     var opt = sel.options[i];
     if(!opt.dataset.native) opt.dataset.native = (opt.textContent || '').trim();
-    if(UI_CODE === 'zh-CN' && TRANS_LANG_CN[opt.value]){
-      opt.textContent = TRANS_LANG_CN[opt.value] + ' ' + opt.dataset.native;
+    var loc = transLangLocalName(opt.value);
+    // 本地名与原生名相同（如西语界面的 Italiano）就不重复写两遍
+    if(loc && loc.toLowerCase() !== opt.dataset.native.toLowerCase()){
+      opt.textContent = loc + ' ' + opt.dataset.native;
     }
   }
   updateTransLangNote();

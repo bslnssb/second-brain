@@ -1,5 +1,5 @@
 # -*- coding: utf-8 -*-
-"""第 429 项：翻译目标语言在中文界面要能看懂（原生名 + 中文备注），并显示当前选择。"""
+"""第 429/431 项：翻译目标语言按界面语言本地化，并始终显示当前选择。"""
 
 import io
 import os
@@ -15,24 +15,29 @@ def read(rel):
 
 
 class TestTransLangNames(unittest.TestCase):
-    def test_mini_has_chinese_notes_and_current_hint(self):
+    def test_mini_localizes_all_ui_languages(self):
         src = read('brain.py')
         for name in ('意大利语', '西班牙语', '葡萄牙语', '越南语', '阿拉伯语'):
             self.assertIn("'" + name + "'", src)
-        self.assertIn('opt.textContent = TRANS_LANG_CN[opt.value] + \' \' + opt.dataset.native;', src)
-        self.assertIn("note.textContent = '当前：' + (cn || native);", src)
-        self.assertIn('id="tbLangNote"', src)
-        # 只在中文界面加备注，别把中文塞进英/西/葡/印界面
-        self.assertIn("if(UI_CODE !== 'zh-CN'){ note.style.display = 'none'; return; }", src)
-        self.assertIn("if(UI_CODE === 'zh-CN' && TRANS_LANG_CN[opt.value]){", src)
-        # UI 语言由后端注入，不能留占位符
+        for loc in ("'Inglés'", "'Japonés'", "'Chinês (simplificado)'", "'अंग्रेज़ी'"):
+            self.assertIn(loc, src)
+        self.assertIn('var TRANS_LANG_NAMES = {', src)
+        self.assertIn("var TRANS_CURRENT = {'zh-CN': '当前', 'en': 'Current', 'es': 'Actual', 'pt': 'Atual', 'hi': 'वर्तमान'};", src)
+        self.assertIn("if(loc && loc.toLowerCase() !== opt.dataset.native.toLowerCase()){", src)
+        self.assertIn("note.textContent = cur + (UI_CODE === 'zh-CN' ? '：' : ': ') + (loc || native);", src)
+        # 不能只给中文界面加注；也不能留 UI 语言占位符
+        self.assertNotIn("note.style.display = 'none'", src)
         self.assertIn(".replace('__UI_CODE__', _ml)", src)
 
-    def test_web_shared_label_helper(self):
+    def test_web_shared_label_helper_all_languages(self):
         helper = read('web/src/lib/transLangNames.ts')
         self.assertIn("it: '意大利语'", helper)
-        self.assertIn("if (!cn || getLang() !== 'zh') return native", helper)
-        self.assertIn('return `${cn} ${native}`', helper)
+        self.assertIn("it: 'Italian'", helper)
+        self.assertIn("it: 'Italiano'", helper)
+        self.assertIn("it: 'इतालवी'", helper)
+        self.assertIn('const names = TRANS_LANG_NAMES[getLang()] || TRANS_LANG_NAMES.zh', helper)
+        self.assertIn('loc.toLowerCase() === native.toLowerCase()', helper)
+        self.assertIn('return `${loc} ${native}`', helper)
 
     def test_both_target_selects_use_helper(self):
         modal = read('web/src/ui/TranslateModal.tsx')
