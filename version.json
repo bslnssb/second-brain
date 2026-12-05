@@ -8,9 +8,9 @@
     {
       "name": "Memex-v0.9.75-portable.zip",
       "url": "https://github.com/bslnssb/second-brain/releases/download/v0.9.75/Memex-v0.9.75-portable.zip",
-      "size": 106328473,
-      "sha256": "2d628a1035d3e5f028520459771656069b995902dddbf0a8ada5c6bbb773e004",
-      "sig": "eba7822a20e1894f91333b2817b1d70d4b0bc4c3b9e98fd28054d42d9ca9f469deb31f248fd83c4cbdc413d460b91304e0085724c6bfd8fd54e00810304a5e0c"
+      "size": 106329837,
+      "sha256": "7a77cff0afa9080c42e2613a38fc0d886e06eab875a6151abff3907d67dfdae5",
+      "sig": "e688c2aa25437a38d86230fb7706f1de31d04ea8ea0fc07a0660aee4100e65c539837e91457c0a5425592f4d3a10e79bdc9191b2ae4cba1016a80051da053c00"
     }
   ]
 }

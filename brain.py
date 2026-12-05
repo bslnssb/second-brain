@@ -818,7 +818,10 @@ def check_update(timeout=8):
 _VER_SOURCES = (
 
     # 仓库默认分支是 master；同时保留 main，避免以后改默认分支后旧客户端直接失联。
-    # fastly 节点的 version.json 缓存比 cdn 主域更新快；主域保留作兜底。
+    # jsDelivr 的 version.json 缓存可能长时间不刷新；statically / githack 作为新鲜源，
+    # fastly / gcore / cdn 保留作兜底。
+    'https://cdn.statically.io/gh/%s/master/version.json',
+    'https://raw.githack.com/%s/master/version.json',
     'https://fastly.jsdelivr.net/gh/%s@master/version.json',
     'https://gcore.jsdelivr.net/gh/%s@master/version.json',
     'https://cdn.jsdelivr.net/gh/%s@master/version.json',
