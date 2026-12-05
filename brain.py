@@ -22857,8 +22857,6 @@ line-height:1;padding:0 2px}
 
     <input id="q" spellcheck="false" autocomplete="off" placeholder="__U_q_ph__">
 
-    <button class="pin-x" id="pinX" title="__U_pin_close__" onclick="closePin(event)">×</button>
-
     <div class="actwrap" id="actWrap">
     <div class="act">
 
@@ -22913,6 +22911,8 @@ line-height:1;padding:0 2px}
     </div>
 
     </div>
+
+    <button class="pin-x" id="pinX" title="__U_pin_close__" onclick="closePin(event)">×</button>
 
   </div>
 

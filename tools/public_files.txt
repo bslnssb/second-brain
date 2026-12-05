@@ -18,6 +18,7 @@
 
 # ─────────────────────────── 内核（开发根是唯一维护地） ───────────────────────────
 sync  brain.py
+sync  ai_approve.py
 sync  data_sources.py
 sync  pdf_engine.py
 sync  clipboard_mgr.py
