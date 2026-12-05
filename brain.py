@@ -126,7 +126,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.74'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.75'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
@@ -17110,11 +17110,80 @@ def _ai_selfcheck_claude(path=None):
             'hint': hint}
 
 
+def _ai_codex_path(path=None):
+    if path:
+        return Path(path)
+    return Path(os.path.expanduser('~/.codex/config.toml'))
+
+
+def _ai_selfcheck_codex(path=None):
+    """Codex 免登录自检：TOML 结构 + 命令 + 环境 + stdio 桥。
+
+    与 Claude Desktop 自检同一套口径，只是 Codex 用 `[mcp_servers.memex]`
+    表而不是 JSON 的 `mcpServers`。不验证 Codex 登录态，也不回传 MEMEX_KEY。
+    """
+    p = _ai_codex_path(path)
+    checks = []
+
+    def add(cid, ok, detail):
+        checks.append({'id': cid, 'ok': bool(ok), 'detail': str(detail)[:300]})
+        return bool(ok)
+
+    if not p.is_file():
+        add('config', False, 'config file not found: ' + str(p))
+        return {'ok': False, 'app': 'codex', 'path': str(p),
+                'checks': checks, 'tools': [], 'ms': 0,
+                'hint': 'config file not found: ' + str(p)}
+    try:
+        import tomllib
+        root = tomllib.loads(p.read_text(encoding='utf-8') or '')
+    except Exception as e:
+        add('config', False, 'invalid TOML: %r' % (e,))
+        return {'ok': False, 'app': 'codex', 'path': str(p),
+                'checks': checks, 'tools': [], 'ms': 0,
+                'hint': 'invalid TOML in ' + str(p)}
+    add('config', True, str(p))
+    servers = root.get('mcp_servers') if isinstance(root, dict) else None
+    entry = servers.get('memex') if isinstance(servers, dict) else None
+    if not isinstance(entry, dict):
+        add('entry', False, 'mcp_servers.memex is missing')
+        return {'ok': False, 'app': 'codex', 'path': str(p),
+                'checks': checks, 'tools': [], 'ms': 0,
+                'hint': 'mcp_servers.memex is missing'}
+    add('entry', True, 'mcp_servers.memex')
+    cmd = str(entry.get('command') or '').strip()
+    args = entry.get('args') if isinstance(entry.get('args'), list) else []
+    env = entry.get('env') if isinstance(entry.get('env'), dict) else {}
+    add('command', bool(cmd and (Path(cmd).is_file() or shutil.which(cmd))),
+        cmd or 'command is empty')
+    add('args', any(str(a) == '--mcp-stdio' for a in args),
+        'args = ' + json.dumps(args, ensure_ascii=False))
+    url = str(env.get('MEMEX_URL') or '')
+    key = str(env.get('MEMEX_KEY') or '')
+    add('env', bool(url and key), 'MEMEX_URL present; MEMEX_KEY ' + ('present' if key else 'missing'))
+    if not all(c['ok'] for c in checks):
+        first = next((c for c in checks if not c['ok']), None)
+        return {'ok': False, 'app': 'codex', 'path': str(p),
+                'checks': checks, 'tools': [], 'ms': 0,
+                'hint': first['detail'] if first else 'config check failed'}
+    probe = _ai_stdio_probe(cmd, args, env)
+    add('stdio', probe['ok'], probe['detail'])
+    tools = probe.get('tools') or []
+    add('tools', bool(tools), ', '.join(tools) if tools else 'no tools')
+    ok = all(c['ok'] for c in checks)
+    hint = '' if ok else next((c['detail'] for c in checks if not c['ok']), 'selfcheck failed')
+    return {'ok': ok, 'app': 'codex', 'path': str(p),
+            'checks': checks, 'tools': tools, 'ms': probe.get('ms') or 0,
+            'hint': hint}
+
+
 def ai_selfcheck(app_id, path=None):
-    if app_id != 'claude_desktop':
-        return {'ok': False, 'err': 'selfcheck only supports claude_desktop',
-                'checks': [], 'tools': [], 'ms': 0}
-    return _ai_selfcheck_claude(path)
+    if app_id == 'claude_desktop':
+        return _ai_selfcheck_claude(path)
+    if app_id == 'codex':
+        return _ai_selfcheck_codex(path)
+    return {'ok': False, 'err': 'selfcheck supports claude_desktop and codex',
+            'checks': [], 'tools': [], 'ms': 0}
 
 
 def _ai_write_codex(key, mcp, path=None):

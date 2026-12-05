@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>下载与安装 — Memex</title>
+<meta name="description" content="Memex v0.9.75 下载：安装版与免安装版，Windows 10 / 11 64 位，个人使用免费。">
+<meta name="theme-color" content="#FFFFFF">
+<link rel="icon" href="assets/favicon.png" sizes="64x64">
+<link rel="apple-touch-icon" href="assets/app-icon.png">
+<link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@600;700;900&family=Noto+Sans+SC:wght@300;400;500;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --bg:#FFFFFF;--alt:#F7F7F4;--ink:#14161A;--muted:#5E6470;--dim:#8B909A;
+  --line:#E1E2DD;--line-soft:#ECEDE9;--teal:#0B6F68;--teal-2:#0F8A80;--teal-soft:#EAF3F1;
+  --amber:#A9552A;--amber-soft:#FBF0E7;
+  --serif:"Noto Serif SC","Songti SC","Source Han Serif SC",serif;
+  --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;
+  --mono:"JetBrains Mono",Consolas,monospace;
+  --shadow-s:0 1px 2px rgba(17,20,24,.04),0 2px 8px rgba(17,20,24,.05);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:16px;line-height:1.78;-webkit-font-smoothing:antialiased}
+img{display:block;max-width:100%}
+a{color:inherit;text-decoration:none}
+code{font-family:var(--mono);white-space:nowrap}
+.wrap{max-width:1200px;margin:0 auto;padding:0 32px}
+.topbar{position:sticky;top:0;z-index:60;background:rgba(255,255,255,.84);backdrop-filter:blur(14px);border-bottom:1px solid var(--line-soft)}
+.topbar-in{display:flex;align-items:center;gap:16px;height:64px}
+.brand{display:flex;align-items:center;gap:11px}
+.brand img{width:26px;height:26px;border-radius:50%}
+.brand b{font-family:var(--serif);font-weight:700;font-size:19px}
+.back{margin-left:auto;font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--muted);padding:8px 12px;border-radius:5px}
+.back:hover{background:var(--alt);color:var(--ink)}
+.hd{padding:64px 0 8px}
+.kicker{font-family:var(--mono);font-size:10.5px;letter-spacing:.18em;color:var(--muted);margin-bottom:20px}
+.hd h1{font-family:var(--serif);font-weight:900;font-size:clamp(30px,3.4vw,44px);line-height:1.25;margin:0 0 16px;letter-spacing:-.01em}
+.hd p{color:var(--muted);margin:0;max-width:44em}
+.ver{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:22px;font-family:var(--mono);font-size:11px;color:var(--dim)}
+.ver b{color:var(--ink);font-weight:500}
+.chip{border:1px solid var(--line);border-radius:999px;padding:4px 10px;background:#fff;color:var(--muted)}
+.cards{display:grid;grid-template-columns:1fr 1fr;gap:20px;padding:40px 0 0}
+.card{border:1px solid var(--line);border-radius:12px;padding:28px;background:#fff;box-shadow:var(--shadow-s);display:flex;flex-direction:column}
+.card .t{font-family:var(--mono);font-size:10px;letter-spacing:.14em;color:var(--teal);margin-bottom:14px}
+.card h2{font-family:var(--sans);font-size:19px;font-weight:500;margin:0 0 8px;letter-spacing:.01em}
+.card .size{font-family:var(--mono);font-size:11px;color:var(--dim);margin-bottom:18px}
+.card p{color:var(--muted);font-size:14.5px;line-height:1.85;margin:0 0 22px;flex:1}
+.btn{display:inline-flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:12px;letter-spacing:.04em;padding:12px 18px;border-radius:7px;border:1px solid transparent;transition:.2s}
+a.btn-primary{background:var(--ink);color:#fff}
+.btn-primary:hover{background:#000}
+.btn-outline{border-color:var(--line);background:#fff;color:var(--ink)}
+.btn-outline:hover{background:var(--alt);border-color:#C9CBC4}
+.hint{font-family:var(--mono);font-size:10.5px;color:var(--dim);letter-spacing:.03em;text-align:center;margin-top:11px}
+.notes{display:grid;grid-template-columns:1.1fr .9fr;gap:20px;padding:20px 0 72px}
+.note{border-top:1.5px solid var(--ink);padding-top:18px}
+.note h3{font-size:15px;font-weight:500;margin:0 0 10px}
+.note p{color:var(--muted);font-size:14px;line-height:1.85;margin:0}
+.note b{color:var(--ink);font-weight:500}
+.note.box{background:var(--amber-soft);border:1px solid #F0DCCB;border-top:1.5px solid var(--amber);border-radius:0 0 10px 10px;padding:18px 20px}
+.note.box h3{color:#7A3D1C}
+footer{border-top:1px solid var(--line-soft);padding:26px 0 40px}
+.foot{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-family:var(--mono);font-size:10.5px;color:var(--dim);letter-spacing:.04em}
+.foot a{color:var(--muted)}
+.foot a:hover{color:var(--ink)}
+@media (max-width:900px){.cards,.notes{grid-template-columns:1fr}}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="index.html"><img src="assets/favicon.png" alt=""><b>Memex</b></a>
+    <a class="back" href="index.html">← 返回首页</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hd">
+    <div class="kicker">DOWNLOAD / WINDOWS</div>
+    <h1>下载与安装</h1>
+    <p>两个包，内容一样。装到当前用户目录，或解压到任意可写文件夹——都不需要管理员权限，不写注册表，卸载就是删目录。</p>
+    <div class="ver">
+      <span class="chip"><b>v0.9.75</b></span>
+      <span class="chip">Windows 10 / 11 · 64 位</span>
+      <span class="chip">安装包约 120 MB</span>
+      <span class="chip">解开约 255 MB</span>
+    </div>
+  </div>
+
+  <div class="cards">
+    <div class="card">
+      <div class="t">INSTALLER</div>
+      <h2>安装版</h2>
+      <div class="size">.exe · 装到当前用户目录</div>
+      <p>首次打开自动建库，搜索框立刻可用，结果随扫描进度变多。开始菜单和托盘里各有一个入口，双击 Ctrl 随时唤出。</p>
+      <a class="btn btn-primary" href="https://github.com/bslnssb/second-brain/releases/latest" target="_blank" rel="noopener" onclick="var w=window.open(this.href,'_blank');if(!w){return true;}setTimeout(function(){location.href='download-complete.html'},450);return false;">下载安装版</a>
+      <div class="hint">下完自动跳到安装指引</div>
+    </div>
+    <div class="card">
+      <div class="t">PORTABLE</div>
+      <h2>免安装版</h2>
+      <div class="size">.zip · 解压到任意可写目录</div>
+      <p>解压后双击 <code>Memex.exe</code> 即用。索引库跟着文件夹走，换电脑拷走就能接着用；公司电脑没权限装软件时走这条。</p>
+      <a class="btn btn-outline" href="https://github.com/bslnssb/second-brain/releases/latest" target="_blank" rel="noopener" onclick="var w=window.open(this.href,'_blank');if(!w){return true;}setTimeout(function(){location.href='download-complete.html'},450);return false;">下载免安装版</a>
+      <div class="hint">下完自动跳到安装指引</div>
+    </div>
+  </div>
+
+  <div class="notes">
+    <div class="note box">
+      <h3>第一次运行会被 Windows 拦一下</h3>
+      <p>暂未购买代码签名，SmartScreen 会弹「已保护你的电脑」。点<b>「更多信息」→「仍要运行」</b>即可——这是没有证书的必然结果，不是病毒。</p>
+    </div>
+    <div class="note">
+      <h3>授权 · 个人免费，商用另议</h3>
+      <p><b>个人使用免费</b>；学校、慈善、公共研究机构同样属于非商业用途。在公司里日常使用或拿它提供付费服务，需要单独授权。</p>
+    </div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <span>Memex · 本地全文检索</span>
+    <a href="index.html">首页</a>
+    <a href="changelog.html">更新日志</a>
+    <a href="https://4mnm2p4w9zxmh.doubao.link/app/app_17kb5qunjdq" target="_blank" rel="noopener">使用手册 ↗</a>
+    <a href="https://github.com/bslnssb/second-brain" target="_blank" rel="noopener">源码仓库 ↗</a>
+    <a href="https://github.com/bslnssb/second-brain/releases" target="_blank" rel="noopener">全部版本 ↗</a>
+    <a href="https://github.com/bslnssb/second-brain/issues" target="_blank" rel="noopener">反馈与问题 ↗</a>
+  </div>
+</footer>
+
+</body>
+</html>
+

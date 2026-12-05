@@ -86,5 +86,65 @@ class TestClaudeSelfcheck(unittest.TestCase):
         self.assertNotIn('sk-test', json.dumps(r, ensure_ascii=False))
 
 
+class TestCodexSelfcheck(unittest.TestCase):
+    def test_missing_config(self):
+        import brain
+        with tempfile.TemporaryDirectory() as td:
+            r = brain._ai_selfcheck_codex(Path(td) / 'nope.toml')
+        self.assertFalse(r['ok'])
+        self.assertEqual('config', r['checks'][0]['id'])
+        self.assertIn('not found', r['hint'])
+
+    def test_invalid_toml(self):
+        import brain
+        with tempfile.TemporaryDirectory() as td:
+            p = Path(td) / 'config.toml'
+            p.write_text('[mcp_servers.memex\n', encoding='utf-8')
+            r = brain._ai_selfcheck_codex(p)
+        self.assertFalse(r['ok'])
+        self.assertIn('invalid TOML', r['hint'])
+
+    def test_valid_config_launches_fake_stdio_bridge(self):
+        import brain
+        stub = (
+            "import sys, json\n"
+            "for line in sys.stdin:\n"
+            "    try: req=json.loads(line)\n"
+            "    except Exception: continue\n"
+            "    m=req.get('method')\n"
+            "    if m=='initialize':\n"
+            "        out={'jsonrpc':'2.0','id':req.get('id'),'result':"
+            "{'protocolVersion':'2025-06-18','serverInfo':{'name':'memex'},'capabilities':{}}}\n"
+            "    elif m=='tools/list':\n"
+            "        out={'jsonrpc':'2.0','id':req.get('id'),'result':{'tools':"
+            "[{'name':'SearchLocalFiles'},{'name':'GetDoc'},{'name':'ListConnectors'}]}}\n"
+            "    else: continue\n"
+            "    print(json.dumps(out, ensure_ascii=False), flush=True)\n"
+        )
+        with tempfile.TemporaryDirectory() as td:
+            script = Path(td) / 'stub_bridge.py'
+            script.write_text(stub, encoding='utf-8')
+            p = Path(td) / 'config.toml'
+            p.write_text(
+                '[mcp_servers.memex]\n'
+                'command = ' + json.dumps(sys.executable) + '\n'
+                'args = [' + ', '.join(json.dumps(a) for a in (str(script), '--mcp-stdio')) + ']\n'
+                'env = { MEMEX_URL = "http://127.0.0.1:8765/mcp", MEMEX_KEY = "sk-test" }\n',
+                encoding='utf-8',
+            )
+            r = brain._ai_selfcheck_codex(p)
+        self.assertTrue(r['ok'], r)
+        self.assertEqual('codex', r['app'])
+        self.assertEqual(3, len(r['tools']))
+        self.assertNotIn('sk-test', json.dumps(r, ensure_ascii=False))
+
+    def test_dispatch(self):
+        import brain
+        with tempfile.TemporaryDirectory() as td:
+            r = brain.ai_selfcheck('codex', Path(td) / 'nope.toml')
+        self.assertEqual('codex', r['app'])
+        self.assertFalse(r['ok'])
+
+
 if __name__ == '__main__':
     unittest.main()

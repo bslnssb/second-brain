@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>只差两步 — Memex</title>
+<meta name="description" content="Memex 下载完成后的安装指引：打开安装包、双击 Ctrl 开始搜，以及 Windows 拦截时怎么放行。">
+<meta name="theme-color" content="#FFFFFF">
+<link rel="icon" href="assets/favicon.png" sizes="64x64">
+<link rel="apple-touch-icon" href="assets/app-icon.png">
+<link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@600;700;900&family=Noto+Sans+SC:wght@300;400;500;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --bg:#FFFFFF;--alt:#F7F7F4;--ink:#14161A;--muted:#5E6470;--dim:#8B909A;
+  --line:#E1E2DD;--line-soft:#ECEDE9;--teal:#0B6F68;--teal-2:#0F8A80;--teal-soft:#EAF3F1;
+  --amber:#A9552A;--amber-soft:#FBF0E7;
+  --serif:"Noto Serif SC","Songti SC","Source Han Serif SC",serif;
+  --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;
+  --mono:"JetBrains Mono",Consolas,monospace;
+  --shadow-s:0 1px 2px rgba(17,20,24,.04),0 2px 8px rgba(17,20,24,.05);
+  --shadow-m:0 2px 4px rgba(17,20,24,.04),0 12px 28px rgba(17,20,24,.07);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:16px;line-height:1.78;-webkit-font-smoothing:antialiased}
+img{display:block;max-width:100%}
+a{color:inherit;text-decoration:none}
+code{font-family:var(--mono);white-space:nowrap;font-size:.92em;background:var(--alt);border:1px solid var(--line-soft);border-radius:4px;padding:1px 5px}
+.wrap{max-width:1140px;margin:0 auto;padding:0 32px}
+.topbar{position:sticky;top:0;z-index:60;background:rgba(255,255,255,.86);backdrop-filter:blur(14px);border-bottom:1px solid var(--line-soft)}
+.topbar-in{display:flex;align-items:center;gap:16px;height:64px}
+.brand{display:flex;align-items:center;gap:11px}
+.brand img{width:26px;height:26px;border-radius:50%}
+.brand b{font-family:var(--serif);font-weight:700;font-size:19px}
+.back{margin-left:auto;font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--muted);padding:8px 12px;border-radius:5px}
+.back:hover{background:var(--alt);color:var(--ink)}
+
+.hd{padding:72px 0 0;text-align:center}
+.kicker{font-family:var(--mono);font-size:10.5px;letter-spacing:.2em;color:var(--dim);margin-bottom:22px}
+.hd h1{font-family:var(--serif);font-weight:900;font-size:clamp(30px,4.4vw,54px);line-height:1.24;margin:0 auto 20px;letter-spacing:-.015em;max-width:17em}
+.hd h1 .nb{white-space:nowrap}
+.hd p{color:var(--muted);margin:0 auto;max-width:34em;font-size:16.5px}
+.hd p b{color:var(--ink);font-weight:500}
+
+.steps{display:grid;grid-template-columns:1fr 1fr;gap:56px;max-width:940px;margin:0 auto;padding:64px 0 0}
+.step{display:flex;flex-direction:column;align-items:center;text-align:center}
+.num{width:34px;height:34px;border-radius:50%;background:var(--ink);color:#fff;font-family:var(--mono);font-size:13px;display:flex;align-items:center;justify-content:center;letter-spacing:.02em;margin-bottom:26px}
+.fig{width:100%;height:300px;border:1px solid var(--line);border-radius:12px;background:var(--alt);display:flex;align-items:center;justify-content:center;padding:22px;margin-bottom:24px;overflow:hidden}
+.fig.img{padding:0;background:#fff;height:300px}
+.fig.img img{width:100%;height:100%;object-fit:contain;object-position:center top}
+
+.filecard{width:min(100%,344px);background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:var(--shadow-m);padding:22px 22px 18px;text-align:left}
+.filecard .row{display:flex;align-items:center;gap:14px;margin-bottom:6px}
+.filecard img{width:48px;height:48px;border-radius:11px;flex:none}
+.filecard .nm{font-size:15px;font-weight:500;line-height:1.4;word-break:break-all}
+.filecard .meta{font-family:var(--mono);font-size:11px;color:var(--dim);margin-top:3px}
+.filecard .kv{display:flex;justify-content:space-between;align-items:baseline;gap:12px;font-size:13px;padding:9px 0;border-top:1px solid var(--line-soft)}
+.filecard .kv span{color:var(--dim);flex:none}
+.filecard .kv b{font-weight:400;color:var(--ink)}
+.filecard .st{font-family:var(--mono);font-size:10.5px;color:var(--dim);margin-top:6px;padding-top:10px;border-top:1px solid var(--line-soft);display:flex;justify-content:space-between}
+
+.cap{font-size:15.5px;color:var(--muted);line-height:1.85;margin:0;max-width:24em}
+.cap b{color:var(--ink);font-weight:500}
+
+.tip{max-width:940px;margin:64px auto 0;background:var(--amber-soft);border:1px solid #F0DCCB;border-left:3px solid var(--amber);border-radius:0 10px 10px 0;padding:22px 26px}
+.tip h3{margin:0 0 8px;font-size:15px;font-weight:500;color:#7A3D1C}
+.tip p{margin:0;font-size:14.5px;line-height:1.85;color:#6B4327}
+.tip b{color:#7A3D1C;font-weight:500;background:rgba(169,85,42,.09);padding:1px 5px;border-radius:4px}
+
+.guide{max-width:940px;margin:56px auto 0;background:#fff;border:1px solid var(--line);border-radius:14px;box-shadow:var(--shadow-m);overflow:hidden}
+.guide-hd{display:flex;align-items:baseline;gap:12px;padding:22px 26px 16px}
+.guide-hd h3{margin:0;font-size:16.5px;font-weight:500;letter-spacing:.01em}
+.guide-hd span{font-family:var(--mono);font-size:11px;color:var(--dim);letter-spacing:.06em}
+.guide-hd em{margin-left:auto;font-style:normal;font-size:12.5px;color:var(--dim)}
+.gi{display:flex;gap:15px;padding:17px 26px;border-top:1px solid var(--line-soft)}
+.gi .n{width:26px;height:26px;border-radius:50%;background:#EFF0EC;color:#7C818B;font-family:var(--mono);font-size:12px;display:flex;align-items:center;justify-content:center;flex:none;margin-top:2px}
+.gi h4{margin:0 0 4px;font-size:15px;font-weight:500}
+.gi p{margin:0;font-size:13.5px;line-height:1.8;color:var(--muted)}
+.gi.on{background:#EAF3F1}
+.gi.on .n{background:var(--teal);color:#fff}
+
+.end{max-width:940px;margin:56px auto 0;padding:0 0 76px;text-align:center;font-size:14px;color:var(--muted)}
+.end a{color:var(--ink);border-bottom:1px solid var(--line);padding-bottom:1px}
+.end a:hover{border-color:var(--ink)}
+.end .row{margin-top:10px;font-family:var(--mono);font-size:12px;color:var(--dim);letter-spacing:.03em}
+
+footer{border-top:1px solid var(--line-soft);padding:26px 0 40px}
+.foot{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-family:var(--mono);font-size:10.5px;color:var(--dim);letter-spacing:.04em}
+.foot a{color:var(--muted)}
+.foot a:hover{color:var(--ink)}
+
+@media (max-width:860px){
+  .steps{grid-template-columns:1fr;gap:48px;padding-top:48px}
+  .hd{padding-top:52px}
+  .fig{height:288px}
+  .fig.img{height:288px}
+  .filecard{width:100%;padding:18px 18px 14px}
+  .filecard .kv{padding:7px 0;font-size:12.5px}
+  .filecard .st{padding-top:8px;margin-top:4px}
+  .guide{margin-top:44px}
+  .guide-hd{flex-wrap:wrap;padding:18px 18px 14px}
+  .guide-hd em{margin-left:0;width:100%}
+  .gi{padding:15px 18px;gap:12px}
+  .tip{padding:20px 20px}
+  .tip b{background:none;padding:0}
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="index.html"><img src="assets/favicon.png" alt=""><b>Memex</b></a>
+    <a class="back" href="download.html">← 下载页</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hd">
+    <div class="kicker">DOWNLOAD / NEXT</div>
+    <h1>只差两步<span class="nb">就可以开始用。</span></h1>
+    <p>安装包已经在你电脑上了。这两步做完，<b>双击 Ctrl</b> 就能搜整个硬盘。</p>
+  </div>
+
+  <div class="steps">
+    <div class="step">
+      <div class="num">1</div>
+      <div class="fig">
+        <div class="filecard">
+          <div class="row">
+            <img src="assets/app-icon.png" alt="">
+            <div>
+              <div class="nm">Memex 安装包</div>
+              <div class="meta">.exe · 当前用户目录</div>
+            </div>
+          </div>
+          <div class="kv"><span>位置</span><b>下载文件夹</b></div>
+          <div class="kv"><span>大小</span><b>约 120 MB</b></div>
+          <div class="kv"><span>管理员权限</span><b>不需要</b></div>
+          <div class="st"><span>已下载</span><span>双击打开</span></div>
+        </div>
+      </div>
+      <p class="cap">在浏览器下载条里点<b>「打开文件」</b>；没找到就在下载文件夹里双击它。装在自己账户下，不要管理员权限。</p>
+    </div>
+
+    <div class="step">
+      <div class="num">2</div>
+      <div class="fig img"><img src="assets/zh/ui-mini.png" alt="双击 Ctrl 唤出的搜索窗"></div>
+      <p class="cap">装完托盘里会出现图标。之后<b>在任何地方双击 Ctrl</b>，搜索框就在光标旁边弹出来。</p>
+    </div>
+  </div>
+
+  <div class="tip">
+    <h3>第一次打开，Windows 会拦一下</h3>
+    <p>暂未购买代码签名，会弹「Windows 已保护你的电脑」。点 <b>「更多信息」</b>，再点 <b>「仍要运行」</b>——这是没有证书的必然结果，不是病毒。拦完这一次，之后就不问了。</p>
+  </div>
+
+  <div class="guide">
+    <div class="guide-hd">
+      <h3>开始使用</h3>
+      <span>4 STEPS</span>
+      <em>装好之后，按这个顺序来</em>
+    </div>
+    <div class="gi on">
+      <div class="n">1</div>
+      <div>
+        <h4>搜一次试试</h4>
+        <p>双击 Ctrl，随便打两个字。文件名和正文一起命中，手还没离开键盘，结果已经铺开了。</p>
+      </div>
+    </div>
+    <div class="gi">
+      <div class="n">2</div>
+      <div>
+        <h4>看原版面</h4>
+        <p>点中一条，右边直接是 Word、PDF 的原样版面，命中的那句带着高亮——不用打开 Office。</p>
+      </div>
+    </div>
+    <div class="gi">
+      <div class="n">3</div>
+      <div>
+        <h4>等它扫完一遍</h4>
+        <p>托盘图标右键能看索引了多少篇。整盘扫完通常要几十分钟，这期间搜索一直能用，结果越搜越全。</p>
+      </div>
+    </div>
+    <div class="gi">
+      <div class="n">4</div>
+      <div>
+        <h4>把原文交给 AI</h4>
+        <p>详情面板里有「复制路径」和「读一段原文」，粘到任何一个 AI 里，它立刻知道你说的是哪份文件、哪一条。</p>
+      </div>
+    </div>
+  </div>
+
+  <div class="end">
+    感谢下载。如果没有开始，<a href="https://github.com/bslnssb/second-brain/releases/latest" target="_blank" rel="noopener">重新下载</a>；公司电脑不让装，<a href="download.html">换免安装版</a>。
+    <div class="row">MEMEX · LOCAL FULL-TEXT SEARCH · WINDOWS 10 / 11</div>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <span>Memex · 本地全文检索</span>
+    <a href="index.html">首页</a>
+    <a href="download.html">下载</a>
+    <a href="https://github.com/bslnssb/second-brain" target="_blank" rel="noopener">源码仓库 ↗</a>
+    <a href="https://github.com/bslnssb/second-brain/issues" target="_blank" rel="noopener">反馈与问题 ↗</a>
+  </div>
+</footer>
+
+</body>
+</html>

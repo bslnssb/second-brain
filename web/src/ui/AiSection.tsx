@@ -576,11 +576,11 @@ function ConnectDialog({
     }
   }
 
-  /** Claude Desktop 不用登录：直接验配置文件与 --mcp-stdio 桥。 */
-  const selfCheckClaude = async () => {
+  /** Claude Desktop / Codex 不用登录：验配置文件与 --mcp-stdio 桥。 */
+  const selfCheckApp = async (kind: string) => {
     setSelfCheck({ busy: true })
     try {
-      const r = await fetch('/api/ai_selfcheck?id=claude_desktop')
+      const r = await fetch(`/api/ai_selfcheck?id=${kind}`)
       const d = await r.json()
       setSelfCheck({
         busy: false,
@@ -713,9 +713,9 @@ function ConnectDialog({
                 >
                   {test.busy ? t('ai_testing') : t('ai_test')}
                 </button>
-                {app.kind === 'claude_desktop' && (
+                {(app.kind === 'claude_desktop' || app.kind === 'codex') && (
                   <button
-                    onClick={selfCheckClaude}
+                    onClick={() => selfCheckApp(app.kind as string)}
                     disabled={selfCheck.busy}
                     className="rounded-md border border-accent/60 px-3 py-1.5 text-[12.5px] text-accent hover:bg-accent/10 disabled:opacity-50"
                   >

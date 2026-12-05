@@ -1,8 +1,8 @@
 {
-  "version": "v0.9.74",
+  "version": "v0.9.75",
   "published": "2026-12-05",
   "page": "https://github.com/bslnssb/second-brain/releases",
-  "notes": "v0.9.74：快搜窗 Ctrl+X 剪切文件、Ctrl+N 新建独立搜索窗口（最多 6 个）；关于页新增搜索速度测试与使用统计；支持韩语首辅音搜索；分类计数跟随修改时间范围；网络代理新增 PAC / WPAD / SOCKS5。",
+  "notes": "v0.9.75：Codex 也能点「本地自检（免登录）」，检查 ~/.codex/config.toml 的 [mcp_servers.memex] 与 --mcp-stdio 桥；沿用 v0.9.74 的 Ctrl+X 剪切、Ctrl+N 独立窗、关于页速度/统计、韩语首辅音、时间范围计数、PAC/WPAD/SOCKS5。",
   "manual_page": "",
   "assets": []
 }

@@ -1,0 +1,213 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>更新日志 — Memex</title>
+<meta name="description" content="Memex 更新日志：按版本倒序记录新功能、修复与已知限制。">
+<meta name="theme-color" content="#FFFFFF">
+<link rel="icon" href="assets/favicon.png" sizes="64x64">
+<link rel="apple-touch-icon" href="assets/app-icon.png">
+<link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@600;700;900&family=Noto+Sans+SC:wght@300;400;500;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --bg:#FFFFFF;--alt:#F7F7F4;--ink:#14161A;--muted:#5E6470;--dim:#8B909A;
+  --line:#E1E2DD;--line-soft:#ECEDE9;--teal:#0B6F68;--teal-soft:#EAF3F1;
+  --serif:"Noto Serif SC","Songti SC","Source Han Serif SC",serif;
+  --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;
+  --mono:"JetBrains Mono",Consolas,monospace;
+  --shadow-s:0 1px 2px rgba(17,20,24,.04),0 2px 8px rgba(17,20,24,.05);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:16px;line-height:1.8;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+code{font-family:var(--mono);font-size:.9em;background:var(--alt);border:1px solid var(--line-soft);border-radius:4px;padding:1px 5px;white-space:nowrap}
+.wrap{max-width:980px;margin:0 auto;padding:0 32px}
+.topbar{position:sticky;top:0;z-index:60;background:rgba(255,255,255,.86);backdrop-filter:blur(14px);border-bottom:1px solid var(--line-soft)}
+.topbar-in{display:flex;align-items:center;gap:16px;height:64px}
+.brand{display:flex;align-items:center;gap:11px}
+.brand img{width:26px;height:26px;border-radius:50%}
+.brand b{font-family:var(--serif);font-weight:700;font-size:19px}
+.back{margin-left:auto;font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--muted);padding:8px 12px;border-radius:5px}
+.back:hover{background:var(--alt);color:var(--ink)}
+.hd{padding:64px 0 8px}
+.kicker{font-family:var(--mono);font-size:10.5px;letter-spacing:.18em;color:var(--muted);margin-bottom:20px}
+.hd h1{font-family:var(--serif);font-weight:900;font-size:clamp(30px,3.4vw,44px);line-height:1.25;margin:0 0 16px;letter-spacing:-.01em}
+.hd p{color:var(--muted);margin:0;max-width:44em}
+.ver{display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-top:22px;font-family:var(--mono);font-size:11px;color:var(--dim)}
+.ver b{color:var(--ink);font-weight:500}
+.chip{border:1px solid var(--line);border-radius:999px;padding:4px 10px;background:#fff;color:var(--muted)}
+.list{padding:34px 0 20px}
+.rel{display:grid;grid-template-columns:138px 1fr;gap:26px;padding:30px 0;border-top:1px solid var(--line-soft)}
+.rel:first-child{border-top:1.5px solid var(--ink)}
+.rel .no{font-family:var(--mono);font-size:13px;letter-spacing:.04em;color:var(--ink);padding-top:2px}
+.rel .no span{display:block;margin-top:6px;font-size:10px;color:var(--dim);letter-spacing:.08em}
+.rel h2{font-size:17px;font-weight:500;margin:0 0 12px;letter-spacing:.01em}
+.rel ul{margin:0;padding-left:1.15em}
+.rel li{margin:0 0 9px;color:var(--muted);font-size:14.5px;line-height:1.85}
+.rel li:last-child{margin-bottom:0}
+.rel li b{color:var(--ink);font-weight:500}
+.rel .tag{display:inline-block;font-family:var(--mono);font-size:9.5px;letter-spacing:.1em;color:var(--teal);background:var(--teal-soft);border:1px solid #CFE3DF;border-radius:4px;padding:1px 6px;margin-left:8px;vertical-align:1px}
+.note{border:1px solid var(--line);border-left:3px solid var(--teal);border-radius:0 10px 10px 0;background:var(--teal-soft);padding:18px 22px;margin:8px 0 56px;font-size:14px;color:var(--muted);line-height:1.85}
+.note b{color:var(--ink);font-weight:500}
+footer{border-top:1px solid var(--line-soft);padding:26px 0 40px}
+.foot{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-family:var(--mono);font-size:10.5px;color:var(--dim);letter-spacing:.04em}
+.foot a{color:var(--muted)}
+.foot a:hover{color:var(--ink)}
+@media (max-width:760px){
+  .wrap{padding:0 20px}
+  .rel{grid-template-columns:1fr;gap:8px;padding:24px 0}
+  .rel .no span{display:inline;margin-left:8px}
+  .hd{padding-top:48px}
+}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="index.html"><img src="assets/favicon.png" alt=""><b>Memex</b></a>
+    <a class="back" href="index.html">← 返回首页</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hd">
+    <div class="kicker">CHANGELOG / WINDOWS</div>
+    <h1>更新日志</h1>
+    <p>每个版本改了什么、修了什么，按时间倒序。只写用户能感知的变化，不列内部重构。</p>
+    <div class="ver">
+      <span class="chip"><b>当前 v0.9.75</b></span>
+      <span class="chip">2026-12</span>
+      <span class="chip">Windows 10 / 11 · 64 位</span>
+    </div>
+  </div>
+
+  <div class="list">
+    <section class="rel">
+      <div class="no">v0.9.75<span>2026-12-05</span></div>
+      <div>
+        <h2>Codex 自检 <span class="tag">LATEST</span></h2>
+        <ul>
+          <li>AI 接入的 Codex 卡片新增「本地自检（免登录）」：检查 <code>~/.codex/config.toml</code> 里的 <code>[mcp_servers.memex]</code>、命令与环境变量，并真正拉起 <code>--mcp-stdio</code> 桥。</li>
+          <li>自检只验证 Memex 这侧的配置和桥，不需要登录 Codex，也不回传密钥。</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="rel">
+      <div class="no">v0.9.74<span>2026-12</span></div>
+      <div>
+        <h2>剪切、独立窗与代理</h2>
+        <ul>
+          <li>快搜窗支持 <b>Ctrl+X 剪切文件</b>：多选后在资源管理器 Ctrl+V 直接移动；Ctrl+C 仍是复制路径。</li>
+          <li>快搜窗按 <b>Ctrl+N</b> 或点「新建窗口」可开多个独立搜索窗口，最多 6 个；失焦不收起，× 或 Esc 只关自己。</li>
+          <li>韩语首辅音搜索：输入 <code>ㄱㅅ</code> 能找到 김성… 这类韩文文件名，主窗与快搜窗都生效。</li>
+          <li>左栏分类计数跟随时间筛选：切今天 / 7 天 / 30 天 / 一年，类型与文件夹条数一起变。</li>
+          <li>关于页新增「测试搜索速度」（3 次取中位数）与「使用统计」（调用次数 / p95 / 24h 失败，只读本机）。</li>
+          <li>网络代理新增 <b>PAC 脚本 / WPAD 自动发现 / SOCKS5</b>；PAC 与 WPAD 由 Windows WinHTTP 解析。</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="rel">
+      <div class="no">v0.9.73<span>2026-12</span></div>
+      <div>
+        <h2>悬浮球挪到常规设置</h2>
+        <ul><li>设置 → 悬浮球开关从热键页挪到常规设置，位置在开机启动下面；悬浮球本身的行为不变。</li></ul>
+      </div>
+    </section>
+
+    <section class="rel">
+      <div class="no">v0.9.72<span>2026-12</span></div>
+      <div>
+        <h2>热键卡对齐</h2>
+        <ul><li>设置 → 热键：详情框卡片的按键框与标题同排，去掉卡片中间的多余空白；两卡仍只保留默认键，点按键框即可改。</li></ul>
+      </div>
+    </section>
+
+    <section class="rel">
+      <div class="no">v0.9.71<span>2026-12</span></div>
+      <div>
+        <h2>热键页改名与重录</h2>
+        <ul><li>第一块改名「快搜窗唤出」、第二块改名「详情框唤出」；只保留各自默认键，点按键框即可自定义。</li>
+          <li>截图快捷键未设置时显示「点击设置」，点击可重新录制，Esc 取消不再清空原键。</li></ul>
+      </div>
+    </section>
+
+    <section class="rel">
+      <div class="no">v0.9.70<span>2026-12</span></div>
+      <div>
+        <h2>左栏开关排序</h2>
+        <ul><li>设置 → 左栏显示的开项自动排在前面，关项排在后面；开关切换后顺序即时跟随，不再上下交错。</li></ul>
+      </div>
+    </section>
+
+    <section class="rel">
+      <div class="no">v0.9.69<span>2026-12</span></div>
+      <div>
+        <h2>热键页重排</h2>
+        <ul><li>唤出方式、详细搜索、截图快捷键改成同宽卡片，预设键五列对齐，不再阶梯状。</li></ul>
+      </div>
+    </section>
+
+    <section class="rel">
+      <div class="no">v0.9.68<span>2026-12</span></div>
+      <div>
+        <h2>网搜、语法与稳定性</h2>
+        <ul>
+          <li>网络搜索新增淘宝、Yandex：国内百度 / 淘宝 / 抖音 / 小红书 / B 站，国外 Google / YouTube / TikTok / Bing / Yandex / 维基 / GitHub。</li>
+          <li>搜索框按 <code>F5</code> 或点刷新按钮，重跑当前搜索。</li>
+          <li>搜索语法补全：<code>ext:*.pdf</code>、<code>date:7d</code>、<code>date:2026-01-01..2026-02-01</code>、<code>size:1k..2m</code>，双引号多词严格短语匹配。</li>
+          <li>移动硬盘拔掉、NAS 没挂载时，搜索结果和「最近打开」保留并标「离线」，不再误当成已删除。</li>
+          <li>启动时热键被占用 / 组合键不合法，托盘会弹通知说明哪一条没生效。</li>
+          <li>主窗口记住上次位置和最大化；设置文件损坏时自动回滚；最近打开过滤排除目录。</li>
+        </ul>
+      </div>
+    </section>
+
+    <section class="rel">
+      <div class="no">v0.9.67<span>2026-12</span></div>
+      <div>
+        <h2>双击 Alt 不再卡修饰键</h2>
+        <ul><li>修复双击 Alt 唤出详细搜索时吞掉 Alt 抬起、导致豆包等客户端以为 Alt 一直按着的问题；现在只识别双击，不拦截修饰键抬起。</li></ul>
+      </div>
+    </section>
+
+    <section class="rel">
+      <div class="no">v0.9.66<span>2026-12</span></div>
+      <div>
+        <h2>Claude Desktop 免登录自检</h2>
+        <ul><li>检查配置文件和 <code>--mcp-stdio</code> 桥，确认能拉起 SearchLocalFiles / GetDoc / ListConnectors；手动配置改为 stdio 写法。</li></ul>
+      </div>
+    </section>
+
+    <section class="rel">
+      <div class="no">v0.9.65<span>2026-12</span></div>
+      <div>
+        <h2>数据来源 / 任意来源</h2>
+        <ul><li>浏览器历史、NAS 网络位置、自定义 HTTP 连接器一起搜，按来源分组加徽标。</li>
+          <li>自定义连接器支持 <code>{query}</code> URL、Bearer Token 与 JSON 字段映射；来源可单独开关，单个来源失败不影响其它来源。</li></ul>
+      </div>
+    </section>
+  </div>
+
+  <div class="note">
+    <b>更早的版本</b>：v0.9.64 及以前见 GitHub 的发布页与提交记录。更新日志从 v0.9.65 起跟着版本走，发版时必须有一条本版本记录。
+  </div>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <span>Memex · 本地全文检索</span>
+    <a href="index.html">首页</a>
+    <a href="download.html">下载与安装</a>
+    <a href="https://4mnm2p4w9zxmh.doubao.link/app/app_17kb5qunjdq" target="_blank" rel="noopener">使用手册 ↗</a>
+    <a href="https://github.com/bslnssb/second-brain/releases" target="_blank" rel="noopener">发布页 ↗</a>
+    <a href="https://github.com/bslnssb/second-brain/issues" target="_blank" rel="noopener">反馈与问题 ↗</a>
+  </div>
+</footer>
+
+</body>
+</html>
