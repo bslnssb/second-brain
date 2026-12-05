@@ -355,6 +355,12 @@ body.imgopen{overflow:hidden}
 .sc3 p{margin:9px 0 18px;font-size:13.5px;line-height:1.78;color:#4E5560}
 .sc3 figure{margin:auto -24px 0;border:1px solid #D3E5F5;border-bottom:0;border-radius:11px 11px 0 0;overflow:hidden;background:#fff}
 .sc3 img{display:block;width:100%;height:auto}
+.sc3 .sc3pane{position:relative;cursor:pointer}
+.sc3 .sc3vid{display:none;width:100%;height:auto;background:#fff}
+.sc3 .sc3pane.playing .sc3poster,.sc3 .sc3pane.playing .playbtn{display:none}
+.sc3 .sc3pane.playing .sc3vid{display:block}
+.sc3 .playbtn{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;pointer-events:none}
+.sc3 .playbtn svg{width:52px;height:52px;padding:14px;background:#fff;fill:#14181E;border-radius:50%;box-shadow:0 6px 22px rgba(16,18,22,.26),0 0 0 1px rgba(16,18,22,.06)}
 .more{display:block;width:max-content;margin:36px auto 0;font-size:15px;font-weight:500;color:#1A6BA8;text-decoration:none}
 .more:hover{color:#159A8F}
 .more span{display:inline-block;transition:transform .2s ease}
@@ -1412,28 +1418,28 @@ html.js .rev.in{opacity:1;transform:none}
 <section class="sec" id="scenes">
   <div class="wrap">
     <div class="scenes-head rev">
-      <h2>写论文要查的概念，框里直接搜</h2>
-      <p>不用切浏览器：快搜窗抬头切到 Wikipedia，术语和条目当场列出来。</p>
+      <h2>写一篇论文，东西都在一个框里</h2>
+      <p>从选题查资料到定稿交差，文件名记不住，内容记得住就够了。</p>
     </div>
     <div class="sc3grid rev">
       <div class="sc3">
         <h3>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h9M9.5 4.4 13 7l-3.5 2.6M20 17h-9M14.5 14.4 11 17l3.5 2.6"/></svg>
-          简繁两种写法都认
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5.6 3.4h8.2l4.6 4.6v12.6a1.4 1.4 0 0 1-1.4 1.4H5.6a1.4 1.4 0 0 1-1.4-1.4V4.8a1.4 1.4 0 0 1 1.4-1.4z"/><path d="M13.6 3.6V8.2h4.6M8 12h6.4M8 15.4h6.4M8 18.8h4"/></svg>
+          打两个字，全出来
         </h3>
-        <p>输入简体，繁体条目一起排出来。</p>
+        <p>稿子、数据、图表、查重报告按改动时间排在一起。</p>
         <figure>
-          <img src="assets/zh/scene-net1.png?v=1" width="760" height="532" alt="Memex 快搜窗切到 Wikipedia 搜「网络入侵」，四条条目：网络入侵、网络入侵检测系统、網絡入侵、入侵防御系统">
+          <img src="assets/zh/scene-paper.png?v=5" width="760" height="532" alt="Memex 快搜窗搜「论文」，四条结果：论文数据-异常值处理.md、论文数据-清洗脚本.py、论文终稿-归档版.docx、论文终稿-答辩版.docx">
         </figure>
       </div>
       <div class="sc3">
         <h3>
-          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="2.4"/><circle cx="18" cy="6.5" r="2.4"/><circle cx="18" cy="17.5" r="2.4"/><path d="M8.2 10.9 15.8 7.6M8.2 13.1l7.6 3.3"/></svg>
-          相关概念挨着排
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.4a8.6 8.6 0 1 0 8.6 8.6"/><path d="M20.6 3.4v5h-5"/><path d="M12 8.2v4.4l3 1.8"/></svg>
+          终稿到底有几个
         </h3>
-        <p>检测、防御、异常检测，搜一个词带出一串。</p>
+        <p>定版、外审、答辩、归档各存一版，看改动时间挑一个。</p>
         <figure>
-          <img src="assets/zh/scene-net2.png?v=1" width="760" height="532" alt="Memex 快搜窗切到 Wikipedia 搜「入侵检测」，四条条目：入侵检测系统、入侵防御系统、异常检测、网络入侵">
+          <img src="assets/zh/scene-draft.png?v=5" width="760" height="532" alt="Memex 快搜窗搜「终稿」，四条结果：论文终稿-归档版、答辩版、外审版、v4">
         </figure>
       </div>
       <div class="sc3">
@@ -1441,9 +1447,13 @@ html.js .rev.in{opacity:1;transform:none}
           <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="6.4"/><path d="M15.6 15.6 20 20"/></svg>
           查个术语，不用开浏览器
         </h3>
-        <p>抬头切到 Wikipedia，选一条回车就打开。</p>
+        <p>打 wiki 再按空格，抬头就切到 Wikipedia。</p>
         <figure>
-          <img src="assets/zh/scene-net3.png?v=1" width="760" height="532" alt="Memex 快搜窗切到 Wikipedia 搜「机器学习」，四条条目：机器学习、深度学习、支持向量机、神经网络">
+          <div class="sc3pane" role="button" tabindex="0" aria-label="播放 Wikipedia 网络搜索演示">
+            <img class="sc3poster" src="assets/zh/scene-net1.png?v=1" width="760" height="532" alt="Memex 快搜窗切到 Wikipedia 搜「网络入侵」，四条条目：网络入侵、网络入侵检测系统、網絡入侵、入侵防御系统">
+            <video class="sc3vid" src="assets/zh/scene-net.mp4?v=1" playsinline preload="none" muted></video>
+            <span class="playbtn mid"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 6.4v11.2L18.6 12z"/></svg></span>
+          </div>
         </figure>
       </div>
     </div>
@@ -1745,6 +1755,39 @@ html.js .rev.in{opacity:1;transform:none}
     paint('word');
     start();
   }
+})();
+</script>
+<script>
+(function(){
+  var panes = [].slice.call(document.querySelectorAll('.sc3pane'));
+  panes.forEach(function(p){
+    var v = p.querySelector('.sc3vid');
+    if (!v) return;
+    function stop(){
+      try { v.pause(); v.currentTime = 0; } catch(e){}
+      p.classList.remove('playing');
+    }
+    function play(){
+      if (p.classList.contains('playing')) { stop(); return; }
+      p.classList.add('playing');
+      try { v.currentTime = 0; } catch(e){}
+      var r = v.play(); if (r && r.catch) r.catch(function(){});
+    }
+    p.addEventListener('click', play);
+    p.addEventListener('keydown', function(e){
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); play(); }
+    });
+    v.addEventListener('ended', stop);
+  });
+  document.addEventListener('keydown', function(e){
+    if (e.key !== 'Escape') return;
+    panes.forEach(function(p){
+      if (!p.classList.contains('playing')) return;
+      var v = p.querySelector('.sc3vid');
+      try { v.pause(); v.currentTime = 0; } catch(err){}
+      p.classList.remove('playing');
+    });
+  });
 })();
 </script>
 <script>
