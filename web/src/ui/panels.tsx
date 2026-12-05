@@ -1999,42 +1999,37 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                 </section>
 
                 <section className="rounded-xl border border-line bg-card p-4 shadow-sm">
-                  <div className="text-[14px] font-semibold text-ink">{t('hk_actions_title')}</div>
-                  <div className="mt-0.5 text-[12px] leading-5 text-sub">{t('hk_actions_tip')}</div>
-                  <div className="mt-3 flex items-center justify-between gap-3">
-                    <span className="shrink-0 text-[13px] text-ink">{t('hk_act_snip')}</span>
-                    <div className="flex items-center gap-2.5">
-                      {hkActionValue('snip') && (
-                        <button
-                          type="button"
-                          onClick={() => clearAction('snip')}
-                          className="text-[11.5px] text-sub hover:text-red-600"
-                        >
-                          {t('hk_act_clear')}
-                        </button>
-                      )}
-                      <button
-                        type="button"
-                        data-hk="snip"
-                        onClick={() => {
-                          setHkMsg(null)
-                          setHkPrev('')
-                          setHkTarget('snip')
-                          setHkCap(true)
-                        }}
-                        title={t('hotkey_capture_hint')}
-                        className={`inline-flex h-10 w-[220px] shrink-0 items-center justify-center rounded-lg border px-2 text-[15px] font-medium shadow-sm transition-colors ${
-                          hkCap && hkTarget === 'snip'
-                            ? 'border-accent bg-accent/10 text-accent'
-                            : hkActionValue('snip')
-                              ? 'border-line bg-bg/40 text-accent hover:border-accent'
-                              : 'border-dashed border-line bg-bg/20 text-sub hover:border-accent'
-                        }`}
-                      >
-                        {hkCap && hkTarget === 'snip' ? hkPrev || t('hotkey_capture') : hkActionLabel('snip')}
-                      </button>
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-semibold text-ink">{t('hk_actions_title')}</div>
+                      <div className="mt-0.5 text-[12px] leading-5 text-sub">{t('hk_actions_tip')}</div>
                     </div>
+                    <button
+                      type="button"
+                      data-hk="snip"
+                      onClick={() => {
+                        setHkMsg(null)
+                        setHkPrev('')
+                        setHkTarget('snip')
+                        setHkCap(true)
+                      }}
+                      onContextMenu={(e) => {
+                        e.preventDefault()
+                        if (hkActionValue('snip')) clearAction('snip')
+                      }}
+                      title={t('hotkey_capture_hint')}
+                      className={`inline-flex h-10 w-full shrink-0 items-center justify-center rounded-lg border px-3 text-[15px] font-medium shadow-sm transition-colors sm:w-[220px] ${
+                        hkCap && hkTarget === 'snip'
+                          ? 'border-accent bg-accent/10 text-accent'
+                          : hkActionValue('snip')
+                            ? 'border-line bg-bg/40 text-accent hover:border-accent'
+                            : 'border-dashed border-line bg-bg/20 text-sub hover:border-accent'
+                      }`}
+                    >
+                      {hkCap && hkTarget === 'snip' ? hkPrev || t('hotkey_capture') : hkActionLabel('snip')}
+                    </button>
                   </div>
+                  <div className="mt-3 text-[11.5px] leading-5 text-sub">{t('hk_act_clear_hint')}</div>
                   {(hkCap && hkTarget === 'snip') || (hkMsg && hkTarget === 'snip') ? (
                     <div className={`mt-2 text-[11.5px] leading-5 ${hkCap ? 'text-sub' : hkMsg?.ok ? 'text-emerald-600' : 'text-red-600'}`}>
                       {hkCap ? t('hotkey_capture_hint') : hkMsg?.text}

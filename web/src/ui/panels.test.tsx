@@ -719,6 +719,19 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     })
   })
 
+  /* 第 468 项：截图快捷键不再单独显示「清除」，避免三张卡不协调；
+     清除收进右键，卡片高度与上面两张对齐。 */
+  it('截图快捷键不再显示清除按钮，改用右键清除（第 468 项）', async () => {
+    mockSettingsFetch()
+    render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('nav_general'))
+    fireEvent.click(screen.getByText(t('nav_hotkey')))
+    await screen.findByText(t('sc_title'))
+
+    expect(screen.queryByText(t('hk_act_clear'))).toBeNull()
+    expect(screen.getByText(t('hk_act_clear_hint'))).toBeTruthy()
+  })
+
   /* 第 467 项：悬浮球是常驻开关，用户要求从热键页挪到常规设置。 */
   it('悬浮球开关只在常规设置，不在热键页（第 467 项）', async () => {
     mockSettingsFetch()
