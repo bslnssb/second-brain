@@ -101,8 +101,8 @@ a.btn-primary{background:var(--ink);color:#fff;font-weight:500;box-shadow:0 10px
 /* ---------- 首屏 ---------- */
 .hero{position:relative;padding:46px 0 34px;overflow:hidden}
 .hero.hero2{background:radial-gradient(38% 34% at 50% 12%,#CBE6E0 0%,#DAEEE9 30%,#EAF6F3 56%,#F7FCFB 78%,#FFFFFF 92%)}
-.hero2 .waveband{position:absolute;left:50%;right:auto;transform:translateX(-50%);width:min(1160px,84vw);bottom:0;height:340px;pointer-events:none;z-index:0;-webkit-mask-image:linear-gradient(to bottom,transparent 4%,#000 46%,#000 100%);mask-image:linear-gradient(to bottom,transparent 4%,#000 46%,#000 100%)}
-.hero2 .waveband svg{display:block;width:100%;height:100%}
+.waveband{position:relative;width:min(1160px,86vw);height:150px;margin:-26px auto 0;pointer-events:none;z-index:0;-webkit-mask-image:linear-gradient(to bottom,transparent 0%,#000 22%,#000 74%,transparent 100%);mask-image:linear-gradient(to bottom,transparent 0%,#000 22%,#000 74%,transparent 100%)}
+.waveband svg{display:block;width:100%;height:100%}
 .hero2 .wrap{position:relative;z-index:1}
 #showcase{margin-top:-80px;padding-top:126px}
 #showcase .hh-center{max-width:1100px}
@@ -1310,28 +1310,7 @@ html.js .rev.in{opacity:1;transform:none}
 <main id="top">
 
 <section class="hero hero2" id="showcase">
-  <div class="grid-lines"></div>
-  <div class="waveband" aria-hidden="true">
-    <svg viewBox="0 0 1440 300" preserveAspectRatio="none">
-      <defs>
-        <linearGradient id="wgA" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stop-color="#CFE7E1" stop-opacity="0"/>
-          <stop offset=".12" stop-color="#CFE7E1" stop-opacity=".55"/>
-          <stop offset=".88" stop-color="#CFE7E1" stop-opacity=".55"/>
-          <stop offset="1" stop-color="#CFE7E1" stop-opacity="0"/>
-        </linearGradient>
-        <linearGradient id="wgB" x1="0" y1="0" x2="1" y2="0">
-          <stop offset="0" stop-color="#E3F2EE" stop-opacity="0"/>
-          <stop offset=".14" stop-color="#E3F2EE" stop-opacity=".8"/>
-          <stop offset=".86" stop-color="#E3F2EE" stop-opacity=".8"/>
-          <stop offset="1" stop-color="#E3F2EE" stop-opacity="0"/>
-        </linearGradient>
-      </defs>
-      <path d="M0 168 C 220 112 400 214 700 176 C 960 143 1180 96 1440 152 L1440 300 L0 300 Z" fill="url(#wgA)"/>
-      <path d="M0 224 C 300 178 520 264 820 220 C 1090 181 1240 214 1440 232 L1440 300 L0 300 Z" fill="url(#wgB)"/>
-    </svg>
-  </div>
-  <div class="wrap">
+  <div class="grid-lines"></div><div class="wrap">
     <div class="hero-grid">
       <div class="hh-main hh-center">
         <div class="eyebrow">MEMEX · LOCAL FULL-TEXT SEARCH · WINDOWS</div>
@@ -1378,6 +1357,27 @@ html.js .rev.in{opacity:1;transform:none}
     <div class="cap" style="margin-top:30px"><em>▲</em><span>真实界面。左边<b>快搜窗</b>，右边<b>详情窗</b>，各挂一个播放键，可以原地看一段操作。</span><span class="langsw" id="langSw"><button type="button" data-lang="zh" class="on">中文</button><button type="button" data-lang="en">EN</button></span></div>
   </div>
 </section>
+
+<div class="waveband" aria-hidden="true">
+  <svg viewBox="0 0 1440 180" preserveAspectRatio="none">
+    <defs>
+      <linearGradient id="wgA" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#D6EBE6" stop-opacity="0"/>
+        <stop offset=".17" stop-color="#D6EBE6" stop-opacity=".5"/>
+        <stop offset=".83" stop-color="#D6EBE6" stop-opacity=".5"/>
+        <stop offset="1" stop-color="#D6EBE6" stop-opacity="0"/>
+      </linearGradient>
+      <linearGradient id="wgB" x1="0" y1="0" x2="1" y2="0">
+        <stop offset="0" stop-color="#E9F5F2" stop-opacity="0"/>
+        <stop offset=".19" stop-color="#E9F5F2" stop-opacity=".8"/>
+        <stop offset=".81" stop-color="#E9F5F2" stop-opacity=".8"/>
+        <stop offset="1" stop-color="#E9F5F2" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+    <path d="M0 92 C 240 40 460 124 720 88 C 980 52 1200 26 1440 80 L1440 180 L0 180 Z" fill="url(#wgA)"/>
+    <path d="M0 128 C 320 92 560 148 820 118 C 1060 90 1240 114 1440 130 L1440 180 L0 180 Z" fill="url(#wgB)"/>
+  </svg>
+</div>
 
 <section class="sec" id="withai">
   <div class="wrap">
