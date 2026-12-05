@@ -100,7 +100,10 @@ a.btn-primary{background:var(--ink);color:#fff;font-weight:500;box-shadow:0 10px
 
 /* ---------- 首屏 ---------- */
 .hero{position:relative;padding:46px 0 34px;overflow:hidden}
-.hero.hero2{background:radial-gradient(130% 95% at 50% -6%,#E4F3EF 0%,#F1F9F7 40%,#FBFDFC 68%,#FFFFFF 88%)}
+.hero.hero2{background:radial-gradient(38% 34% at 50% 12%,#CBE6E0 0%,#DAEEE9 30%,#EAF6F3 56%,#F7FCFB 78%,#FFFFFF 92%)}
+.hero2 .waveband{position:absolute;left:0;right:0;bottom:0;height:340px;pointer-events:none;z-index:0;-webkit-mask-image:linear-gradient(to bottom,transparent 4%,#000 46%,#000 100%);mask-image:linear-gradient(to bottom,transparent 4%,#000 46%,#000 100%)}
+.hero2 .waveband svg{display:block;width:100%;height:100%}
+.hero2 .wrap{position:relative;z-index:1}
 #showcase{margin-top:-80px;padding-top:126px}
 .hero::before{display:none}
 .grid-lines{display:none;position:absolute;inset:0;z-index:-1;pointer-events:none;
@@ -1296,6 +1299,12 @@ html.js .rev.in{opacity:1;transform:none}
 
 <section class="hero hero2" id="showcase">
   <div class="grid-lines"></div>
+  <div class="waveband" aria-hidden="true">
+    <svg viewBox="0 0 1440 300" preserveAspectRatio="none">
+      <path d="M0 168 C 220 112 400 214 700 176 C 960 143 1180 96 1440 152 L1440 300 L0 300 Z" fill="#CFE7E1" opacity=".55"/>
+      <path d="M0 224 C 300 178 520 264 820 220 C 1090 181 1240 214 1440 232 L1440 300 L0 300 Z" fill="#E3F2EE" opacity=".8"/>
+    </svg>
+  </div>
   <div class="wrap">
     <div class="hero-grid">
       <div class="hh-main hh-center">
