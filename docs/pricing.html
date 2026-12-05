@@ -1,0 +1,176 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>定价与商用授权 — Memex</title>
+<meta name="description" content="Memex 定价：个人免费，Pro 内测期免费、正式版一次买断，团队商用需授权。写清设备数、退款与换机政策。">
+<meta name="theme-color" content="#FFFFFF">
+<link rel="icon" href="assets/favicon.png" sizes="64x64">
+<link rel="apple-touch-icon" href="assets/app-icon.png">
+<link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@600;700;900&family=Noto+Sans+SC:wght@300;400;500;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --bg:#FFFFFF;--alt:#F7F7F4;--ink:#14161A;--muted:#5E6470;--dim:#8B909A;
+  --line:#E1E2DD;--line-soft:#ECEDE9;--teal:#0B6F68;--teal-soft:#EAF3F1;
+  --serif:"Noto Serif SC","Songti SC","Source Han Serif SC",serif;
+  --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;
+  --mono:"JetBrains Mono",Consolas,monospace;
+  --shadow-s:0 1px 2px rgba(17,20,24,.04),0 2px 8px rgba(17,20,24,.05);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:16px;line-height:1.8;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+code{font-family:var(--mono);font-size:.9em;background:var(--alt);border:1px solid var(--line-soft);border-radius:4px;padding:1px 5px;white-space:nowrap}
+.wrap{max-width:1040px;margin:0 auto;padding:0 32px}
+.topbar{position:sticky;top:0;z-index:60;background:rgba(255,255,255,.86);backdrop-filter:blur(14px);border-bottom:1px solid var(--line-soft)}
+.topbar-in{display:flex;align-items:center;gap:16px;height:64px}
+.brand{display:flex;align-items:center;gap:11px}
+.brand img{width:26px;height:26px;border-radius:50%}
+.brand b{font-family:var(--serif);font-weight:700;font-size:19px}
+.back{margin-left:auto;font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--muted);padding:8px 12px;border-radius:5px}
+.back:hover{background:var(--alt);color:var(--ink)}
+.hd{padding:64px 0 8px}
+.kicker{font-family:var(--mono);font-size:10.5px;letter-spacing:.18em;color:var(--muted);margin-bottom:20px}
+.hd h1{font-family:var(--serif);font-weight:900;font-size:clamp(30px,3.4vw,44px);line-height:1.25;margin:0 0 16px;letter-spacing:-.01em}
+.hd p{color:var(--muted);margin:0;max-width:46em}
+.plans{display:grid;grid-template-columns:repeat(3,1fr);gap:16px;padding:34px 0 12px}
+.plan{border:1px solid var(--line);border-radius:14px;padding:22px;background:#fff;box-shadow:var(--shadow-s);display:flex;flex-direction:column}
+.plan.hot{border-color:#BCDCD6;background:linear-gradient(180deg,#F7FBFA,#fff)}
+.plan .tagline{font-family:var(--mono);font-size:10px;letter-spacing:.12em;color:var(--teal);margin-bottom:10px}
+.plan h2{font-family:var(--serif);font-size:22px;margin:0 0 4px}
+.plan .price{font-family:var(--mono);font-size:31px;line-height:1.2;margin:8px 0 2px}
+.plan .price small{font-size:12px;color:var(--muted);font-weight:400}
+.plan .sub{font-size:12.5px;color:var(--muted);min-height:42px}
+.plan ul{margin:12px 0 18px;padding-left:1.1em;font-size:13.5px;color:var(--muted);line-height:1.9}
+.plan li b{color:var(--ink);font-weight:500}
+.plan .cta{margin-top:auto;display:block;text-align:center;border:1px solid var(--ink);border-radius:8px;padding:10px 14px;font-family:var(--mono);font-size:12px}
+.plan .cta.primary{background:var(--ink);color:#fff}
+.plan .cta:hover{transform:translateY(-1px)}
+.note{border:1px solid var(--line);border-left:3px solid var(--teal);border-radius:0 10px 10px 0;background:var(--teal-soft);padding:16px 20px;margin:8px 0 34px;font-size:13.5px;color:var(--muted);line-height:1.85}
+.note b{color:var(--ink);font-weight:500}
+h3.sec{font-family:var(--serif);font-size:22px;margin:38px 0 14px}
+table{width:100%;border-collapse:collapse;font-size:13.5px}
+th,td{text-align:left;padding:10px 12px;border-bottom:1px solid var(--line-soft);vertical-align:top}
+th{font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;color:var(--muted);font-weight:500}
+td b{font-weight:500}
+.faq{border-top:1px solid var(--line-soft);margin-top:22px}
+.faq details{padding:14px 0;border-bottom:1px solid var(--line-soft)}
+.faq summary{cursor:pointer;font-weight:500;font-size:14.5px}
+.faq p{color:var(--muted);font-size:13.5px;margin:8px 0 0}
+footer{border-top:1px solid var(--line-soft);padding:26px 0 40px;margin-top:44px}
+.foot{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-family:var(--mono);font-size:10.5px;color:var(--dim);letter-spacing:.04em}
+.foot a{color:var(--muted)}
+.foot a:hover{color:var(--ink)}
+@media (max-width:820px){.plans{grid-template-columns:1fr}.wrap{padding:0 20px}.hd{padding-top:48px}}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="index.html"><img src="assets/favicon.png" alt=""><b>Memex</b></a>
+    <a class="back" href="index.html">← 返回首页</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hd">
+    <div class="kicker">PRICING / LICENSE</div>
+    <h1>定价与商用授权</h1>
+    <p>个人使用免费，Pro 一次买断、不订阅。公司、团队和外包交付需要商用授权。内测期 Pro 功能全部开放，正式售价在 v1.0 前公布。</p>
+  </div>
+
+  <div class="plans">
+    <section class="plan">
+      <div class="tagline">PERSONAL</div>
+      <h2>Free</h2>
+      <div class="price">¥0</div>
+      <div class="sub">个人使用，永久免费；不限搜索次数。</div>
+      <ul>
+        <li>文件名 + 正文 + OCR 搜索</li>
+        <li>快搜窗、<code>@</code> 过滤器与语法</li>
+        <li>本地 AI 接入（MCP / REST）</li>
+        <li>PDF / Office / 图片预览</li>
+        <li>导出 CSV</li>
+      </ul>
+      <a class="cta" href="download.html">下载 Free</a>
+    </section>
+
+    <section class="plan hot">
+      <div class="tagline">PRO · 内测免费</div>
+      <h2>Pro</h2>
+      <div class="price">内测期 ¥0 <small>正式版一次买断</small></div>
+      <div class="sub">面向重度个人用户；正式价格与早鸟折扣在 v1.0 前 30 天公布。</div>
+      <ul>
+        <li><b>包含 Free 全部功能</b></li>
+        <li>导出 Excel（保留多工作表）</li>
+        <li>NAS / 共享盘索引</li>
+        <li>批量 OCR 与失败重试</li>
+        <li>最多 <b>3 台</b>电脑，换机可解绑</li>
+        <li>优先问题支持</li>
+      </ul>
+      <a class="cta primary" href="download.html">安装即用（内测）</a>
+    </section>
+
+    <section class="plan">
+      <div class="tagline">COMMERCIAL</div>
+      <h2>商用授权</h2>
+      <div class="price">按团队报价</div>
+      <div class="sub">公司、政府/事业单位、外包交付与多人共用场景。</div>
+      <ul>
+        <li><b>包含 Pro 全部功能</b></li>
+        <li>按坐席/设备授权，可开发票</li>
+        <li>可签合同与数据处理说明</li>
+        <li>内网离线部署支持</li>
+        <li>版本冻结与升级窗口</li>
+      </ul>
+      <a class="cta" href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">联系我们</a>
+    </section>
+  </div>
+
+  <div class="note">
+    <b>为什么没有直接写一个数字：</b>Pro 的正式售价、早鸟名额和团队报价还在定，写死一个数会让已经安装的用户误解。内测期不收费，也不会到期锁功能；正式价格公布后，内测用户按公布时的早鸟政策执行。
+  </div>
+
+  <h3 class="sec">三种授权对比</h3>
+  <table>
+    <thead><tr><th>能力</th><th>Free</th><th>Pro</th><th>商用</th></tr></thead>
+    <tbody>
+      <tr><td>文件名 / 正文 / OCR 搜索</td><td>✓</td><td>✓</td><td>✓</td></tr>
+      <tr><td>本地 AI 接入（MCP / REST）</td><td>✓</td><td>✓</td><td>✓</td></tr>
+      <tr><td>导出 CSV</td><td>✓</td><td>✓</td><td>✓</td></tr>
+      <tr><td>导出 Excel（多工作表）</td><td>—</td><td>✓</td><td>✓</td></tr>
+      <tr><td>NAS / 共享盘索引</td><td>—</td><td>✓</td><td>✓</td></tr>
+      <tr><td>批量 OCR</td><td>—</td><td>✓</td><td>✓</td></tr>
+      <tr><td>设备数</td><td>不限个人设备</td><td>最多 3 台</td><td>按合同</td></tr>
+      <tr><td>商用 / 外包交付</td><td>—</td><td>—</td><td>✓</td></tr>
+      <tr><td>发票 / 合同</td><td>—</td><td>—</td><td>✓</td></tr>
+    </tbody>
+  </table>
+
+  <h3 class="sec">常见问题</h3>
+  <div class="faq">
+    <details><summary>内测期真的全部免费吗？</summary><p>是。v0.9.x 期间 Pro 功能不锁、不弹付费墙；正式版发布后也不会把已经索引的本地数据拿走。</p></details>
+    <details><summary>换电脑怎么办？</summary><p>Pro 采用一码多机（最多 3 台）。换机时在旧机「关于 → 授权」解绑，再在新机激活；解绑次数不设隐藏上限。</p></details>
+    <details><summary>可以退款吗？</summary><p>正式版按 30 天无理由退款；内测期没有收费，因此不涉及退款。商用授权按合同约定。</p></details>
+    <details><summary>公司里用 Free 可以吗？</summary><p>不可以。Free 仅限个人非商业使用；公司、团队、外包交付请购买商用授权。商用授权可开发票。</p></details>
+    <details><summary>价格什么时候公布？</summary><p>v1.0 发布前 30 天在官网和更新日志公布；已安装用户会先在应用内收到通知。</p></details>
+  </div>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <span>Memex · 本地全文检索</span>
+    <a href="index.html">首页</a>
+    <a href="download.html">下载与安装</a>
+    <a href="benchmark.html">性能基准</a>
+    <a href="roadmap.html">路线图</a>
+    <a href="https://4mnm2p4w9zxmh.doubao.link/app/app_17kb5qunjdq" target="_blank" rel="noopener">使用手册 ↗</a>
+    <a href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">社区讨论 ↗</a>
+  </div>
+</footer>
+
+</body>
+</html>

@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>路线图 — Memex</title>
+<meta name="description" content="Memex 公开路线图：已发布、进行中、计划中；每项可到 GitHub Discussions 投票和提需求。">
+<meta name="theme-color" content="#FFFFFF">
+<link rel="icon" href="assets/favicon.png" sizes="64x64">
+<link rel="apple-touch-icon" href="assets/app-icon.png">
+<link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
+<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@600;700;900&family=Noto+Sans+SC:wght@300;400;500;700&family=JetBrains+Mono:wght@400;500&display=swap">
+<style>
+:root{
+  --bg:#FFFFFF;--alt:#F7F7F4;--ink:#14161A;--muted:#5E6470;--dim:#8B909A;
+  --line:#E1E2DD;--line-soft:#ECEDE9;--teal:#0B6F68;--teal-soft:#EAF3F1;
+  --amber:#A9552A;--amber-soft:#FBF0E7;
+  --serif:"Noto Serif SC","Songti SC","Source Han Serif SC",serif;
+  --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei UI",system-ui,sans-serif;
+  --mono:"JetBrains Mono",Consolas,monospace;
+  --shadow-s:0 1px 2px rgba(17,20,24,.04),0 2px 8px rgba(17,20,24,.05);
+}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font-family:var(--sans);font-size:16px;line-height:1.8;-webkit-font-smoothing:antialiased}
+a{color:inherit;text-decoration:none}
+code{font-family:var(--mono);font-size:.9em;background:var(--alt);border:1px solid var(--line-soft);border-radius:4px;padding:1px 5px;white-space:nowrap}
+.wrap{max-width:980px;margin:0 auto;padding:0 32px}
+.topbar{position:sticky;top:0;z-index:60;background:rgba(255,255,255,.86);backdrop-filter:blur(14px);border-bottom:1px solid var(--line-soft)}
+.topbar-in{display:flex;align-items:center;gap:16px;height:64px}
+.brand{display:flex;align-items:center;gap:11px}
+.brand img{width:26px;height:26px;border-radius:50%}
+.brand b{font-family:var(--serif);font-weight:700;font-size:19px}
+.back{margin-left:auto;font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--muted);padding:8px 12px;border-radius:5px}
+.back:hover{background:var(--alt);color:var(--ink)}
+.hd{padding:64px 0 8px}
+.kicker{font-family:var(--mono);font-size:10.5px;letter-spacing:.18em;color:var(--muted);margin-bottom:20px}
+.hd h1{font-family:var(--serif);font-weight:900;font-size:clamp(30px,3.4vw,44px);line-height:1.25;margin:0 0 16px;letter-spacing:-.01em}
+.hd p{color:var(--muted);margin:0;max-width:46em}
+.legend{display:flex;gap:14px;flex-wrap:wrap;margin-top:20px;font-family:var(--mono);font-size:10.5px;color:var(--muted)}
+.legend span{display:flex;align-items:center;gap:6px}
+.dot{width:7px;height:7px;border-radius:50%;display:inline-block}
+.dot.done{background:var(--teal)}.dot.doing{background:#C58A2A}.dot.next{background:#9AA0AA}
+.col{padding:30px 0 10px}
+.col h2{font-family:var(--serif);font-size:24px;margin:0 0 6px;display:flex;align-items:center;gap:10px}
+.col h2 .n{font-family:var(--mono);font-size:11px;color:var(--dim);font-weight:400}
+.col .sub{font-size:13px;color:var(--muted);margin-bottom:14px}
+.item{display:grid;grid-template-columns:92px 1fr auto;gap:16px;align-items:start;border-top:1px solid var(--line-soft);padding:14px 0}
+.item:first-of-type{border-top:1.5px solid var(--ink)}
+.item .v{font-family:var(--mono);font-size:10.5px;color:var(--dim);letter-spacing:.04em;padding-top:3px}
+.item h3{font-size:14.5px;margin:0 0 4px;font-weight:500}
+.item p{margin:0;font-size:13px;color:var(--muted);line-height:1.8}
+.vote{font-family:var(--mono);font-size:10.5px;color:var(--muted);border:1px solid var(--line);border-radius:999px;padding:4px 10px;white-space:nowrap;background:#fff}
+.vote:hover{border-color:var(--teal);color:var(--teal)}
+.note{border:1px solid var(--line);border-left:3px solid var(--teal);border-radius:0 10px 10px 0;background:var(--teal-soft);padding:16px 20px;margin:20px 0 30px;font-size:13.5px;color:var(--muted);line-height:1.85}
+.note b{color:var(--ink);font-weight:500}
+footer{border-top:1px solid var(--line-soft);padding:26px 0 40px;margin-top:30px}
+.foot{display:flex;align-items:center;gap:14px;flex-wrap:wrap;font-family:var(--mono);font-size:10.5px;color:var(--dim);letter-spacing:.04em}
+.foot a{color:var(--muted)}
+.foot a:hover{color:var(--ink)}
+@media (max-width:760px){.wrap{padding:0 20px}.item{grid-template-columns:1fr;gap:4px}.vote{justify-self:start}.hd{padding-top:48px}}
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="wrap topbar-in">
+    <a class="brand" href="index.html"><img src="assets/favicon.png" alt=""><b>Memex</b></a>
+    <a class="back" href="index.html">← 返回首页</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <div class="hd">
+    <div class="kicker">ROADMAP / PUBLIC</div>
+    <h1>公开路线图</h1>
+    <p>只列用户能感知的功能，不列内部重构。每一项都能在 GitHub Discussions 里投票；票数不是唯一标准，但会被看见。</p>
+    <div class="legend">
+      <span><i class="dot done"></i>已发布</span>
+      <span><i class="dot doing"></i>进行中</span>
+      <span><i class="dot next"></i>计划中</span>
+    </div>
+  </div>
+
+  <section class="col">
+    <h2>已发布 <span class="n">DONE</span></h2>
+    <div class="sub">已经能用，更新日志里有对应版本。</div>
+
+    <div class="item">
+      <div class="v">v0.9.76</div>
+      <div><h3>预览命中导航</h3><p>PDF/Office 页图右上角显示「命中 3 / 17」，‹ › 逐处跳；无命中明确说「仅文件名命中」。</p></div>
+      <a class="vote" href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">讨论 ↗</a>
+    </div>
+    <div class="item">
+      <div class="v">v0.9.76</div>
+      <div><h3>AI 统一审批 + 审计</h3><p>新建密钥默认「每次确认」，MCP 与 REST 同一闸门；审计页显示时间、客户端、工具、命中数、发送了哪几条。</p></div>
+      <a class="vote" href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">讨论 ↗</a>
+    </div>
+    <div class="item">
+      <div class="v">v0.9.76</div>
+      <div><h3>官方连接器：微信文件 / Codex 会话</h3><p>自动发现本机目录，一键加入索引；只读默认，带权限说明与失败隔离。</p></div>
+      <a class="vote" href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">讨论 ↗</a>
+    </div>
+    <div class="item">
+      <div class="v">v0.9.76</div>
+      <div><h3>「为什么搜不到」逐项体检</h3><p>空结果页直接检查关键词、索引、目录、扩展名、正文、新鲜度，每项给下一步动作。</p></div>
+      <a class="vote" href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">讨论 ↗</a>
+    </div>
+    <div class="item">
+      <div class="v">v0.9.65</div>
+      <div><h3>数据来源 / 任意来源</h3><p>浏览器历史、NAS、自定义 HTTP 连接器一起搜，按来源分组。</p></div>
+      <a class="vote" href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">讨论 ↗</a>
+    </div>
+    <div class="item">
+      <div class="v">v0.9.60</div>
+      <div><h3>本地 AI 接入（MCP / REST）</h3><p>Claude、Codex、Cursor、VS Code、豆包等 14 个客户端，一条命令写入配置。</p></div>
+      <a class="vote" href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">讨论 ↗</a>
+    </div>
+  </section>
+
+  <section class="col">
+    <h2>进行中 <span class="n">IN PROGRESS</span></h2>
+    <div class="sub">已经在写，但还没到能承诺日期的程度。</div>
+
+    <div class="item">
+      <div class="v">NEXT</div>
+      <div><h3>搜索深度分层：快速 / 全文 / 智能</h3><p>快速只查文件名，全文加正文与 OCR，智能加本地同义词扩展；每条结果显示「为什么出现」。</p></div>
+      <a class="vote" href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">投票 ↗</a>
+    </div>
+    <div class="item">
+      <div class="v">NEXT</div>
+      <div><h3>语义搜索（本地）</h3><p>本地 embedding，不默认上传；先做关闭开关与索引体积评估，再决定是否默认开。</p></div>
+      <a class="vote" href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">投票 ↗</a>
+    </div>
+    <div class="item">
+      <div class="v">NEXT</div>
+      <div><h3>手册站内搜索与版本化</h3><p>单文件手册加搜索框、锚点、版本徽标；每个版本更新日志链到对应功能页。</p></div>
+      <a class="vote" href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">投票 ↗</a>
+    </div>
+  </section>
+
+  <section class="col">
+    <h2>计划中 <span class="n">FURTHER OUT</span></h2>
+    <div class="sub">方向认可，但还没开工；投票会决定顺序。</div>
+
+    <div class="item">
+      <div class="v">LATER</div>
+      <div><h3>邮件附件连接器</h3><p>Outlook / Thunderbird 本地附件索引，只读，不登录邮箱服务器。</p></div>
+      <a class="vote" href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">投票 ↗</a>
+    </div>
+    <div class="item">
+      <div class="v">LATER</div>
+      <div><h3>云盘连接器</h3><p>OneDrive / 阿里云盘 / 夸克：识别占位文件，按需下载后再抽正文。</p></div>
+      <a class="vote" href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">投票 ↗</a>
+    </div>
+    <div class="item">
+      <div class="v">LATER</div>
+      <div><h3>剪贴板历史</h3><p>本地保存最近复制内容，可搜索、可固定；默认关闭。</p></div>
+      <a class="vote" href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">投票 ↗</a>
+    </div>
+    <div class="item">
+      <div class="v">LATER</div>
+      <div><h3>跨平台（macOS / Linux）</h3><p>索引层可移植，但预览与 Office 转换要重做；不在 1.0 前承诺。</p></div>
+      <a class="vote" href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">投票 ↗</a>
+    </div>
+  </section>
+
+  <div class="note">
+    <b>怎么投票：</b>到 <a href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">GitHub Discussions</a> 搜同名帖子，点 👍 或直接回帖说你的场景。没有帖子就新开一条，标题写清「想要什么 + 现在怎么凑合」。
+  </div>
+</main>
+
+<footer>
+  <div class="wrap foot">
+    <span>Memex · 本地全文检索</span>
+    <a href="index.html">首页</a>
+    <a href="pricing.html">定价</a>
+    <a href="benchmark.html">性能基准</a>
+    <a href="changelog.html">更新日志</a>
+    <a href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">社区讨论 ↗</a>
+  </div>
+</footer>
+
+</body>
+</html>

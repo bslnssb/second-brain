@@ -3087,8 +3087,15 @@ export function DiagnosticsModal({ open, onClose }: { open: boolean; onClose: ()
  *
  * 自包含 state：自己拉 /api/diagnose、自己重试，不依赖设置那边的任何状态。
  */
-export function WhyNotFoundModal({ open, onClose }: { open: boolean; onClose: () => void }) {
+export function WhyNotFoundModal({ open, onClose, q = '', onAction }: {
+  open: boolean
+  onClose: () => void
+  /** 第 478 项：把当前搜索词带进来，逐项检查「为什么这一条搜不到」 */
+  q?: string
+  onAction?: (action: string) => void
+}) {
   const [diag, setDiag] = useState<Diagnose | null>(null)
+  const [checks, setChecks] = useState<{ id: string; status: string; title: string; detail: string; action?: string }[]>([])
   const [busy, setBusy] = useState(false)
   const [msg, setMsg] = useState('')
 
@@ -3096,7 +3103,13 @@ export function WhyNotFoundModal({ open, onClose }: { open: boolean; onClose: ()
     if (!open) return
     setMsg('')
     getDiagnose(60).then(setDiag).catch(() => {})
-  }, [open])
+    fetch(`/api/why_not_found?q=${encodeURIComponent(q)}`, { headers: { 'Sec-Fetch-Site': 'same-origin' } })
+      .then((r) => r.json())
+      .then((d: { ok?: boolean; checks?: typeof checks }) => {
+        if (d?.ok) setChecks(Array.isArray(d.checks) ? d.checks : [])
+      })
+      .catch(() => {})
+  }, [open, q])
 
   const retry = async () => {
     setBusy(true)
@@ -3123,6 +3136,36 @@ export function WhyNotFoundModal({ open, onClose }: { open: boolean; onClose: ()
           {t('ex_diag_retry')}
         </button>
       </div>
+
+      {checks.length > 0 && (
+        <div className="mb-3 rounded-lg border border-line/70">
+          <div className="border-b border-line/60 px-3 py-1.5 text-[11px] font-medium text-sub">
+            {q ? `本次查询「${q}」逐项体检` : '索引逐项体检'}
+          </div>
+          {checks.map((c) => (
+            <div key={c.id} className="flex items-start gap-2 border-b border-line/50 px-3 py-1.5 text-[12px] last:border-b-0">
+              <span className={c.status === 'ok' ? 'text-green-600' : c.status === 'warn' ? 'text-amber-600' : 'text-sub'}>
+                {c.status === 'ok' ? '✓' : c.status === 'warn' ? '!' : '·'}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="font-medium">{c.title}</div>
+                <div className="text-[11px] leading-4 text-sub">{c.detail}</div>
+              </div>
+              {c.action && onAction && (
+                <button
+                  onClick={() => {
+                    onAction(c.action || '')
+                    onClose()
+                  }}
+                  className="shrink-0 rounded border border-line px-1.5 py-0.5 text-[11px] hover:bg-card"
+                >
+                  {c.action === 'ocr' ? '批量 OCR' : c.action === 'edit_query' ? '改关键词' : '去处理'}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
 
       {diag === null ? (
         <div className="py-8 text-center text-[12px] text-sub">{t('checking')}</div>
@@ -4942,6 +4985,9 @@ export function Preview({
   const [pages, setPages] = useState(0)
   /* 第 390 项：关键词命中第几页（0 = 不知道/没命中，Word 文本框里的字 Find 搜不到就会是 0） */
   const [hitPg, setHitPg] = useState(0)
+  /* 第 476 项：所有命中页 + 当前第几处。Gety 预览右上角会给「34/142」并逐处跳，
+     这里先落 PDF/Office 页图这一层：点 ‹ › 在命中页之间走，不用自己翻长文档。 */
+  const [hitPages, setHitPages] = useState<number[] | null>(null)
   /* 第 399 项：扫描件没有文本层，命中页由后台逐页 OCR 定位；这里显示 [已识别页, 总页数] */
   const [ocrProg, setOcrProg] = useState<[number, number] | null>(null)
   /* 第 406 项：整份 OCR 已经识别完（还没命中就是真的没有，别再让用户干等） */
@@ -5102,6 +5148,7 @@ export function Preview({
     setPage(1)
     setPages(0)
     setHitPg(0)
+    setHitPages(null)
     setOcrProg(null)
     setOcrDone(false)
     setOcrN(0)
@@ -5156,6 +5203,32 @@ export function Preview({
       if (timer) window.clearTimeout(timer)
     }
   }, [row.p, isPdf, qNow, row.b, row.snip])
+  /* 第 476 项：PDF 的全部命中页。只在「用户真的在看一份 PDF 且有关键词」时问一次；
+     后端按文件 mtime + 词缓存，翻页/缩放不会重复扫。 */
+  useEffect(() => {
+    if (!isPdf || !qNow || !String(row.p || '').toLowerCase().endsWith('.pdf')) {
+      setHitPages(null)
+      return
+    }
+    let alive = true
+    fetch(
+      `/api/page_hits?p=${encodeURIComponent(row.p)}&q=${encodeURIComponent(qNow)}` +
+        `&s=${encodeURIComponent((row.b || row.snip || '').replace(/<\/?mark>/gi, ''))}`,
+      { headers: { 'Sec-Fetch-Site': 'same-origin' } },
+    )
+      .then((r) => r.json())
+      .then((j: { ok?: boolean; pages?: number[] }) => {
+        if (!alive) return
+        const arr = Array.isArray(j?.pages) ? j!.pages!.map((x) => Number(x)).filter((x) => x > 0) : []
+        setHitPages(arr)
+      })
+      .catch(() => {
+        if (alive) setHitPages(null)
+      })
+    return () => {
+      alive = false
+    }
+  }, [row.p, row.b, row.snip, isPdf, qNow])
   useEffect(() => {
     if (!zoom) return
     const el = zoomRef.current
@@ -5429,18 +5502,53 @@ export function Preview({
             ‹
           </button>
           <span className="tabular-nums">{page} / {pages}</span>
-          {/* 第 390 项：命中页 —— 用户翻走了还能一键跳回去；停在命中页时直接标出来 */}
-          {hitPg > 0 && page !== hitPg && (
-            <button
-              onClick={() => setPage(hitPg)}
-              title={`关键词命中第 ${hitPg} 页`}
-              className="rounded border border-line px-1.5 py-0.5 text-[10px] hover:text-ink"
-            >
-              命中 {hitPg}
-            </button>
-          )}
-          {hitPg > 0 && page === hitPg && (
-            <span className="text-[10px] opacity-70">命中页</span>
+          {/* 第 390 项：命中页 —— 用户翻走了还能一键跳回去；停在命中页时直接标出来。
+              第 476 项：PDF 有全部命中页时升级成「命中 3 / 17」，用 ‹ › 逐处跳。 */}
+          {hitPages && hitPages.length > 1 ? (
+            <span className="inline-flex items-center gap-1 rounded border border-line px-1 py-0.5 text-[10px]">
+              <button
+                onClick={() => {
+                  const i = Math.max(0, hitPages.indexOf(page))
+                  setPage(hitPages[Math.max(0, i - 1)])
+                }}
+                disabled={hitPages.indexOf(page) <= 0}
+                title="上一处命中"
+                className="px-0.5 hover:text-ink disabled:opacity-30"
+              >
+                ‹
+              </button>
+              <span className="tabular-nums">
+                命中 {Math.max(1, hitPages.indexOf(page) + 1)} / {hitPages.length}
+              </span>
+              <button
+                onClick={() => {
+                  const i = hitPages.indexOf(page)
+                  setPage(hitPages[Math.min(hitPages.length - 1, (i < 0 ? 0 : i) + 1)])
+                }}
+                disabled={hitPages.indexOf(page) >= hitPages.length - 1}
+                title="下一处命中"
+                className="px-0.5 hover:text-ink disabled:opacity-30"
+              >
+                ›
+              </button>
+            </span>
+          ) : hitPages && hitPages.length === 1 ? (
+            <span className="text-[10px] opacity-70">命中 1 / 1</span>
+          ) : (
+            <>
+              {hitPg > 0 && page !== hitPg && (
+                <button
+                  onClick={() => setPage(hitPg)}
+                  title={`关键词命中第 ${hitPg} 页`}
+                  className="rounded border border-line px-1.5 py-0.5 text-[10px] hover:text-ink"
+                >
+                  命中 {hitPg}
+                </button>
+              )}
+              {hitPg > 0 && page === hitPg && (
+                <span className="text-[10px] opacity-70">命中页</span>
+              )}
+            </>
           )}
           <button
             disabled={page >= pages}
@@ -5462,6 +5570,11 @@ export function Preview({
               ? `图片型页面：正在识别第 ${ocrProg[0]} / ${ocrProg[1]} 页，找到命中词就跳过去…`
               : `图片型页面：正在识别第 ${ocrProg[0]} 页，找到命中词就跳过去…`)
             : '这份文件里是图片，OCR 已识别完，页面上没找到这个词；文字内容见下面「命中的正文」'}
+        </div>
+      )}
+      {q && isPdf && hitPages && hitPages.length === 0 && !ocrProg && !ocrDone && (
+        <div className="mb-1 text-center text-[10px] text-sub">
+          正文未命中，仅文件名命中；下面「命中的正文」为空时说明这份文档里没有这个词。
         </div>
       )}
       {zoom && !thumbBad && (

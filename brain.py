@@ -126,7 +126,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.75'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.76'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
@@ -14504,6 +14504,45 @@ def pdf_hit_page(path, kw, max_pages=300, snip=''):
     return page
 
 
+PAGE_HITS_CACHE = {}                  # 第 476 项：(path, mtime, 词) → 命中页列表；供预览逐处跳转
+
+
+def pdf_hit_pages(path, kw, max_pages=300, snip=''):
+    """第 476 项：返回**所有**命中页（1 基），供预览面板做「命中 3/17」逐处跳转。
+
+    和 pdf_hit_page 的区别只有一个：找到第一个不 return，继续把整份扫完。
+    走 PDFium textpage，500 页通常一两秒；结果按文件 mtime + 关键词缓存。
+    """
+    pp = str(path or '')
+    toks = [t.lower() for t in doc_render._q_tokens(kw)]
+    if not pp.lower().endswith('.pdf') or not toks:
+        return []
+    try:
+        mt = os.path.getmtime(pp)
+    except OSError:
+        return []
+    key = ('hits', pp, int(mt), '|'.join(toks))
+    if key in PAGE_HITS_CACHE:
+        return list(PAGE_HITS_CACHE[key] or [])
+    pages = []
+    try:
+        import pdf_engine as pymupdf
+        with pymupdf.open(pp) as doc:
+            for i in range(min(len(doc), int(max_pages or 300))):
+                try:
+                    txt = (doc[i].get_text() or '').lower()
+                except Exception:
+                    continue
+                if any(t in txt for t in toks):
+                    pages.append(i + 1)
+    except Exception:
+        pages = []
+    if len(PAGE_HITS_CACHE) > 300:
+        PAGE_HITS_CACHE.clear()
+    PAGE_HITS_CACHE[key] = list(pages)
+    return pages
+
+
 PDF_PAGES_CACHE = {}                  # 第 414 项：(path, mtime, size) → 页数；避免每个缩略图都开一次 PDF
 PDF_PAGES_LIMIT = 400
 
@@ -16703,6 +16742,73 @@ def _ai_pending_clear(key_id=None):
     return len(rows)
 
 
+def _ai_payload_detail(payload):
+    """第 477 项：给审计页留「这次到底发了哪几段」—— 只存标题/路径，不存正文。
+
+    Gety 的隐私页把「只发送相关片段、可查看即将共享内容」当卖点；审计里如果只有
+    一个 count，用户没法核对。这里最多留 3 条标题 + 路径，够定位、又不搬正文。
+    """
+    rows = payload.get('results') if isinstance(payload, dict) else None
+    parts = []
+    if isinstance(rows, list):
+        for r in rows[:3]:
+            if not isinstance(r, dict):
+                continue
+            title = str(r.get('title') or os.path.basename(str(r.get('path') or '')))[:60]
+            path = str(r.get('path') or '')[:160]
+            parts.append('%s — %s' % (title, path) if path else title)
+    if not parts and isinstance(payload, dict):
+        title = str(payload.get('title') or '')[:80]
+        path = str(payload.get('path') or '')[:160]
+        if title or path:
+            parts.append('%s — %s' % (title, path) if path else title)
+    return ' | '.join(parts)[:600]
+
+
+def _ai_approve_gate(key_item, tool, args, client):
+    """第 477 项：MCP 与 REST 共用的「每次确认」闸门。
+
+    返回 None = 允许继续；返回字符串 = 拒绝/超时的原因（调用方原样回给 AI）。
+    拒绝也记审计，用户才能看到「谁被挡了」。
+    """
+    if not key_item or str(key_item.get('approval') or '') != 'ask':
+        return None
+    t0 = time.time()
+    pid, ev, pitem = _ai_pending_new(key_item, tool, args, str(client or ''))
+    if AI_POPUP and ai_approve is not None:
+        try:
+            ai_approve.show(pid, key_item.get('name'), tool,
+                            args.get('query'), client,
+                            _AI_APPROVAL_WAIT, _ai_pending_decide)
+        except Exception as e:
+            _log_file('ai popup failed: %r' % (e,))
+    got = ev.wait(_AI_APPROVAL_WAIT)
+    if not got:
+        pitem['decision'] = 'timeout'
+        _ai_pending_remove(pid)
+    decision = str(pitem.get('decision') or '')
+    if decision == 'allow':
+        return None
+    err = ('approval timed out' if decision == 'timeout'
+           else 'user denied this Memex call')
+    _ai_call_add({
+        'ts': int(time.time()),
+        'key_id': str(key_item.get('id') or ''),
+        'key_name': str(key_item.get('name') or ''),
+        'tool': tool,
+        'query': str(args.get('query') or '')[:80],
+        'title': '',
+        'count': 0,
+        'ms': int((time.time() - t0) * 1000),
+        'ok': False,
+        'client': (_AI_LAST_CLIENT.get(str(key_item.get('id') or '')) or
+                   str(client or ''))[:80],
+        'decision': decision or 'timeout',
+        'error': err,
+    })
+    return err
+
+
 def _ai_items_read():
     """读 settings.json 里的集成列表；坏数据当作空，绝不让设置页打不开。"""
     raw = _settings_read().get(AI_SETTINGS_KEY)
@@ -17780,6 +17886,178 @@ def _ai_filter_items(items, f, connectors):
     return out
 
 
+CONNECTOR_PRESETS = (
+    {
+        'id': 'wechat',
+        'name': '微信文件 / 聊天附件',
+        'desc': '只读索引微信保存的文件、图片和附件；不读聊天数据库，不碰账号。',
+        'paths': ('Documents/WeChat Files', 'Documents/xwechat_files',
+                  'Documents/WeChat Files', 'Documents/Tencent Files'),
+        'exts': 'docx xlsx pdf pptx jpg png zip',
+    },
+    {
+        'id': 'codex',
+        'name': 'Codex / Claude Code 会话',
+        'desc': '索引本机会话日志，方便回查「上次那个改动是怎么做的」；只读 .jsonl/.md。',
+        'paths': ('.codex/sessions', '.claude/projects'),
+        'exts': 'jsonl md txt',
+    },
+)
+
+
+def connector_presets():
+    """第 479 项：官方连接器预设 —— 先给微信文件与 Codex/Claude Code 两个高价值来源。
+
+    Gety 的连接器是本地代码 + manifest + 只读默认；Memex 不搞插件市场，
+    先把「常见目录自动发现 + 一键加入索引范围」做扎实，权限即文件系统只读。
+    """
+    home = Path(os.path.expanduser('~'))
+    try:
+        inc = [os.path.normcase(os.path.normpath(str(x)))
+               for x in ((_scope_conf() or {}).get('include_dirs') or []) if str(x).strip()]
+    except Exception:
+        inc = []
+    out = []
+    for p in CONNECTOR_PRESETS:
+        found = []
+        for rel in p['paths']:
+            cand = home / rel
+            try:
+                if cand.is_dir():
+                    found.append(str(cand))
+            except OSError:
+                pass
+        indexed = any(any(os.path.normcase(os.path.normpath(f)).startswith(i)
+                          for i in inc) for f in found)
+        out.append({'id': p['id'], 'name': p['name'], 'desc': p['desc'],
+                    'found': found, 'exists': bool(found), 'indexed': indexed,
+                    'exts': p['exts'], 'readonly': True})
+    return {'ok': True, 'presets': out}
+
+
+def connector_preset_add(pid):
+    """把一个预设发现的目录并进 scope.json，并在后台起一次扫描（只读）。"""
+    preset = next((p for p in CONNECTOR_PRESETS if p['id'] == str(pid or '')), None)
+    if not preset:
+        return {'ok': False, 'err': 'unknown connector'}
+    info = connector_presets()
+    row = next((x for x in info['presets'] if x['id'] == preset['id']), None)
+    if not row or not row['found']:
+        return {'ok': False, 'err': '本机没有找到这个连接器的目录'}
+    try:
+        cur = [str(x) for x in ((_scope_conf() or {}).get('include_dirs') or []) if str(x).strip()]
+    except Exception:
+        cur = []
+    low = {os.path.normcase(os.path.normpath(x)) for x in cur}
+    add = [x for x in row['found'] if os.path.normcase(os.path.normpath(x)) not in low]
+    if not add:
+        return {'ok': True, 'added': [], 'already': True}
+    if not save_scope(cur + add):
+        return {'ok': False, 'err': 'scope.json 写入失败'}
+    try:
+        if _job_claim('connector'):
+            threading.Thread(target=_run_job, args=('connector', discover_scan, cur + add),
+                             daemon=True).start()
+    except Exception as e:
+        _log_file('connector scan start failed: %r' % (e,))
+    return {'ok': True, 'added': add}
+
+
+def why_not_found(q):
+    """第 478 项：面向普通用户的「为什么搜不到」逐项体检。
+
+    和 /api/diagnose（索引失败清单）不同：这里按**这一次查询**回答
+    「关键词/索引/目录/扩展名/正文/新鲜度」哪一环断了，并给下一步动作。
+    """
+    raw = str(q or '').strip()
+    syn = parse_qsyn(raw) if raw else {'q': '', 'ext': None, 'content': False}
+    kw = str(syn.get('q') or '').strip()
+    checks = []
+
+    def add(cid, status, title, detail, action=''):
+        checks.append({'id': cid, 'status': status, 'title': title,
+                       'detail': detail, 'action': action})
+
+    if not kw:
+        add('query', 'fail', '关键词被语法吃掉了',
+            '去掉 ext:/date:/size: 等语法后没有剩余关键词。', 'edit_query')
+
+    n_files = n_docs = 0
+    db_mtime = 0
+    try:
+        with ro_db('why:counts') as c:
+            n_files = int(c.execute('SELECT count(*) FROM files').fetchone()[0] or 0)
+            n_docs = int(c.execute('SELECT count(*) FROM docs').fetchone()[0] or 0)
+        try:
+            db_mtime = int(os.path.getmtime(str(DB)))
+        except OSError:
+            db_mtime = 0
+    except Exception as e:
+        _log_file('why counts failed: %r' % (e,))
+
+    if n_files <= 0:
+        add('index', 'fail', '索引里还没有文件',
+            '先添加要索引的文件夹，等首轮扫描完成再搜。', 'add_folder')
+    else:
+        add('index', 'ok', '文件名索引可用',
+            '已索引 %s 个文件 / %s 篇正文。' % (f'{n_files:,}', f'{n_docs:,}'))
+
+    try:
+        incs = [str(x) for x in ((_scope_conf() or {}).get('include_dirs') or []) if str(x).strip()]
+    except Exception:
+        incs = []
+    if not incs:
+        add('folders', 'warn', '没有配置索引目录',
+            '默认只索引了用户目录；找不到的文件可能压根不在范围内。', 'add_folder')
+    else:
+        missing = [p for p in incs if not os.path.isdir(p)]
+        if missing:
+            add('folders', 'warn', '有索引目录当前不可用',
+                '%d 个目录不存在（移动硬盘/网络盘离线？）：%s' %
+                (len(missing), '；'.join(missing[:2])), 'add_folder')
+        else:
+            add('folders', 'ok', '索引目录都在线', '共 %d 个目录。' % len(incs))
+
+    ext = str(syn.get('ext') or '').strip()
+    if ext:
+        hit = 0
+        try:
+            with ro_db('why:ext') as c:
+                for e in [x.strip().lower() for x in ext.split(',') if x.strip()]:
+                    hit += int(c.execute('SELECT count(*) FROM files WHERE lower(ext)=?',
+                                         ('.' + e.lstrip('.'),)).fetchone()[0] or 0)
+        except Exception:
+            hit = -1
+        if hit == 0:
+            add('ext', 'warn', '索引里没有这个扩展名',
+                'ext:%s 一条都没有；确认文件在索引范围内，或换个类型再搜。' % ext, 'add_folder')
+        elif hit > 0:
+            add('ext', 'ok', '扩展名筛选有数据', 'ext:%s 共 %s 个文件。' % (ext, f'{hit:,}'))
+
+    if n_docs <= 0:
+        add('body', 'warn', '正文索引是空的',
+            '只能搜文件名。Word/PDF/Excel 需要先抽取正文；扫描件还要 OCR。', 'rebuild')
+    else:
+        add('body', 'ok', '正文索引可用', '已抽取 %s 篇正文。' % f'{n_docs:,}')
+
+    if db_mtime:
+        age_h = max(0, int((time.time() - db_mtime) / 3600))
+        if age_h >= 24:
+            add('fresh', 'warn', '索引可能不是最新的',
+                '索引库最近一次写入在 %d 小时前；新文件要等下一轮扫描。' % age_h, 'rebuild')
+        else:
+            add('fresh', 'ok', '索引较新', '最近一次写入在 %d 小时前。' % age_h)
+
+    add('cloud', 'info', '云盘/加密/压缩包里的文件搜不到',
+        'OneDrive 等「按需下载」只是占位文件；加密压缩包和加密 Office 也读不到正文。',
+        '')
+    add('ocr', 'info', '扫描件要靠 OCR',
+        '图片型 PDF 先 OCR 才有正文；识别失败的文件会在「索引失败」里列出。', 'ocr')
+
+    return {'ok': True, 'query': raw, 'checks': checks,
+            'total_files': n_files, 'total_docs': n_docs}
+
+
 def ai_search(args):
     """Search 工具/REST 的共同实现：复用快搜窗同一套 mini_search（名字 + 正文）。"""
     f, err = _ai_filters(args)
@@ -18278,41 +18556,12 @@ def ai_mcp_handle(req, key_item=None, client=''):
         if not isinstance(args, dict):
             return _ai_mcp_error(mid, -32602, 'arguments must be an object')
         # 每次确认：挂起请求，设置页点「允许」后才真正执行；超时/拒绝直接返回错误。
-        if key_item and str(key_item.get('approval') or '') == 'ask':
-            pid, ev, pitem = _ai_pending_new(key_item, name, args,
-                                             str(client or ''))
-            if AI_POPUP and ai_approve is not None:
-                try:
-                    ai_approve.show(pid, key_item.get('name'), name,
-                                    args.get('query'), client,
-                                    _AI_APPROVAL_WAIT, _ai_pending_decide)
-                except Exception as e:
-                    _log_file('ai popup failed: %r' % (e,))
-            got = ev.wait(_AI_APPROVAL_WAIT)
-            if not got:
-                pitem['decision'] = 'timeout'
-                _ai_pending_remove(pid)
-            decision = str(pitem.get('decision') or '')
-            if decision != 'allow':
-                err = ('approval timed out' if decision == 'timeout'
-                       else 'user denied this Memex call')
-                _ai_call_add({
-                    'ts': int(time.time()),
-                    'key_id': str(key_item.get('id') or ''),
-                    'key_name': str(key_item.get('name') or ''),
-                    'tool': name,
-                    'query': str(args.get('query') or '')[:80],
-                    'title': '',
-                    'count': 0,
-                    'ms': int((time.time() - t0) * 1000),
-                    'ok': False,
-                    'client': (_AI_LAST_CLIENT.get(str(key_item.get('id') or '')) or
-                               str(client or ''))[:80],
-                    'error': err,
-                })
-                return {'jsonrpc': '2.0', 'id': mid, 'error': {
-                    'code': -32001, 'message': 'APPROVAL_REQUIRED: ' + err,
-                    'data': {'reason': err}}}
+        # 第 477 项：MCP 与 REST 共用 _ai_approve_gate，别让 REST 成为绕过审批的后门。
+        deny = _ai_approve_gate(key_item, name, args, str(client or ''))
+        if deny:
+            return {'jsonrpc': '2.0', 'id': mid, 'error': {
+                'code': -32001, 'message': 'APPROVAL_REQUIRED: ' + deny,
+                'data': {'reason': deny}}}
         if name in ('SearchLocalFiles', 'Search'):
             payload = ai_search(args)
         elif name == 'ListConnectors':
@@ -18341,6 +18590,7 @@ def ai_mcp_handle(req, key_item=None, client=''):
                 'ok': bool(payload.get('ok')),
                 'client': (_AI_LAST_CLIENT.get(str(key_item.get('id') or '')) or
                            str(client or ''))[:80],
+                'detail': _ai_payload_detail(payload),
                 'error': ('' if payload.get('ok') else
                           str(payload.get('message') or payload.get('code') or '')[:100]),
             })
@@ -27983,6 +28233,22 @@ def make_server(port=8765):
 
 
 
+            elif self.path.startswith('/api/connector_presets'):
+
+                body = json.dumps(connector_presets(), ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
+            elif self.path.startswith('/api/why_not_found'):
+
+                qs = parse_qs(urlparse(self.path).query)
+
+                qq = (qs.get('q', [''])[0] or '').strip()
+
+                body = json.dumps(why_not_found(qq), ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
             elif self.path.startswith('/api/diagnose'):
 
                 qs = parse_qs(urlparse(self.path).query)
@@ -28000,6 +28266,23 @@ def make_server(port=8765):
                 ctype = 'application/json; charset=utf-8'
 
 
+
+            elif self.path.startswith('/api/page_hits'):
+
+                qs = parse_qs(urlparse(self.path).query)
+
+                pp = (qs.get('p', [''])[0] or '').strip()
+
+                kw = (qs.get('q', [''])[0] or '').strip()
+
+                snip = (qs.get('s', [''])[0] or '').strip()
+
+                hits = pdf_hit_pages(pp, kw, snip=snip) if kw else []
+
+                body = json.dumps({'ok': True, 'pages': hits, 'total': len(hits)},
+                                  ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
 
             elif self.path.startswith('/api/page'):
 
@@ -30412,7 +30695,41 @@ def make_server(port=8765):
 
                     return
 
+                # 第 477 项：REST 以前直接执行，等于绕过了「每次确认」。现在和 MCP
+                # 走同一个闸门；拒绝时回 403 + APPROVAL_REQUIRED，AI 能明确知道被挡。
+                key_item = _ai_auth(self.headers)
+
+                _t0 = time.time()
+
+                deny = _ai_approve_gate(key_item, 'REST /api/v1/search', req,
+                                        str(self.headers.get('User-Agent') or ''))
+
+                if deny:
+
+                    self._ai_send(403, {'ok': False, 'code': 'APPROVAL_REQUIRED',
+
+                                        'message': deny})
+
+                    return
+
                 out = ai_search(req)
+
+                _ai_call_add({
+                    'ts': int(time.time()),
+                    'key_id': str((key_item or {}).get('id') or ''),
+                    'key_name': str((key_item or {}).get('name') or ''),
+                    'tool': 'REST /api/v1/search',
+                    'query': str(req.get('query') or '')[:80],
+                    'title': '',
+                    'count': int(out.get('total') or 0),
+                    'ms': int((time.time() - _t0) * 1000),
+                    'ok': bool(out.get('ok')),
+                    'client': str(self.headers.get('User-Agent') or '')[:80],
+                    'decision': 'allow',
+                    'detail': _ai_payload_detail(out),
+                    'error': ('' if out.get('ok') else
+                              str(out.get('message') or out.get('code') or '')[:100]),
+                })
 
                 code = out.get('code')
 
@@ -30450,7 +30767,7 @@ def make_server(port=8765):
                     it = {'id': secrets.token_hex(8), 'name': name,
 
                           'key': _ai_key(), 'created': int(time.time()),
-                          'approval': 'auto'}
+                          'approval': 'ask'}
 
                     items.append(it)
 
@@ -32149,6 +32466,14 @@ def make_server(port=8765):
                                      daemon=True).start()
 
                     body = json.dumps({'ok': True}, ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
+            elif self.path.startswith('/api/connector_presets'):
+
+                out = connector_preset_add(req.get('id'))
+
+                body = json.dumps(out, ensure_ascii=False).encode()
 
                 ctype = 'application/json; charset=utf-8'
 

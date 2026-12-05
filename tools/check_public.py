@@ -96,7 +96,7 @@ REQUIRED = [                        # 少了任何一个都算发不出去
     'brain.py', 'setup_app.py', 'selftest.py',
     'web/src/App.tsx', 'web/package.json',
     'assets/icon.ico', 'assets/donate.png',
-    '使用说明.md', 'version.json',
+    'UserGuide.zh-CN.md', 'version.json',
 ]
 
 

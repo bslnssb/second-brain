@@ -14,8 +14,8 @@ import brain
 
 class TestAiAccess(unittest.TestCase):
     def test_doc_id_roundtrip_unicode(self):
-        for p in (r'C:\Users\27807\Desktop\交接文档.md',
-                  r'D:\1\ai工作\Memex\开发测试版\brain.py',
+        for p in (r'C:\Users\Public\Desktop\交接文档.md',
+                  r'D:\工作\Memex\brain.py',
                   '/tmp/日本語 ファイル.pdf'):
             did = brain._ai_doc_id(p)
             self.assertNotIn('/', did)

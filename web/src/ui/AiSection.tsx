@@ -75,6 +75,8 @@ type AiCall = {
   ms?: number
   ok?: boolean
   client?: string
+  decision?: string
+  detail?: string
   error?: string
 }
 
@@ -1302,6 +1304,16 @@ export function AiSection() {
                 {c.query || c.title ? (
                   <span className="w-full truncate text-[11px] text-sub" title={c.query || c.title}>
                     {c.query ? `“${c.query}”` : c.title}
+                  </span>
+                ) : null}
+                {c.detail ? (
+                  <span className="w-full truncate text-[11px] text-sub/80" title={c.detail}>
+                    发送：{c.detail}
+                  </span>
+                ) : null}
+                {c.decision === 'deny' || c.decision === 'timeout' ? (
+                  <span className="text-[11px] text-amber-600">
+                    {c.decision === 'deny' ? '已拒绝' : '确认超时'}
                   </span>
                 ) : null}
                 {c.error ? <span className="w-full text-[11px] text-red-500">{c.error}</span> : null}

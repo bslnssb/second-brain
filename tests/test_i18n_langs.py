@@ -123,7 +123,9 @@ class TestI18n(unittest.TestCase):
         # 1186：第 459 项任意来源 / 自定义连接器 41 个文案（数据来源开关/浏览器/
         #       NAS/自定义连接器表单/外部来源分组）
         # 1190：第 460 项 Claude Desktop 免登录自检 4 个文案
-        self.assertEqual(1219, len(self.D['ZH']))
+        # 1219：第 460 项 Claude Desktop 免登录自检 4 个文案
+        # 1221：第 480 项混合结果「文件名 / 正文」两个来源标签
+        self.assertEqual(1221, len(self.D['ZH']))
         for n in ('EN', 'ES', 'PT', 'HI'):
             self.assertEqual(len(self.D['ZH']), len(self.D[n]), n)
 

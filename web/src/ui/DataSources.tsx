@@ -18,6 +18,17 @@ type Conn = {
 
 type Cfg = { on: boolean; browser: boolean; nas: boolean; custom: Conn[] }
 
+type Preset = {
+  id: string
+  name: string
+  desc: string
+  found: string[]
+  exists: boolean
+  indexed: boolean
+  exts: string
+  readonly: boolean
+}
+
 type Info = {
   ok: boolean
   config: Cfg
@@ -72,6 +83,8 @@ export function DataSources() {
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [form, setForm] = useState<Conn | null>(null)
   const [editing, setEditing] = useState('')
+  const [presets, setPresets] = useState<Preset[]>([])
+  const [adding, setAdding] = useState('')
 
   const load = () => {
     fetch('/api/data_sources')
@@ -84,6 +97,12 @@ export function DataSources() {
           browsers: Array.isArray(d.browsers) ? d.browsers : [],
           nas_roots: Array.isArray(d.nas_roots) ? d.nas_roots : [],
         })
+      })
+      .catch(() => {})
+    fetch('/api/connector_presets')
+      .then((r) => r.json())
+      .then((d: { ok?: boolean; presets?: Preset[] }) => {
+        if (d?.ok) setPresets(Array.isArray(d.presets) ? d.presets : [])
       })
       .catch(() => {})
   }
@@ -174,6 +193,32 @@ export function DataSources() {
     }
   }
 
+  const addPreset = async (p: Preset) => {
+    setAdding(p.id)
+    setMsg(null)
+    try {
+      const r = await fetch('/api/connector_presets', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
+        body: JSON.stringify({ id: p.id }),
+      })
+      const d = (await r.json()) as { ok?: boolean; err?: string; added?: string[] }
+      if (!d?.ok) {
+        setMsg({ ok: false, text: d?.err || '添加失败' })
+      } else {
+        setMsg({
+          ok: true,
+          text: d.added?.length ? `已加入索引：${d.added.length} 个目录，正在后台扫描` : '已经在索引范围里了',
+        })
+        load()
+      }
+    } catch (e) {
+      setMsg({ ok: false, text: String(e).slice(0, 160) })
+    } finally {
+      setAdding('')
+    }
+  }
+
   const browsers = Array.from(new Set(info.browsers.map((b) => b.browser)))
 
   return (
@@ -216,6 +261,42 @@ export function DataSources() {
           </div>
         </div>
       </div>
+
+      {presets.length > 0 && (
+        <div className="mt-4">
+          <div className="text-[13px] font-medium">官方连接器</div>
+          <div className="mt-1 text-[11.5px] leading-5 text-sub">
+            本地只读：自动发现本机目录，一键加入索引范围；不会上传，也不会改原文件。
+          </div>
+          <div className="mt-2 grid gap-2 md:grid-cols-2">
+            {presets.map((p) => (
+              <div key={p.id} className="rounded-lg border border-line bg-bg/50 p-3">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[12.5px] font-medium">{p.name}</span>
+                  <span className={`text-[10.5px] ${p.indexed ? 'text-emerald-600' : p.exists ? 'text-accent' : 'text-sub'}`}>
+                    {p.indexed ? '已加入索引' : p.exists ? '已发现' : '未发现'}
+                  </span>
+                </div>
+                <div className="mt-1 text-[11px] leading-4 text-sub">{p.desc}</div>
+                <div className="mt-1 truncate text-[10.5px] text-sub/80" title={p.found.join('\n')}>
+                  {p.found.length ? p.found.join(' · ') : '本机没有找到默认目录'}
+                </div>
+                <div className="mt-2 flex items-center justify-between gap-2">
+                  <span className="text-[10.5px] text-sub/80">只读 · {p.exts}</span>
+                  <button
+                    type="button"
+                    disabled={!p.exists || p.indexed || adding === p.id}
+                    onClick={() => void addPreset(p)}
+                    className="rounded border border-line px-2 py-0.5 text-[11px] text-accent hover:border-accent disabled:opacity-40"
+                  >
+                    {adding === p.id ? '添加中…' : p.indexed ? '已加入' : '加入索引'}
+                  </button>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       <div className="mt-4">
         <div className="flex flex-wrap items-center justify-between gap-2">

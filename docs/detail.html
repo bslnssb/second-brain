@@ -1147,13 +1147,83 @@ html.js .rev.in{opacity:1;transform:none}
 .nav a.on em{color:#159A8F}
 .nav a{transition:color .18s}
 .nav a:hover{color:#14171C}
-.dvrows{display:grid;gap:36px;margin-top:10px}
-.dvfig{margin:0}
-.dvfig img{display:block;width:100%;height:auto;border-radius:14px;border:1px solid #E7E8E2;box-shadow:0 20px 44px -30px rgba(17,20,24,.4)}
-.dvfig figcaption{display:flex;gap:14px;align-items:flex-start;margin-top:15px}
-.dvfig figcaption em{font-style:normal;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:11px;color:#8A9099;border:1px solid #E7E8E2;border-radius:6px;padding:3px 7px;letter-spacing:.06em;flex:none;margin-top:2px}
-.dvfig figcaption b{display:block;font-size:15px;color:#14171C;margin-bottom:4px}
-.dvfig figcaption span{font-size:13.5px;color:#5E646E;line-height:1.7}
+/* 四格式：左说明 + 右详情面板 */
+.dvrows{display:grid;grid-template-columns:minmax(0,1fr);gap:62px;margin-top:26px}
+.dvrow{display:block;width:100%;max-width:1120px;margin:0 auto}
+.dvhead{margin:0 0 22px}
+.dvhead .n{font-family:var(--mono);font-size:11px;letter-spacing:.14em;color:#B4B9C0}
+.dvhead .fmt{display:inline-block;font-family:var(--mono);font-size:10.5px;letter-spacing:.08em;color:#0B6F68;background:var(--teal-soft);border-radius:5px;padding:3px 8px;margin-left:9px;vertical-align:2px}
+.dvhead h3{display:inline-block;font-family:var(--serif);font-size:26px;font-weight:700;letter-spacing:-.01em;margin:0 0 0 12px;vertical-align:-3px}
+.dvhead p{margin:11px 0 0;font-size:14.5px;line-height:1.85;color:#565C66;max-width:54em}
+.dvpts{display:flex;flex-wrap:wrap;gap:8px 36px;list-style:none;margin:20px 0 0;padding:0}
+@media (max-width:860px){.dvpts{flex-direction:column;gap:9px}.dvpts li{min-width:0;flex:0 0 auto}}
+.dvpts li{position:relative;padding-left:15px;font-size:13px;line-height:1.72;color:#3F454E;flex:1 1 0;min-width:200px}
+.dvpts li::before{content:"";position:absolute;left:1px;top:8px;width:4px;height:4px;border-radius:50%;background:#159A8F;opacity:.55}
+
+/* 详情面板外壳 */
+.dvw{background:#fff;border:1px solid #E6E7E2;border-radius:16px;padding:24px 26px 20px;box-shadow:0 1px 2px rgba(17,20,24,.04),0 24px 60px -34px rgba(17,20,24,.34)}
+.dvw-h{display:flex;align-items:flex-start;gap:10px;margin-bottom:12px}
+.dvw-ico{flex:none;width:26px;height:26px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:8px;margin-top:2px}
+.dvw-ico.doc{background:#EAF1FA;color:#1A6BA8;border:1px solid #D8E6F5}
+.dvw-ico.xls{background:#E9F4EC;color:#1F7A45;border:1px solid #D4E9DB}
+.dvw-ico.ppt{background:#FBEDE6;color:#B4501F;border:1px solid #F2DCCF}
+.dvw-ico.pdf{background:#FBEAEA;color:#B33B33;border:1px solid #F2D6D4}
+.dvw-name{font-size:16px;font-weight:600;color:#14171C;letter-spacing:-.01em;line-height:1.4}
+.dvw-path{margin:0 0 13px;padding:7px 11px;background:#F5F6F3;border-radius:6px;font-family:var(--mono);font-size:11px;color:#5C626C;overflow-wrap:anywhere}
+.dvw-meta{display:flex;gap:38px;padding-bottom:14px;border-bottom:1px solid #EDEEE9;margin-bottom:16px}
+.dvw-meta div{display:flex;flex-direction:column;gap:3px}
+.dvw-meta .k{font-size:10.5px;color:#9096A0}
+.dvw-meta .v{font-size:12.5px;color:#22262C}
+
+/* 文档正文 */
+.dvw-doc{font-size:13.4px;line-height:1.88;color:#2C3038}
+.dvw-doc .t1{font-size:18px;font-weight:700;margin:0 0 6px;letter-spacing:-.01em}
+.dvw-doc .t2{font-size:11.5px;color:#6B717B;margin:0 0 2px}
+.dvw-doc h5{font-size:13px;font-weight:700;margin:16px 0 5px;color:#1B1F25}
+.dvw-doc p{margin:0 0 8px}
+.dvw-doc mark{background:#FFF1B8;color:inherit;padding:0 1px;border-radius:2px}
+
+/* 文档内表格 */
+.dvw-tb{width:100%;border-collapse:collapse;margin:8px 0 4px;font-size:12px}
+.dvw-tb th{text-align:left;font-weight:600;color:#5C626C;font-size:11.5px;padding:8px 10px;border-bottom:1px solid #E4E5DF;background:#FAFBF8}
+.dvw-tb td{padding:7px 10px;border-bottom:1px solid #F0F1EC;color:#2C3038;line-height:1.5}
+.dvw-tb td.n{font-family:var(--mono);font-variant-numeric:tabular-nums}
+.dvw-tb tr.sum td{font-weight:600;background:#FAFBF8}
+.dvw-tb .hit{background:#FFF8E1;box-shadow:inset 0 -1px 0 #F2DE9E;color:#1B1F25;font-weight:600}
+
+/* 幻灯片 */
+.dvw-slide{border:1px solid #E8E9E4;border-radius:10px;padding:30px 32px 26px;background:linear-gradient(180deg,#FFFFFF,#FCFCFA)}
+.dvw-slide .st{font-size:24px;font-weight:700;letter-spacing:-.01em;margin-bottom:8px}
+.dvw-slide .ss{font-size:12.2px;color:#7A808A;margin-bottom:18px}
+.dvw-slide .srule{width:52px;height:3px;background:#1A6BA8;border-radius:2px;margin-bottom:18px}
+.dvw-slide .sgrid{display:grid;grid-template-columns:minmax(0,1fr) 216px;gap:26px;align-items:start}
+@media (max-width:700px){.dvw-slide .sgrid{grid-template-columns:minmax(0,1fr)}}
+.dvw-slide ul{list-style:none;margin:0;padding:0;font-size:13.5px;line-height:1.8}
+.dvw-slide li{position:relative;padding-left:13px;margin-bottom:8px;color:#2C3038}
+.dvw-slide li::before{content:"";position:absolute;left:0;top:8px;width:4px;height:4px;border-radius:50%;background:#B4501F;opacity:.7}
+.dvw-pg{font-family:var(--mono);font-size:10px;color:#9AA0A8;text-align:right;margin-top:12px}
+
+/* PDF 页 */
+.dvw-pdf{border:1px solid #E8E9E4;border-radius:10px;padding:24px 28px;background:#FEFEFC}
+.dvw-pdf .ph{display:flex;justify-content:space-between;align-items:baseline;padding-bottom:9px;margin-bottom:12px;border-bottom:1px solid #E6E7E2}
+.dvw-pdf .ph b{font-size:14.5px;letter-spacing:.03em}
+.dvw-pdf .ph span{font-family:var(--mono);font-size:9.5px;color:#8A9099}
+.dvw-pdf h6{font-size:12px;font-weight:700;margin:13px 0 4px}
+.dvw-pdf p{margin:0 0 6px;font-size:12.2px;line-height:1.9;text-align:justify;color:#2C3038}
+.dvw-pdf .fine{margin-top:12px;padding:7px 10px;background:#FAF8F1;border-radius:5px;font-size:10px;color:#8A7A5E}
+
+/* 面板底部操作 */
+.dvw-act{display:flex;gap:8px;margin-top:15px;padding-top:13px;border-top:1px solid #EDEEE9;flex-wrap:wrap}
+.dvw-act .b{font-size:12px;border-radius:7px;padding:7px 14px;border:1px solid #E1E3DC;color:#3F454E;background:#fff}
+.dvw-act .b.pri{background:#1A6BA8;border-color:#1A6BA8;color:#fff}
+.dvw-pgs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px}
+@media (max-width:760px){.dvw-pgs{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.dvw-pgs .pg{border:1px solid #ECEDE8;border-radius:8px;padding:9px 11px 10px;background:#FCFCFB}
+.dvw-pgs .pg.on{border-color:#D5E4F4;background:#F6FAFE}
+.dvw-pgs .pn{display:block;font-family:var(--mono);font-size:9.5px;color:#9AA0A8;margin-bottom:4px}
+.dvw-pgs b{display:block;font-size:11.5px;color:#1F2329;font-weight:600;margin-bottom:3px}
+.dvw-pgs i{display:block;font-style:normal;font-size:10.5px;color:#7A808A;line-height:1.55}
+.dvw-more{margin-top:9px;text-align:center;font-size:11.5px;color:#7A808A;background:#F7F8F5;border-radius:7px;padding:8px}
 
 /* 播放器原位覆盖，不撑开页面 */
 .hero2 .annot .pane{position:relative}
@@ -1224,7 +1294,7 @@ html.js .rev.in{opacity:1;transform:none}
           <span class="hl">右边</span>就是它的原样。
         </h1>
         <p class="lead">
-          <b>详情窗</b>把命中那条铺开：命中的句子高亮，原件版面就在旁边，不用另开软件。
+          双击 <b>Alt</b> 就开<b>详情窗</b>：命中那条铺开，句子高亮，原件版面就在旁边，不用另开软件。
         </p>
         <div class="meta-row">
           <span>OCR 模型内置</span><span>全程离线</span><span>不建账号</span>
@@ -1244,7 +1314,7 @@ html.js .rev.in{opacity:1;transform:none}
           <div class="col colMain">
             <span class="paneLbl"><b>详情搜索栏</b><em>DETAIL VIEW</em><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.2v9.6L17 12z"/></svg><span class="hintTxt">播放演示</span></i></span>
             <div class="duoMainWrap pane" id="detailPane" role="button" tabindex="0" aria-label="播放详情搜索栏演示">
-              <img class="paneImg duoMain" src="assets/zh/detail.png?v=17" width="1440" height="900" alt="Memex 详情搜索栏：搜「杭远 押金」，押金协议 PDF 排第一，右侧是它的原页">
+              <img class="paneImg duoMain" src="assets/zh/detail.png?v=18" width="1440" height="866" alt="Memex 详情搜索栏：搜「杭远 押金」，押金协议 PDF 排第一，右侧是它的原页">
               <video class="paneVid" id="detailVid" src="assets/zh/detail.mp4?v=7" playsinline preload="none" muted></video>
               <span class="playbtn"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 6.4v11.2L18.6 12z"/></svg></span>
             </div>
@@ -1284,28 +1354,183 @@ html.js .rev.in{opacity:1;transform:none}
         </svg>
       </div>
       <h2>四种格式，右边都给你原样</h2>
-      <p class="body">选中哪一条，右边就是那一份的内容：段落、表格、幻灯片、PDF 页面。版本、大小、修改时间都挂在下面，复制路径就在手边。</p>
+      <p class="body">选中哪一条，右边就是那一份的原样：段落、表格、幻灯片、PDF 页。</p>
     </div>
 
     <div class="dvrows">
-      <figure class="dvfig rev">
-        <img src="assets/zh/fmt-word.png?v=14" width="3200" height="2000" alt="详情窗选中一份 Word：右侧是对账差异说明的正文，H-01 到 H-04 逐条列出" loading="lazy">
-        <figcaption><em>DOCX</em><div><b>正文文档</b><span>段落、标题、批注按原样排出来，命中的那句高亮，上下文一起给。</span></div></figcaption>
-      </figure>
-      <figure class="dvfig rev">
-        <img src="assets/zh/fmt-excel.png?v=14" width="3200" height="2000" alt="详情窗选中一份 Excel：右侧按原表行列还原，命中的单元格标出来" loading="lazy">
-        <figcaption><em>XLSX</em><div><b>表格</b><span>行列照原表还原，表头、合计都在，命中的单元格单独标出来。</span></div></figcaption>
-      </figure>
-      <figure class="dvfig rev">
-        <img src="assets/zh/fmt-ppt.png?v=14" width="3200" height="2000" alt="详情窗选中一份 PPT：右侧渲染出第 1 页幻灯片，下面按页列出标题与要点" loading="lazy">
-        <figcaption><em>PPTX</em><div><b>幻灯片</b><span>第 1 页直接渲染成画面，下面按页列出每一页的标题和要点。</span></div></figcaption>
-      </figure>
-      <figure class="dvfig rev">
-        <img src="assets/zh/fmt-pdf.png?v=14" width="3200" height="2000" alt="详情窗选中一份 PDF：右侧直接渲染出押金协议那一页，不用装阅读器" loading="lazy">
-        <figcaption><em>PDF</em><div><b>PDF 原页</b><span>整页渲染出来，版面、印章、表格线都在，不用装阅读器。</span></div></figcaption>
-      </figure>
-    </div>
+      <div class="dvrow rev">
+        <div class="dvhead">
+          <span class="n">01</span><span class="fmt">DOCX</span><h3>正文文档</h3>
+          <p>选中文档，右边给的不是一行文件信息，是那份文档本身。标题、段落、编号表按原样排出来，跟你打开 Word 看到的是同一份。</p>
+        </div>
+        <div class="dvw">
+          <div class="dvw-h"><span class="dvw-ico doc">DOC</span><span class="dvw-name">杭远物流 对账差异说明.docx</span></div>
+          <div class="dvw-path">D:\项目\杭远物流\2026\对账</div>
+          <div class="dvw-meta">
+            <div><span class="k">类型</span><span class="v">DOCX</span></div>
+            <div><span class="k">大小</span><span class="v">12.8 KB</span></div>
+            <div><span class="k">修改日期</span><span class="v">2026/11/21 17:42</span></div>
+          </div>
+          <div class="dvw-doc">
+            <div class="t1"><mark>杭远物流</mark> 对账差异说明</div>
+            <div class="t2">项目：杭远物流 2026 年度托管结算</div>
+            <div class="t2">账期：2026 年 10 月　编制：港达贸易 财务组</div>
+            <h5>一、本期结论</h5>
+            <p><mark>杭远物流</mark>本期对账差异共四处。其中三处为付款日期跨月导致的时点差，一处为对方重复记账。逐笔核对后<mark>两处</mark>已在十月账期调整完毕，剩余两处待杭远财务确认后并入十一月账期处理。</p>
+            <h5>二、差异明细</h5>
+            <table class="dvw-tb">
+              <thead><tr><th>编号</th><th>金额（元）</th><th>原因</th><th>处置</th></tr></thead>
+              <tbody>
+                <tr><td class="n">H-01</td><td class="n">48,600.00</td><td>付款跨月，入账晚一天</td><td>十月账期调整</td></tr>
+                <tr><td class="n">H-02</td><td class="n">12,300.00</td><td>重复登记同一笔回款</td><td>已冲销</td></tr>
+                <tr><td class="n">H-03</td><td class="n">96,000.00</td><td>尾款比例按附件二重算</td><td>待确认</td></tr>
+                <tr><td class="n">H-04</td><td class="n">5,400.00</td><td>手续费承担方不一致</td><td>待确认</td></tr>
+              </tbody>
+            </table>
+            <h5>三、下一步</h5>
+            <p><mark>对账</mark>确认申请于本月 28 日前回复。回复后由托管方在三个工作日内完成释放，并同步更新新押金台账。<mark>对账</mark>口径与上期一致，不再另行调整。</p>
+          </div>
+          <div class="dvw-more">读一段正文看看</div>
+          <div class="dvw-act"><span class="b pri">打开</span><span class="b">预览版面</span><span class="b">定位</span><span class="b">复制路径</span></div>
+        </div>
+        <ul class="dvpts">
+          <li>命中那句标黄，前后文各带一段</li>
+          <li>标题层级、编号表、落款都在原位</li>
+          <li>不用开 Word，正文可以直接选中复制</li>
+        </ul>
+      </div>
 
+      <div class="dvrow rev">
+        <div class="dvhead">
+          <span class="n">02</span><span class="fmt">XLSX</span><h3>表格</h3>
+          <p>行列照原表还原，表头、合计行都在。不是一张缩略图，是能读、能对位、能选中的表。</p>
+        </div>
+        <div class="dvw">
+          <div class="dvw-h"><span class="dvw-ico xls">XLS</span><span class="dvw-name">杭远-对账进度表-2026-11.xlsx</span></div>
+          <div class="dvw-path">D:\项目\杭远物流\2026</div>
+          <div class="dvw-meta">
+            <div><span class="k">类型</span><span class="v">XLSX</span></div>
+            <div><span class="k">大小</span><span class="v">5.3 KB</span></div>
+            <div><span class="k">修改日期</span><span class="v">2026/11/21 17:12</span></div>
+          </div>
+          <div class="dvw-doc">
+            <table class="dvw-tb">
+              <thead><tr><th>序号</th><th>标的</th><th>账期</th><th>对账金额（元）</th><th>差异金额（元）</th><th>对账状态</th><th>负责人</th></tr></thead>
+              <tbody>
+                <tr><td class="n">1</td><td class="hit">杭远一标段</td><td class="n">2026-09</td><td class="n">1286000</td><td class="n">0</td><td>已确认</td><td>周宁</td></tr>
+                <tr><td class="n">2</td><td class="hit">杭远一标段</td><td class="n">2026-10</td><td class="n">964000</td><td class="n">48600</td><td>待确认</td><td>周宁</td></tr>
+                <tr><td class="n">3</td><td class="hit">杭远二标段</td><td class="n">2026-09</td><td class="n">733800</td><td class="n">0</td><td>已确认</td><td>林桐</td></tr>
+                <tr><td class="n">4</td><td class="hit">杭远二标段</td><td class="n">2026-10</td><td class="n">512400</td><td class="n">12300</td><td>已冲销</td><td>林桐</td></tr>
+                <tr><td class="n">5</td><td>托管账户</td><td class="n">2026-10</td><td class="n">2460000</td><td class="n">5400</td><td>待确认</td><td>周宁</td></tr>
+                <tr><td class="n">6</td><td>押金专户</td><td class="n">2026-10</td><td class="n">486200</td><td class="n">0</td><td>已确认</td><td>林桐</td></tr>
+                <tr class="sum"><td class="n">7</td><td>合计</td><td class="n">2026-10</td><td class="n">6394600</td><td class="n">66300</td><td class="hit">对账中</td><td>—</td></tr>
+              </tbody>
+            </table>
+          </div>
+          <div class="dvw-more">读一段正文看看</div>
+          <div class="dvw-act"><span class="b pri">打开</span><span class="b">预览版面</span><span class="b">定位</span><span class="b">复制路径</span></div>
+        </div>
+        <ul class="dvpts">
+          <li>命中的单元格单独标出来</li>
+          <li>表头与合计行对齐，数字按位对得上</li>
+          <li>行列位置和你手里那份表一致</li>
+        </ul>
+      </div>
+
+      <div class="dvrow rev">
+        <div class="dvhead">
+          <span class="n">03</span><span class="fmt">PPTX</span><h3>幻灯片</h3>
+          <p>第 1 页直接渲染成画面，标题、要点、小表都在原来的位置上。下面还会按页列出每一页的标题和要点，不翻也能知道讲的是哪一版。</p>
+        </div>
+        <div class="dvw">
+          <div class="dvw-h"><span class="dvw-ico ppt">PPT</span><span class="dvw-name">杭远-10月对齐会.pptx</span></div>
+          <div class="dvw-path">D:\项目\杭远物流\2026\汇报</div>
+          <div class="dvw-meta">
+            <div><span class="k">类型</span><span class="v">PPTX</span></div>
+            <div><span class="k">大小</span><span class="v">2.1 MB</span></div>
+            <div><span class="k">修改日期</span><span class="v">2026/11/20 09:05</span></div>
+          </div>
+          <div class="dvw-slide">
+            <div class="st"><mark>杭远物流</mark> 对账情况汇报</div>
+            <div class="ss">2026 年 10 月账期 · 港达贸易有限公司 财务组 · 汇报人：结算组</div>
+            <div class="srule"></div>
+            <div class="sgrid">
+              <ul>
+                <li><mark>本月对账</mark>车次：46 车，准时率 95.7%</li>
+                <li>差异情况：2 车延迟，差异金额 2,860 元，已写入差异说明</li>
+                <li>押金结算：签认后 3 个工作日内按协议释放</li>
+              </ul>
+              <table class="dvw-tb">
+                <thead><tr><th>项目</th><th>数值</th><th>状态</th></tr></thead>
+                <tbody>
+                  <tr><td>对账车次</td><td class="n">46 车</td><td>已完成</td></tr>
+                  <tr><td>差异车次</td><td class="n">2 车</td><td>已说明</td></tr>
+                  <tr><td>差异金额</td><td class="n">2,860 元</td><td>待签认</td></tr>
+                  <tr><td>押金释放</td><td class="n">3 个工作日</td><td>待签认后</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="dvw-pg">1 / 4</div>
+          </div>
+          <div class="dvw-pgs">
+            <div class="pg on"><span class="pn">第 1 页</span><b>对账情况汇报</b><i>本月车次 · 差异 · 押金</i></div>
+            <div class="pg"><span class="pn">第 2 页</span><b>差异明细</b><i>H-01 至 H-04 逐条</i></div>
+            <div class="pg"><span class="pn">第 3 页</span><b>押金与释放</b><i>签认流程与时间</i></div>
+            <div class="pg"><span class="pn">第 4 页</span><b>下月计划</b><i>口径与责任人</i></div>
+          </div>
+          <div class="dvw-more">读一段正文看看</div>
+          <div class="dvw-act"><span class="b pri">打开</span><span class="b">预览版面</span><span class="b">定位</span><span class="b">复制路径</span></div>
+        </div>
+        <ul class="dvpts">
+          <li>不用打开 Office，一眼认出是哪一版</li>
+          <li>逐页列标题和要点，页数对得上</li>
+          <li>要点可以直接抄走，不用再翻 PPT</li>
+        </ul>
+      </div>
+
+      <div class="dvrow rev">
+        <div class="dvhead">
+          <span class="n">04</span><span class="fmt">PDF</span><h3>PDF 原页</h3>
+          <p>整页渲染，版面和字都在，扫描件也一样。合同里那句压在第三页中间，不用装阅读器也能当场看到。</p>
+        </div>
+        <div class="dvw">
+          <div class="dvw-h"><span class="dvw-ico pdf">PDF</span><span class="dvw-name">押金协议-2026-08.pdf</span></div>
+          <div class="dvw-path">D:\项目\杭远物流\合同\押金</div>
+          <div class="dvw-meta">
+            <div><span class="k">类型</span><span class="v">PDF</span></div>
+            <div><span class="k">大小</span><span class="v">740 KB</span></div>
+            <div><span class="k">修改日期</span><span class="v">2026/03/11 10:20</span></div>
+          </div>
+          <div class="dvw-pdf">
+            <div class="ph"><b>押金协议</b><span>编号 ESCROW-2026-08 · 第 1 页 / 共 3 页</span></div>
+            <div class="t2" style="margin-bottom:10px">港达贸易有限公司 / 北联供应链有限公司 · 签署日期 2026-03-11</div>
+            <h6>一、目的</h6>
+            <p>本协议约定押金账户的开立、存入与释放条件。<mark>押金账户</mark>由双方共同指定的托管机构持有，用于保障本合同项下付款义务的履行。账户资金只能按本协议第三条约条件释放，任何一方不得单方支取。</p>
+            <h6>二、押金账户的指定</h6>
+            <p>双方指定中信托管作为押金账户的托管方。托管方按双方共同书面指示行事，不负责核验底层商务安排的合理性，亦不承担因商务争议产生的任何责任。</p>
+            <h6>三、存入</h6>
+            <p>买方应在签署后 10 个工作日内，向押金账户存入合同金额的 12%。<mark>押金账户</mark>开立于双方认可的托管机构，以合同计价货币计息；利息（如有）在押金释放时归买方所有。</p>
+            <table class="dvw-tb">
+              <thead><tr><th>编号</th><th>金额</th><th>触发条件</th></tr></thead>
+              <tbody>
+                <tr><td class="n">ESC-01</td><td>合同金额的 12%</td><td>签署时存入</td></tr>
+                <tr><td class="n">ESC-02</td><td>剩余部分</td><td>验收通过后存入</td></tr>
+              </tbody>
+            </table>
+            <h6>四、对账与释放</h6>
+            <p>每月 5 日前，托管方出具对账单。双方应在收到对账单后 5 个工作日内完成对账确认。押金对账结果一致且验收通过后，托管方在 3 个工作日内释放押金至卖方指定账户。</p>
+            <div class="fine">本页为演示文档，用于产品界面展示；所列主体、编号与金额均为虚构。</div>
+          </div>
+          <div class="dvw-more">读一段正文看看</div>
+          <div class="dvw-act"><span class="b pri">打开</span><span class="b">预览版面</span><span class="b">定位</span><span class="b">复制路径</span></div>
+        </div>
+        <ul class="dvpts">
+          <li>长文档按页翻，页码和原件对得上</li>
+          <li>印章、水印、表格线一起显示</li>
+          <li>条款可以直接选中，不用截图再 OCR</li>
+        </ul>
+      </div>
+    </div>
     <div class="hardgrid rev" aria-label="详情栏四件事">
       <div class="hg"><b>原页</b><span>右边直接开那一页，不用另开软件</span></div>
       <div class="hg"><b>定位</b><span>命中的那句高亮，上下文一起显示</span></div>
@@ -1322,7 +1547,7 @@ html.js .rev.in{opacity:1;transform:none}
     <div class="foot">
       <div class="fbrand">
         <div class="b"><img src="assets/favicon.png" alt=""><b>Memex</b></div>
-        <p>Windows 上的本地全文检索。文件名与正文一起搜，扫描件也能搜，双击 Ctrl 落到原文那一句。</p>
+        <p>Windows 上的本地全文检索。文件名与正文一起搜，扫描件也能搜。双击 Ctrl 唤快搜窗，双击 Alt 直接开详情窗。</p>
       </div>
       <div class="flinks">
         <div class="fl">
@@ -1335,7 +1560,6 @@ html.js .rev.in{opacity:1;transform:none}
         <div class="fl">
           <div class="h">PRODUCT</div>
           <a href="quick.html">快搜窗</a>
-          <a href="quick.html#coverage">能搜到什么</a>
           <a href="index.html#extras">顺手四件</a>
           <a href="download.html">下载与安装</a>
           <a href="changelog.html">更新日志</a>
@@ -1345,7 +1569,7 @@ html.js .rev.in{opacity:1;transform:none}
     </div>
     <div class="foot-base">
       <span>MEMEX · LOCAL INDEX</span>
-      <span>v0.9.75</span>
+      <span>v0.9.76</span>
       <span class="sp"></span>
       <span>个人免费 · 商用另议</span>
       <span>Windows 10 / 11 · 64-bit</span>

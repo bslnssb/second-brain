@@ -1894,6 +1894,12 @@ export default function App() {
               {t('scope_' + k)}
             </button>
           ))}
+          <span
+            title="本地语义搜索：不默认上传，后续版本可开关"
+            className="cursor-not-allowed rounded px-2 py-1 text-sub/50"
+          >
+            语义
+          </span>
         </div>
         {/* 第 315 项：原来这里是一段「时间轴：最近 14 天 · N 个」+ 7/30 天快捷按钮，
             只有没搜索词时才出现 —— 于是首页和搜索页的顶栏也不一样。现在删掉：
@@ -2440,6 +2446,11 @@ export default function App() {
                   <span className="min-w-0" title={r.dn || r.n}>
                     <span className="block truncate">
                       <Hi text={midName(String(r.dn || r.n || r.p.split(/[\\/]/).pop() || ''), 80)} q={q} />
+                      {scope === 'all' && (
+                        <span className="ml-1.5 rounded bg-card px-1 py-[1px] align-[1px] text-[9.5px] font-normal text-sub">
+                          {r.ty === 'hit' ? t('match_body') : t('match_name')}
+                        </span>
+                      )}
                       {r.off && <span className="ml-1 rounded bg-line px-1 text-[10px] text-sub">{t('row_offline')}</span>}
                     </span>
                     {r.ty === 'hit' && r.b ? (
@@ -2583,7 +2594,21 @@ export default function App() {
 
       <DiagnosticsModal open={diagOpen} onClose={() => setDiagOpen(false)} />
       {/* 为什么搜不到（第 187 项）：帮助里点按钮直接弹，不再跳设置 */}
-      <WhyNotFoundModal open={whyOpen} onClose={() => setWhyOpen(false)} />
+      <WhyNotFoundModal
+        open={whyOpen}
+        onClose={() => setWhyOpen(false)}
+        q={q}
+        onAction={(a) => {
+          if (a === 'ocr') setPanel('ocr')
+          else if (a === 'edit_query') {
+            setWhyOpen(false)
+            return
+          } else {
+            setSettingsSec('files')
+            setPanel('settings')
+          }
+        }}
+      />
       {/* 赞助（第 185 项）：自带弹窗，和「关于」平级。关于里点按钮也会走这里 */}
       <SupportModal open={supportOpen} onClose={() => setSupportOpen(false)} />
       <OcrBatchModal

@@ -1272,127 +1272,6 @@ html.js .rev.in{opacity:1;transform:none}
   </div>
 </div>
 
-<section class="band" id="coverage">
-  <div class="wrap">
-    <div class="sec-head"><span class="idx">02</span><span class="rule"></span><span class="lbl">COVERAGE / BOUNDARY</span></div>
-    <div class="srch-head rev">
-      <div class="srch-icon" aria-hidden="true">
-        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" opacity=".72">
-          <rect x="3" y="4" width="12" height="16" rx="1.5"/><path d="M6 8h6M6 11h6M6 14h4"/>
-          <circle cx="17" cy="15" r="3.6"/><path d="M19.7 17.7 23 21"/>
-        </svg>
-      </div>
-      <h2>能搜到什么</h2>
-      <p class="body">名字、正文、没有文本层的画面，是三条不同的路。同一个搜索框，换个类型再看一遍。</p>
-    </div>
-
-    <div class="tabbar rev" role="tablist" aria-label="能搜到的内容">
-      <button role="tab" data-pane="pane-docs" aria-selected="true" aria-controls="pane-docs">文档与正文</button>
-      <button role="tab" data-pane="pane-scan" aria-selected="false" aria-controls="pane-scan">扫描件与截图</button>
-      <button role="tab" data-pane="pane-media" aria-selected="false" aria-controls="pane-media">图片与视频</button>
-      <button role="tab" data-pane="pane-app" aria-selected="false" aria-controls="pane-app">应用</button>
-    </div>
-
-    <div id="pane-docs" class="fmtwrap rev" role="tabpanel">
-      <div class="docrow">
-        <div class="chips" role="tablist" aria-label="文档格式">
-          <button class="fmtcard chip" data-fmt="word" aria-selected="true">
-            <span class="fic docx">DOC</span><span class="ft"><b>正文文档</b><small>段落 · 批注</small></span>
-          </button>
-          <button class="fmtcard chip" data-fmt="excel" aria-selected="false">
-            <span class="fic xls">XLS</span><span class="ft"><b>表格</b><small>行列 · 单元格</small></span>
-          </button>
-          <button class="fmtcard chip" data-fmt="ppt" aria-selected="false">
-            <span class="fic ppt">PPT</span><span class="ft"><b>幻灯片</b><small>每页标题 · 要点</small></span>
-          </button>
-          <button class="fmtcard chip" data-fmt="pdf" aria-selected="false">
-            <span class="fic pdf">PDF</span><span class="ft"><b>PDF 原页</b><small>版面原样渲染</small></span>
-          </button>
-        </div>
-        <div class="docmain">
-          <div class="qbar">
-            <div class="qshot">
-              <img src="assets/zh/quick.png?v=4" width="1140" height="784" alt="Memex 简要搜索框：双击 Ctrl 唤出后输入「杭远 对账」，四条文件名命中排在上面，每条挂一个 Ctrl+N" loading="lazy">
-            </div>
-          </div>
-          <div class="fmtpane">
-        <figure data-fmt="word"><img src="assets/zh/fmt-word-mini.png?v=2" width="3200" height="1400" alt="快搜窗搜「杭远」，选中文档那份 docx：九条结果排在上面，下面跟着列出正文命中的那几行" loading="lazy"></figure>
-        <figure data-fmt="ppt" hidden><img src="assets/zh/fmt-ppt-mini.png?v=2" width="3200" height="1400" alt="快搜窗搜「杭远」，选中汇报那份 pptx：结果列表里它排在前面，文件名与修改时间都在" loading="lazy"></figure>
-        <figure data-fmt="pdf" hidden><img src="assets/zh/fmt-pdf-mini.png?v=2" width="3200" height="1400" alt="快搜窗搜「杭远」，选中押金协议那份 pdf：结果列表里它被挑中，正文命中的句子在下面列出来" loading="lazy"></figure>
-        <figure data-fmt="excel" hidden><img src="assets/zh/fmt-excel-mini.png?v=2" width="3200" height="1400" alt="快搜窗搜「杭远」，选中进度表那份 xlsx：结果列表里它排第三，路径与大小一并给出" loading="lazy"></figure>
-          </div>
-        </div>
-      </div>
-    </div>
-
-    <div id="pane-scan" class="scanpane rev" role="tabpanel" hidden>
-      <figure class="scanfig">
-        <img src="assets/zh/scan.png" width="1349" height="1536" alt="扫描进来的合同页：纸张、轻微倾斜，只有像素没有文本层，命中的那句被标了出来" loading="lazy">
-      </figure>
-      <div class="scancopy">
-        <h3>没有文本层的页面，也认字</h3>
-        <p>扫描仪扫出来的合同、别人发来的发票照片、只导出成图片的 PDF——这些文件在系统里只有一个壳，按名字才对得上，想不起名字就等于丢了。</p>
-        <p>Memex 把页面渲染出来，用内置的离线模型逐页识别，认出来的正文进同一张索引表。命中时给你的不是文件名，是那一页上的那一句。</p>
-        <div class="ocrline"><span>离线识别</span><span>单篇 20 秒预算</span><span>整本不限前几页</span></div>
-      </div>
-    </div>
-
-    <div id="pane-media" class="duopane rev" role="tabpanel" hidden>
-      <div class="duocopy">
-        <h3>图和片，一块儿搜</h3>
-        <p>截图上的字、票面上的金额、视频画面里的字幕，都在同一张索引表——同一个框里，图是图，片是片。</p>
-        <div class="duotags"><span>画面识字</span><span>图片 · 视频</span><span>离线，不上传</span></div>
-      </div>
-      <div class="shotmark"><i></i>简要搜索框 · 输入秋日湖边，图和片一起出来，排在同一个列表里</div>
-      <img class="shotmini" src="assets/zh/shot-mini-media.png?v=6" width="1200" height="492" alt="Memex 简要搜索框：输入「秋日湖边」，两段视频和三张照片一起命中，视频那条带 MP4 播放角标，各挂一个 Ctrl+N" loading="lazy">
-      <div class="shotmark"><i></i>详情搜索框 · 选中的是那段视频，右边直接放它的画面，下面挂着路径和大小</div>
-      <img class="shotmain" src="assets/zh/shot-main-media.png?v=5" width="1700" height="765" alt="Memex 详情搜索框：选中「秋日湖边-延时.mp4」，右侧渲染出视频画面，下方是完整路径、类型 MP4、大小与修改时间" loading="lazy">
-    </div>
-
-    <div id="pane-app" class="duopane rev" role="tabpanel" hidden>
-      <div class="duocopy">
-        <h3>应用不用打全名</h3>
-        <p>打首字母就够：wx 出微信，wps 出 WPS Office。中文名、全拼、首字母都认。</p>
-        <div class="duotags"><span>首字母</span><span>拼音首字母</span><span>只在名字里找</span></div>
-      </div>
-      <div class="appband">
-        <div class="appicons">
-          <span class="apic"><img src="assets/zh/apps/app-wps.png" width="96" height="96" alt="WPS Office" loading="lazy"></span>
-          <span class="apic"><img src="assets/zh/apps/app-wechat.png" width="96" height="96" alt="微信" loading="lazy"></span>
-          <span class="apic"><img src="assets/zh/apps/app-wecom.png" width="96" height="96" alt="企业微信" loading="lazy"></span>
-          <span class="apic"><img src="assets/zh/apps/app-feishu.png" width="96" height="96" alt="飞书" loading="lazy"></span>
-          <span class="apic"><img src="assets/zh/apps/app-qq.png" width="96" height="96" alt="QQ" loading="lazy"></span>
-          <span class="apic"><img src="assets/zh/apps/app-chrome.png" width="96" height="96" alt="Chrome" loading="lazy"></span>
-          <span class="apic"><img src="assets/zh/apps/app-edge.png" width="96" height="96" alt="Edge" loading="lazy"></span>
-          <span class="apic"><img src="assets/zh/apps/app-youdao.png" width="96" height="96" alt="网易有道翻译" loading="lazy"></span>
-          <span class="apmore">…</span>
-        </div>
-        <p class="appband-note">电脑上装了什么，这个框里就有什么。打两个字母，回车就开。</p>
-      </div>
-      <div class="shotmark"><i></i>简要搜索框 · 输入 wx，微信和它的小兄弟一起出来</div>
-      <img class="shotmini" src="assets/zh/shot-mini-app.png" width="1200" height="326" alt="Memex 简要搜索框：输入 wx，命中微信与企业微信，各挂一个 Ctrl+N" loading="lazy">
-      <div class="shotmark"><i></i>详情搜索框 · 选中 WPS Office，路径、类型、打开方式都在右边</div>
-      <img class="shotmain" src="assets/zh/shot-main-app.png" width="1700" height="770" alt="Memex 详情搜索框：输入 wps 后选中 WPS Office 应用，右侧显示 lnk 路径、类型、大小、修改时间与打开、定位、复制路径" loading="lazy">
-    </div>
-
-    <div class="hardgrid rev" aria-label="四个硬指标">
-      <div class="hg"><b>0.18 秒</b><span>十万个文件，打第一个字就出结果</span></div>
-      <div class="hg"><b>一个框</b><span>文件、正文、扫描件、图片，不用换地方</span></div>
-      <div class="hg"><b>记不全也行</b><span>打错一个字、只记得半句，也翻得出来</span></div>
-      <div class="hg"><b>零上传</b><span>索引在硬盘里，断网照样搜</span></div>
-    </div>
-
-    <div class="srcrow rev">
-      <span class="cap">加进索引，就在同一个框里：</span>
-      <span class="src"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="2.6" y="5.4" width="18.8" height="7" rx="1.8"/><rect x="2.6" y="14" width="18.8" height="5" rx="1.8"/><path d="M6.4 8.9h.01M6.4 16.5h.01"/></svg>本机硬盘</span>
-      <span class="src"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6.6 17.4a3.9 3.9 0 0 1-.3-7.8 5.3 5.3 0 0 1 10.2-1.2 4.2 4.2 0 0 1 .9 8.3"/><path d="M12 20.4v-5.4M9.9 17.2 12 19.3l2.1-2.1"/></svg>网盘同步</span>
-      <span class="src"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3.2" y="14.2" width="8" height="5.6" rx="1.4"/><rect x="13.4" y="4.2" width="7.4" height="5.6" rx="1.4"/><path d="M11.2 17h1.6a1.6 1.6 0 0 0 1.6-1.6V9.4"/></svg>局域网共享</span>
-      <span class="src"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3.4v9.4"/><path d="M8.6 10.2 12 13.6l3.4-3.4"/><rect x="5" y="16.4" width="14" height="4.2" rx="1.6"/></svg>外接硬盘</span>
-    </div>
-
-  </div>
-</section>
-
 <section class="sec" id="indialog" style="padding-top:6px">
   <div class="wrap">
     <div class="bento-head rev">
@@ -1438,7 +1317,7 @@ html.js .rev.in{opacity:1;transform:none}
     <div class="foot">
       <div class="fbrand">
         <div class="b"><img src="assets/favicon.png" alt=""><b>Memex</b></div>
-        <p>Windows 上的本地全文检索。文件名与正文一起搜，扫描件也能搜，双击 Ctrl 落到原文那一句。</p>
+        <p>Windows 上的本地全文检索。文件名与正文一起搜，扫描件也能搜。双击 Ctrl 唤快搜窗，双击 Alt 直接开详情窗。</p>
       </div>
       <div class="flinks">
         <div class="fl">
@@ -1451,7 +1330,6 @@ html.js .rev.in{opacity:1;transform:none}
         <div class="fl">
           <div class="h">PRODUCT</div>
           <a href="quick.html">快搜窗</a>
-          <a href="quick.html#coverage">能搜到什么</a>
           <a href="index.html#extras">顺手四件</a>
           <a href="download.html">下载与安装</a>
           <a href="changelog.html">更新日志</a>
@@ -1461,7 +1339,7 @@ html.js .rev.in{opacity:1;transform:none}
     </div>
     <div class="foot-base">
       <span>MEMEX · LOCAL INDEX</span>
-      <span>v0.9.75</span>
+      <span>v0.9.76</span>
       <span class="sp"></span>
       <span>个人免费 · 商用另议</span>
       <span>Windows 10 / 11 · 64-bit</span>
