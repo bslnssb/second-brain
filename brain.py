@@ -813,10 +813,14 @@ def check_update(timeout=8):
 
 _VER_SOURCES = (
 
+    # 仓库默认分支是 master；同时保留 main，避免以后改默认分支后旧客户端直接失联。
+    'https://cdn.jsdelivr.net/gh/%s@master/version.json',
     'https://cdn.jsdelivr.net/gh/%s@main/version.json',
 
+    'https://raw.gitmirror.com/%s/master/version.json',
     'https://raw.gitmirror.com/%s/main/version.json',
 
+    'https://raw.githubusercontent.com/%s/master/version.json',
     'https://raw.githubusercontent.com/%s/main/version.json',
 
 )

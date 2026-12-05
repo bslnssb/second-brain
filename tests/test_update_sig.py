@@ -79,6 +79,11 @@ class TestUpdSignature(unittest.TestCase):
         pub = bytes.fromhex(brain.UPD_PUBKEY_HEX)
         self.assertEqual(len(pub), 32)
 
+    def test_version_sources_try_master_first(self):
+        """仓库默认分支是 master；旧代码只试 main 会让所有客户端查不到更新。"""
+        self.assertIn('@master/version.json', brain._VER_SOURCES[0])
+        self.assertTrue(any('@main/version.json' in u for u in brain._VER_SOURCES))
+
 
 class TestScrubSecrets(unittest.TestCase):
     def setUp(self):
