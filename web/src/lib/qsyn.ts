@@ -14,6 +14,10 @@ export type QSyn = {
   size: [number | null, number | null]
   /** 只要最近 N 天改过的 */
   days: number | null
+  /** date: 绝对日期下界（秒） */
+  since?: number | null
+  /** date: 绝对日期上界（秒） */
+  until?: number | null
   /** -排除 的词（小写） */
   excl: string[]
   /** 以 / 结尾的文件夹名 */
@@ -35,7 +39,7 @@ const SU: Record<string, number> = { k: 1024, m: 1024 ** 2, g: 1024 ** 3, t: 102
  *
  * 只动这几个已知前缀，不动文件名里正常的冒号。
  */
-const SYN_NORM = /(^|[\s\u3000])(ext|type|size|dm|content|内容)[\s\u3000]*[:：][\s\u3000]*/gi
+const SYN_NORM = /(^|[\s\u3000])(ext|type|size|dm|date|content|内容)[\s\u3000]*[:：][\s\u3000]*/gi
 
 export function normSynText(raw: string): string {
   return String(raw ?? '').replace(SYN_NORM, (_m, lead: string, pfx: string) => lead + pfx + ':')
@@ -56,6 +60,8 @@ export function parseQSyn(raw: string): QSyn {
     ext: null,
     size: [null, null],
     days: null,
+    since: null,
+    until: null,
     excl: [],
     folder: null,
     content: false,
@@ -91,6 +97,9 @@ export function parseQSyn(raw: string): QSyn {
     } else if (/^dm[<>=0-9]/.test(low)) {
       tok = 'dm:' + tok.slice(2)
       low = tok.toLowerCase()
+    } else if (/^date[<>=0-9]/.test(low)) {
+      tok = 'date:' + tok.slice(4)
+      low = tok.toLowerCase()
     }
 
     // -排除（全角减号也认）
@@ -123,7 +132,7 @@ export function parseQSyn(raw: string): QSyn {
       const v = low.split(':').slice(1).join(':')
       const exts = v
         .split(/[,\s]+/)
-        .map((e) => e.trim().replace(/^\.+/, ''))
+        .map((e) => e.trim().replace(/^\*/, '').replace(/^\.+/, ''))
         .filter(Boolean)
       if (exts.length) {
         syn.ext = exts.join(',')
@@ -131,14 +140,18 @@ export function parseQSyn(raw: string): QSyn {
       }
     }
     if (low.startsWith('size:')) {
-      const m = /^size:(>=|<=|>|<)?([0-9.]+)([kmgt]?)b?(?:-([0-9.]+)([kmgt]?)b?)?$/.exec(low)
+      const m = /^size:(>=|<=|>|<)?([0-9.]+)([kmgt]?)b?(?:-|\.\.)([0-9.]+)([kmgt]?)b?$/.exec(low)
       if (m) {
-        const [, op, n1, u1, n2, u2] = m
+        const [, , n1, u1, n2, u2] = m
+        syn.size = [qsize(n1, u1), qsize(n2, u2)]
+        continue
+      }
+      const m1 = /^size:(>=|<=|>|<)?([0-9.]+)([kmgt]?)b?$/.exec(low)
+      if (m1) {
+        const [, op, n1, u1] = m1
         const a = qsize(n1, u1)
-        const b = n2 ? qsize(n2, u2) : null
         if (op === '>' || op === '>=') syn.size = [a, null]
         else if (op === '<' || op === '<=') syn.size = [null, a]
-        else if (b != null) syn.size = [a, b]
         else syn.size = [a, null]
         continue
       }
@@ -150,6 +163,30 @@ export function parseQSyn(raw: string): QSyn {
         const mult = { d: 1, w: 7, m: 30, y: 365 }[m[3] as 'd' | 'w' | 'm' | 'y']
         syn.days = n * mult
         continue
+      }
+    }
+    if (low.startsWith('date:')) {
+      const v = low.slice(5)
+      const rel = /^(>=|<=|>|<)?([0-9]+)([dmwy])$/.exec(v)
+      if (rel) {
+        const n = Number(rel[2])
+        const mult = { d: 1, w: 7, m: 30, y: 365 }[rel[3] as 'd' | 'w' | 'm' | 'y']
+        syn.days = n * mult
+        continue
+      }
+      const abs = /^(>=|<=|>|<)?(\d{4}-\d{2}-\d{2})(?:\.\.(\d{4}-\d{2}-\d{2}))?$/.exec(v)
+      if (abs) {
+        const op = abs[1]
+        const t1 = new Date(abs[2] + 'T00:00:00').getTime() / 1000
+        const t2 = abs[3] ? new Date(abs[3] + 'T00:00:00').getTime() / 1000 + 86400 : null
+        if (Number.isFinite(t1)) {
+          if (op === '<' || op === '<=') syn.until = t1
+          else {
+            syn.since = t1
+            if (t2 != null && Number.isFinite(t2)) syn.until = t2
+          }
+          continue
+        }
       }
     }
     // 以 \ 或 / 结尾 = 限定文件夹
@@ -179,6 +216,8 @@ export function synOk(
   if (syn.days && mtime) {
     if (mtime < nowSec - syn.days * 86400) return false
   }
+  if (syn.since && mtime && mtime < syn.since) return false
+  if (syn.until && mtime && mtime > syn.until) return false
   const lowPath = String(path ?? '').toLowerCase()
   for (const x of syn.excl) {
     if (x && lowPath.includes(x)) return false

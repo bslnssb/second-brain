@@ -75,6 +75,30 @@ class TestWebSearch(unittest.TestCase):
         # 默认下发的新增字段不能反过来污染白名单之外的东西
         self.assertTrue(all(e.get('enabled') is True for e in brain.DEFAULT_WEB_SEARCH))
 
+    def test_defaults_include_taobao_and_yandex(self):
+        """第 462 项 P2：补淘宝与 Yandex，老配置也要能合并出来。"""
+        from unittest.mock import patch
+        keys = [e['key'] for e in brain.DEFAULT_WEB_SEARCH]
+        self.assertIn('tb', keys)
+        self.assertIn('yd', keys)
+        with patch.object(brain, '_settings_read', return_value={}):
+            items = brain.web_search_items()
+        by_key = {it['key']: it for it in items}
+        self.assertEqual('Taobao', by_key['tb']['title'])
+        self.assertIn('s.taobao.com', by_key['tb']['url'])
+        self.assertEqual('Yandex', by_key['yd']['title'])
+        self.assertIn('yandex.com', by_key['yd']['url'])
+
+    def test_old_factory_config_gets_new_engines(self):
+        """老用户存着 10 条出厂配置，读出来要自动多出淘宝 / Yandex。"""
+        old = [e for e in brain.DEFAULT_WEB_SEARCH if e['key'] not in ('tb', 'yd', 'gh')]
+        out = brain._web_search_effective(old)
+        keys = [e['key'] for e in out]
+        self.assertIn('tb', keys)
+        self.assertIn('yd', keys)
+        # 用户删掉的老引擎仍然不复活
+        self.assertNotIn('gh', keys)
+
     def test_titles_are_latin_for_arabic_users(self):
         """第 275 项：界面切成阿拉伯语/印地语时，中文标题看不懂。
 

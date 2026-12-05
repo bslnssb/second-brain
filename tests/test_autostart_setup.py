@@ -65,6 +65,18 @@ class AutostartSetupTest(unittest.TestCase):
         self.assertFalse(ok)
         m.SetValueEx.assert_not_called()
 
+    def test_临时目录验收也不写自启和桌面(self):
+        # 第 433 项：SB_INSTALL_DIR 指到 Temp 时，装完删目录会留下指向不存在 exe 的自启项
+        m, _key = fake_winreg()
+        old = setup.FORCE_DIR
+        try:
+            setup.FORCE_DIR = r'C:\Temp\memex_setup_test'
+            with patch.dict(sys.modules, {'winreg': m}):
+                self.assertFalse(setup.set_autostart(self.exe))
+            m.SetValueEx.assert_not_called()
+        finally:
+            setup.FORCE_DIR = old
+
     def test_用户取消勾选时不写也不删(self):
         ok, m, _key = self.call(on=False)
         self.assertFalse(ok)

@@ -18,6 +18,9 @@ import {
   clearPreviewCache,
   type PreviewDiag,
   saveSettings,
+  saveHotkeyMode,
+  saveDetailHotkeyMode,
+  saveHotkeyActions,
   setAutostart,
   getDiagnose,
   getHealth,
@@ -58,6 +61,7 @@ import { baseName, dayLabel, dirName, fmtSize, fmtTime, midName, shortPath } fro
 import { resolveStep } from '../lib/paging'
 import { IconCheck, IconClose, IconCoffee, IconDoc, IconFile, IconFolder, IconFolderSearch, IconGear, IconGlobe, IconHelp, IconImage, IconInfo, IconKeyboard, IconList, IconMini, IconPlug, IconTranslate, IconZip } from './icons'
 import { AiSection } from './AiSection'
+import { FileTypesSection } from './fileTypes'
 import { Maintenance } from './maintenance'
 import { AppearanceSection, Wallpaper } from './appearance'
 import { useTitlebarDrag } from './titlebar'
@@ -124,16 +128,19 @@ export function ProxySection({
   mode,
   host,
   port,
+  pacUrl,
   onSave,
 }: {
   mode: string
   host: string
   port: number
+  pacUrl?: string
   onSave: (p: Settings) => void
 }) {
   const [m, setM] = useState(mode || 'system')
   const [h, setH] = useState(host || '')
   const [p, setP] = useState(String(port || 7890))
+  const [pac, setPac] = useState(pacUrl || '')
   const [now, setNow] = useState<{ mode?: string; url?: string; system?: string } | null>(null)
   const [msg, setMsg] = useState('')
   const [bad, setBad] = useState(false)
@@ -154,7 +161,8 @@ export function ProxySection({
     setM(mode || 'system')
     setH(host || '')
     setP(String(port || 7890))
-  }, [mode, host, port])
+    setPac(pacUrl || '')
+  }, [mode, host, port, pacUrl])
 
   const pick = (id: string) => {
     setM(id)
@@ -164,7 +172,11 @@ export function ProxySection({
   }
 
   const apply = () => {
-    onSave({ proxy_host: h.trim(), proxy_port: Number(p) || 7890 })
+    if (m === 'pac') {
+      onSave({ proxy_pac_url: pac.trim() })
+    } else {
+      onSave({ proxy_host: h.trim(), proxy_port: Number(p) || 7890 })
+    }
     window.setTimeout(load, 500)
   }
 
@@ -180,7 +192,7 @@ export function ProxySection({
           'Sec-Fetch-Site': 'same-origin',
           Origin: window.location.origin,
         },
-        body: JSON.stringify({ draft: { mode: m, host: h.trim(), port: Number(p) || 0 } }),
+        body: JSON.stringify({ draft: { mode: m, host: h.trim(), port: Number(p) || 0, pac_url: pac.trim() } }),
       })
       const d = (await r.json()) as {
         ok?: boolean; code?: string; ms?: number; via?: string; status?: number
@@ -218,6 +230,9 @@ export function ProxySection({
     { id: 'system', name: t('proxy_system'), tip: t('proxy_system_tip') },
     { id: 'none', name: t('proxy_none'), tip: t('proxy_none_tip') },
     { id: 'custom', name: t('proxy_custom'), tip: t('proxy_custom_tip') },
+    { id: 'pac', name: t('proxy_pac'), tip: t('proxy_pac_tip') },
+    { id: 'wpad', name: t('proxy_wpad'), tip: t('proxy_wpad_tip') },
+    { id: 'socks', name: t('proxy_socks'), tip: t('proxy_socks_tip') },
   ]
   const nowUrl = now?.url || ''
   const nowText = nowUrl
@@ -264,16 +279,16 @@ export function ProxySection({
           })}
         </div>
 
-        {/* 自定义地址：只在选了自定义时给输入框，避免用户以为"跟随系统"还要再填一遍 */}
-        <div className={`mt-3 rounded-lg border border-line/70 bg-bg/30 p-3 ${m === 'custom' ? '' : 'opacity-50'}`}>
+        {/* 自定义地址 / SOCKS：只在对应模式给输入框，避免用户以为"跟随系统"还要再填一遍 */}
+        <div className={`mt-3 rounded-lg border border-line/70 bg-bg/30 p-3 ${m === 'custom' || m === 'socks' ? '' : 'opacity-50'}`}>
           <div className="flex flex-wrap items-end gap-2">
             <label className="min-w-0 flex-1">
-              <span className="mb-1 block text-[12.5px] text-sub">{t('proxy_host')}</span>
+              <span className="mb-1 block text-[12.5px] text-sub">{m === 'socks' ? t('proxy_socks_addr') : t('proxy_host')}</span>
               <input
                 value={h}
-                disabled={m !== 'custom'}
+                disabled={m !== 'custom' && m !== 'socks'}
                 onChange={(e) => setH(e.target.value)}
-                placeholder={t('proxy_host_hint')}
+                placeholder={m === 'socks' ? t('proxy_socks_hint') : t('proxy_host_hint')}
                 spellCheck={false}
                 className="w-full rounded-md border border-line bg-bg/60 px-3 py-2 text-[13px] text-ink outline-none focus:border-accent disabled:cursor-not-allowed"
               />
@@ -282,7 +297,7 @@ export function ProxySection({
               <span className="mb-1 block text-[12.5px] text-sub">{t('proxy_port')}</span>
               <input
                 value={p}
-                disabled={m !== 'custom'}
+                disabled={m !== 'custom' && m !== 'socks'}
                 inputMode="numeric"
                 onChange={(e) => setP(e.target.value.replace(/[^0-9]/g, '').slice(0, 5))}
                 className="w-full rounded-md border border-line bg-bg/60 px-3 py-2 text-[13px] text-ink outline-none focus:border-accent disabled:cursor-not-allowed"
@@ -290,14 +305,41 @@ export function ProxySection({
             </label>
             <button
               onClick={apply}
-              disabled={m !== 'custom'}
+              disabled={m !== 'custom' && m !== 'socks'}
               className="rounded-md border border-line px-3 py-2 text-[13px] text-ink hover:border-accent hover:text-accent disabled:opacity-40"
             >
               {t('proxy_apply')}
             </button>
           </div>
-          <div className="mt-1.5 text-[11.5px] leading-5 text-sub/70">{t('proxy_host_hint')}</div>
+          <div className="mt-1.5 text-[11.5px] leading-5 text-sub/70">
+            {m === 'socks' ? t('proxy_socks_hint') : t('proxy_host_hint')}
+          </div>
         </div>
+
+        {/* PAC 脚本地址：WinHTTP 解析 FindProxyForURL；支持 http(s) 托管脚本 */}
+        {m === 'pac' && (
+          <div className="mt-3 rounded-lg border border-line/70 bg-bg/30 p-3">
+            <div className="flex flex-wrap items-end gap-2">
+              <label className="min-w-0 flex-1">
+                <span className="mb-1 block text-[12.5px] text-sub">{t('proxy_pac_url')}</span>
+                <input
+                  value={pac}
+                  onChange={(e) => setPac(e.target.value)}
+                  placeholder="http://127.0.0.1:7890/pac"
+                  spellCheck={false}
+                  className="w-full rounded-md border border-line bg-bg/60 px-3 py-2 text-[13px] text-ink outline-none focus:border-accent"
+                />
+              </label>
+              <button
+                onClick={apply}
+                className="rounded-md border border-line px-3 py-2 text-[13px] text-ink hover:border-accent hover:text-accent"
+              >
+                {t('proxy_apply')}
+              </button>
+            </div>
+            <div className="mt-1.5 text-[11.5px] leading-5 text-sub/70">{t('proxy_pac_url_hint')}</div>
+          </div>
+        )}
 
         <div className="mt-3 flex flex-wrap items-center gap-2">
           <button
@@ -1081,6 +1123,12 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
      22px 覆盖回旧值。记一下「用户已经动过」，回来时只补没动过的键。 */
   const sTouched = useRef(false)
   const [auto, setAuto] = useState(false)
+  /* 第 454 项：自定义唤出键 —— 点「自定义」进入录制态，按下组合键就保存。
+     录制态用 window 捕获阶段的 keydown，避免被搜索框之类先吃掉。 */
+  const [hkCap, setHkCap] = useState(false)
+  const [hkTarget, setHkTarget] = useState<'summon' | 'detail' | 'snip'>('summon')
+  const [hkPrev, setHkPrev] = useState('')
+  const [hkMsg, setHkMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [stats, setStats] = useState<Stats>({ files: 0, docs: 0 })
   const [cfg, setCfg] = useState<ConfigInfo | null>(null)
   const [scopeOpen, setScopeOpen] = useState(false)
@@ -1144,8 +1192,20 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     getSettings()
       .then((r) => setS((cur) => {
         const theme = localStorage.getItem('sb_theme') || r.theme || 'auto'
+        /* 界面字号落在本机（后端 settings.json 目前不认这个键，不值得为它重打 exe），
+           所以打开设置时用 localStorage 兜底，否则刚选的档位会跳回 100%。 */
+        const lz = Number(localStorage.getItem('sb_ui_zoom'))
+        const base = {
+          ...r,
+          ui_zoom:
+            typeof r.ui_zoom === 'number'
+              ? r.ui_zoom
+              : lz >= 80 && lz <= 200
+                ? lz
+                : 100,
+        }
         /* 用户已经改过的键优先；没改过的仍用服务端最新值。 */
-        return sTouched.current ? { ...r, ...cur, theme: cur.theme || theme } : { ...r, theme }
+        return sTouched.current ? { ...base, ...cur, theme: cur.theme || theme } : { ...base, theme }
       }))
       .catch(() => {})
     getAutostart().then((r) => setAuto(!!r.on)).catch(() => {})
@@ -1159,14 +1219,167 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     setSec(startSec || 'general')
   }, [open, startSec])
 
-
+  /* 第 454 项：录制组合键。纯修饰键先显示「Ctrl + …」，按到主键才提交；
+     Esc 取消。校验只做前端能做的（至少 Ctrl/Alt/Win），冲突由后端注册结果说了算。 */
+  useEffect(() => {
+    if (!hkCap) return
+    const keyName = (e: KeyboardEvent): string => {
+      const k = e.key
+      if (k === ' ' || k === 'Spacebar') return 'Space'
+      if (k.length === 1) return /^[a-zA-Z0-9]$/.test(k) ? k.toUpperCase() : ''
+      if (/^F([1-9]|1[0-9]|2[0-4])$/.test(k)) return k
+      const m: Record<string, string> = {
+        Escape: 'Esc', ArrowUp: 'Up', ArrowDown: 'Down',
+        ArrowLeft: 'Left', ArrowRight: 'Right', Enter: 'Enter', Tab: 'Tab',
+        Backspace: 'Backspace', Delete: 'Delete', Insert: 'Insert', Home: 'Home', End: 'End',
+        PageUp: 'PageUp', PageDown: 'PageDown',
+      }
+      return m[k] || ''
+    }
+    const onKey = async (e: KeyboardEvent) => {
+      e.preventDefault()
+      e.stopPropagation()
+      if (e.key === 'Escape') {
+        setHkCap(false)
+        setHkPrev('')
+        return
+      }
+      const mods = [
+        e.ctrlKey ? 'Ctrl' : '',
+        e.altKey ? 'Alt' : '',
+        e.shiftKey ? 'Shift' : '',
+        e.metaKey ? 'Win' : '',
+      ].filter(Boolean)
+      const pure = ['Control', 'Shift', 'Alt', 'Meta'].includes(e.key)
+      const name = pure ? '' : keyName(e)
+      if (!name) {
+        setHkPrev(mods.length ? mods.join(' + ') + ' + …' : '')
+        return
+      }
+      if (!mods.some((m) => m === 'Ctrl' || m === 'Alt' || m === 'Win')) {
+        setHkMsg({ ok: false, text: t('hotkey_need_mod') })
+        return
+      }
+      const spec = 'chord:' + [...mods, name].join('+')
+      setHkCap(false)
+      setHkPrev('')
+      if (hkTarget === 'snip') {
+        // 第 456 项：动作快捷键只改这一条，其余保持原样
+        const next = { ...(s.hotkey_actions || {}), [hkTarget]: spec }
+        const r = await saveHotkeyActions(next)
+        if (r.ok) {
+          sTouched.current = true
+          const saved = (r.settings?.hotkey_actions || next) as Record<string, string>
+          setS((cur) => ({ ...cur, hotkey: true, hotkey_actions: saved }))
+          onSettings?.({ hotkey: true, hotkey_actions: saved })
+          setHkMsg({ ok: true, text: t('hotkey_saved') })
+        } else {
+          setHkMsg({ ok: false, text: r.k === 'hotkey_bad' ? t('hotkey_bad') : r.k === 'hotkey_same' ? t('hotkey_same') : t('hotkey_conflict') })
+        }
+        return
+      }
+      if (hkTarget === 'detail') {
+        // 第 458 项：详细搜索单独一条，不能和快搜窗混在一起
+        const r = await saveDetailHotkeyMode(spec)
+        if (r.ok) {
+          sTouched.current = true
+          const saved = r.settings?.detail_hotkey_mode || spec
+          setS((cur) => ({ ...cur, hotkey: true, detail_hotkey_mode: saved }))
+          onSettings?.({ hotkey: true, detail_hotkey_mode: saved })
+          setHkMsg({ ok: true, text: t('hotkey_saved') })
+        } else {
+          setHkMsg({ ok: false, text: r.k === 'hotkey_bad' ? t('hotkey_bad') : r.k === 'hotkey_same' ? t('hotkey_same') : t('hotkey_conflict') })
+        }
+        return
+      }
+      const r = await saveHotkeyMode(spec)
+      if (r.ok) {
+        sTouched.current = true
+        const saved = r.settings?.hotkey_mode || spec
+        setS((cur) => ({ ...cur, hotkey: true, hotkey_mode: saved }))
+        onSettings?.({ hotkey: true, hotkey_mode: saved })
+        setHkMsg({ ok: true, text: t('hotkey_saved') })
+      } else {
+        setHkMsg({ ok: false, text: r.k === 'hotkey_bad' ? t('hotkey_bad') : r.k === 'hotkey_same' ? t('hotkey_same') : t('hotkey_conflict') })
+      }
+    }
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
+  }, [hkCap, hkTarget, onSettings, s.hotkey_actions])
 
   if (!open) return null
+
+  /* 第 454 项：唤出方式的可读文案（预设走五语言，自定义直接拆组合键） */
+  const hkLabel = (mode?: string) => {
+    if (mode && mode.startsWith('chord:')) return mode.slice(6).split('+').join(' + ')
+    if (mode === 'double_alt') return t('hotkey_opt_double_alt')
+    if (mode === 'alt_space') return t('hotkey_opt_alt_space')
+    if (mode === 'ctrl_space') return t('hotkey_opt_ctrl_space')
+    return t('hotkey_opt_double_ctrl')
+  }
+
+  /* 第 458 项：快搜窗 / 详细搜索两个预设按钮共用同一套保存与报错。 */
+  const setSummonMode = async (mode: string) => {
+    setHkMsg(null)
+    const r = await saveHotkeyMode(mode)
+    if (r.ok) {
+      sTouched.current = true
+      const saved = r.settings?.hotkey_mode || mode
+      setS((cur) => ({ ...cur, hotkey: true, hotkey_mode: saved }))
+      onSettings?.({ hotkey: true, hotkey_mode: saved })
+      setHkMsg({ ok: true, text: t('hotkey_saved') })
+    } else {
+      setHkMsg({ ok: false, text: r.k === 'hotkey_bad' ? t('hotkey_bad') : r.k === 'hotkey_same' ? t('hotkey_same') : t('hotkey_conflict') })
+    }
+  }
+
+  const setDetailMode = async (mode: string) => {
+    setHkMsg(null)
+    const r = await saveDetailHotkeyMode(mode)
+    if (r.ok) {
+      sTouched.current = true
+      const saved = r.settings?.detail_hotkey_mode || mode
+      setS((cur) => ({ ...cur, hotkey: true, detail_hotkey_mode: saved }))
+      onSettings?.({ hotkey: true, detail_hotkey_mode: saved })
+      setHkMsg({ ok: true, text: t('hotkey_saved') })
+    } else {
+      setHkMsg({ ok: false, text: r.k === 'hotkey_bad' ? t('hotkey_bad') : r.k === 'hotkey_same' ? t('hotkey_same') : t('hotkey_conflict') })
+    }
+  }
+
+  const detailMode = s.detail_hotkey_mode || 'double_alt'
+
+  /* 第 456 项：截图动作的当前键 / 清除。动作键没设就是「未设置」，不占系统键。 */
+  const hkActionValue = (key: string) => String((s.hotkey_actions || {})[key] || '')
+  const hkActionLabel = (key: string) => {
+    const v = hkActionValue(key)
+    return v ? v.replace(/^chord:/, '').split('+').join(' + ') : t('hk_act_unset')
+  }
+  const clearAction = async (key: string) => {
+    const next = { ...(s.hotkey_actions || {}), [key]: '' }
+    const r = await saveHotkeyActions(next)
+    if (r.ok) {
+      sTouched.current = true
+      const saved = (r.settings?.hotkey_actions || next) as Record<string, string>
+      setS((cur) => ({ ...cur, hotkey_actions: saved }))
+      onSettings?.({ hotkey_actions: saved })
+      setHkMsg({ ok: true, text: t('hotkey_saved') })
+    } else {
+      setHkMsg({ ok: false, text: t('hotkey_conflict') })
+    }
+  }
 
   const patch = (p: Settings) => {
     sTouched.current = true
     setS((cur) => ({ ...cur, ...p }))
     saveSettings(p).catch(() => {})
+    // 第 462 项 P2：托盘开关要即时生效，不等下一次启动。
+    if ('tray_hidden' in p) {
+      const bridge = (window as unknown as {
+        pywebview?: { api?: { set_tray_visible?: (v: boolean) => Promise<unknown> } }
+      }).pywebview?.api
+      void bridge?.set_tray_visible?.(!p.tray_hidden)?.catch?.(() => {})
+    }
     // 第 327 项：主界面（左栏三块）要跟着改，不能等用户重开窗口
     onSettings?.(p)
   }
@@ -1369,6 +1582,8 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
       onCompat={(v) => patch({ compat: v })}
       titlebar={s.titlebar !== false}
       onTitlebar={(v) => patch({ titlebar: v })}
+      trayHidden={!!s.tray_hidden}
+      onTrayHidden={(v) => patch({ tray_hidden: v })}
       headless
     />
   )
@@ -1478,6 +1693,17 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   }}
                 />
               </Row>
+              {/* 第 467 项：悬浮球是常驻显示开关，不属于快捷键；从热键页挪到常规设置。 */}
+              <Row
+                title={t('floating_ball')}
+                tip={t('floating_ball_tip')}
+              >
+                <Toggle
+                  label={t('floating_ball')}
+                  on={!!s.floating_ball}
+                  onClick={() => patch({ floating_ball: !s.floating_ball })}
+                />
+              </Row>
               {/* 第 386 项：详情栏要不要默认展开。有人就喜欢一选中就摊开看大图，
                   默认仍按原来的窄栏走，别把所有人一起改掉。 */}
               <Row title={t('dtl_expand')} tip={t('dtl_expand_tip')}>
@@ -1530,6 +1756,37 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                       {t('row_h_sample_size')
                         .replace('{h}', String(rowPad))
                         .replace('{t}', String(rowSampleTotal))}
+                    </div>
+                  </div>
+                </div>
+              </Row>
+              {/* 界面字号（用户原话：详情栏里的文件字还是看不清）。产品字号全是固定 px，
+                  逐个改不现实，所以直接对 html 做整体 zoom；四档拉开差距，选完立刻生效，
+                  写进 settings.json 的 ui_zoom，下次启动照旧。 */}
+              <Row title={t('ui_zoom')} tip={t('ui_zoom_tip')}>
+                <div className="flex flex-col items-end gap-2">
+                  <div className="flex gap-1.5">
+                    {[100, 110, 120, 130].map((v) => (
+                      <button
+                        key={v}
+                        type="button"
+                        onClick={() => patch({ ui_zoom: v })}
+                        className={`rounded-md border px-3 py-1.5 text-[12.5px] tabular-nums transition-colors ${
+                          (s.ui_zoom ?? 100) === v
+                            ? 'border-accent bg-accent/10 text-accent'
+                            : 'border-line bg-card text-ink hover:border-accent/60'
+                        }`}
+                      >
+                        {v}%
+                      </button>
+                    ))}
+                  </div>
+                  <div className="w-[300px] max-w-full rounded-md border border-line bg-bg/60 p-2">
+                    <div className="truncate text-[13px] font-medium leading-5 text-ink">
+                      {t('ui_zoom_sample_name')}
+                    </div>
+                    <div className="mt-0.5 text-right text-[10px] text-sub">
+                      {t('ui_zoom_sample')}
                     </div>
                   </div>
                 </div>
@@ -1627,45 +1884,162 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
           )}
           {sec === 'hotkey' && (
             <>
-              <div className="pt-1 text-[13px] font-medium uppercase tracking-wide text-accent">{t('summon_method')}</div>
-              <Row title={t('hotkey_shortcut')}>
-                <div className="flex flex-col items-center gap-2">
-                  <div className="flex w-[260px] items-center justify-center rounded-md border border-line bg-card py-2 text-[15px] font-medium text-accent shadow-sm">
-                    {s.hotkey_mode === 'alt_space' ? t('hotkey_opt_alt_space') : s.hotkey_mode === 'ctrl_space' ? t('hotkey_opt_ctrl_space') : t('hotkey_opt_double_ctrl')}
-                  </div>
-                  <div className="flex w-[260px] items-center justify-between px-1">
-                    {[
-                      { id: 'alt_space', label: t('hotkey_opt_alt_space') },
-                      { id: 'ctrl_space', label: t('hotkey_opt_ctrl_space') },
-                      { id: 'double_ctrl', label: t('hotkey_opt_double_ctrl') },
-                    ].map((opt) => (
-                      <button
-                        key={opt.id}
-                        type="button"
-                        onClick={() => patch({ hotkey_mode: opt.id as any, hotkey: true })}
-                        className={`text-xs transition-colors ${
-                          (s.hotkey_mode || 'double_ctrl') === opt.id
-                            ? 'font-semibold text-accent'
-                            : 'text-sub hover:text-ink'
-                        }`}
-                      >
-                        {opt.label}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-              </Row>
+              <div className="flex items-center gap-2 pb-1">
+                <span className="text-[13px] font-medium uppercase tracking-wide text-accent">{t('summon_method')}</span>
+                <span className="h-px flex-1 bg-line/70" />
+              </div>
 
-              <Row
-                title={t('floating_ball')}
-                tip={t('floating_ball_tip')}
-              >
-                <Toggle
-                  label={t('floating_ball')}
-                  on={!!s.floating_ball}
-                  onClick={() => patch({ floating_ball: !s.floating_ball })}
-                />
-              </Row>
+              <div className="mt-3 space-y-3">
+                <section className="rounded-xl border border-line bg-card p-4 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-semibold text-ink">{t('hotkey_shortcut')}</div>
+                      <div className="mt-0.5 text-[12px] leading-5 text-sub">{t('hotkey_shortcut_tip')}</div>
+                    </div>
+                    <button
+                      type="button"
+                      data-hk="summon"
+                      onClick={() => {
+                        setHkTarget('summon')
+                        setHkMsg(null)
+                        setHkPrev('')
+                        setHkCap(true)
+                      }}
+                      className={`h-10 inline-flex w-full shrink-0 items-center justify-center rounded-lg border px-3 text-[15px] font-medium shadow-sm transition-colors sm:w-[220px] ${
+                        hkCap && hkTarget === 'summon'
+                          ? 'border-accent bg-accent/10 text-accent'
+                          : 'border-line bg-bg/40 text-accent hover:border-accent'
+                      }`}
+                      title={t('hotkey_capture_hint')}
+                    >
+                      {hkCap && hkTarget === 'summon'
+                        ? hkPrev || t('hotkey_capture')
+                        : hkLabel(s.hotkey_mode)}
+                    </button>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] leading-5 text-sub">
+                    <span>{t('hotkey_capture_hint')}</span>
+                    {String(s.hotkey_mode || 'double_ctrl') !== 'double_ctrl' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHkTarget('summon')
+                          setHkCap(false)
+                          void setSummonMode('double_ctrl')
+                        }}
+                        className="text-accent hover:underline"
+                      >
+                        {t('hotkey_reset_default')}
+                      </button>
+                    )}
+                  </div>
+                  {(hkMsg || hkCap) && hkTarget === 'summon' && (
+                    <div
+                      className={`mt-2 text-[11.5px] leading-5 ${
+                        hkCap ? 'text-sub' : hkMsg?.ok ? 'text-emerald-600' : 'text-red-600'
+                      }`}
+                    >
+                      {hkCap ? t('hotkey_capture_hint') : hkMsg?.text}
+                    </div>
+                  )}
+                </section>
+
+                <section className="rounded-xl border border-line bg-card p-4 shadow-sm">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-[14px] font-semibold text-ink">{t('hotkey_detail_title')}</div>
+                      <div className="mt-0.5 text-[12px] leading-5 text-sub">{t('hotkey_detail_tip')}</div>
+                    </div>
+                    <button
+                      type="button"
+                      data-hk="detail"
+                      onClick={() => {
+                        setHkTarget('detail')
+                        setHkMsg(null)
+                        setHkPrev('')
+                        setHkCap(true)
+                      }}
+                      className={`h-10 inline-flex w-full shrink-0 items-center justify-center rounded-lg border px-3 text-[15px] font-medium shadow-sm transition-colors sm:w-[220px] ${
+                        hkCap && hkTarget === 'detail'
+                          ? 'border-accent bg-accent/10 text-accent'
+                          : 'border-line bg-bg/40 text-accent hover:border-accent'
+                      }`}
+                      title={t('hotkey_capture_hint')}
+                    >
+                      {hkCap && hkTarget === 'detail'
+                        ? hkPrev || t('hotkey_capture')
+                        : hkLabel(detailMode)}
+                    </button>
+                  </div>
+                  <div className="mt-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11.5px] leading-5 text-sub">
+                    <span>{t('hotkey_capture_hint')}</span>
+                    {String(detailMode || 'double_alt') !== 'double_alt' && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setHkTarget('detail')
+                          setHkCap(false)
+                          void setDetailMode('double_alt')
+                        }}
+                        className="text-accent hover:underline"
+                      >
+                        {t('hotkey_reset_default')}
+                      </button>
+                    )}
+                  </div>
+                  {(hkMsg || hkCap) && hkTarget === 'detail' && (
+                    <div
+                      className={`mt-2 text-[11.5px] leading-5 ${
+                        hkCap ? 'text-sub' : hkMsg?.ok ? 'text-emerald-600' : 'text-red-600'
+                      }`}
+                    >
+                      {hkCap ? t('hotkey_capture_hint') : hkMsg?.text}
+                    </div>
+                  )}
+                </section>
+
+                <section className="rounded-xl border border-line bg-card p-4 shadow-sm">
+                  <div className="text-[14px] font-semibold text-ink">{t('hk_actions_title')}</div>
+                  <div className="mt-0.5 text-[12px] leading-5 text-sub">{t('hk_actions_tip')}</div>
+                  <div className="mt-3 flex flex-wrap items-center gap-2.5">
+                    <span className="w-[96px] shrink-0 text-[13px] text-ink">{t('hk_act_snip')}</span>
+                    <button
+                      type="button"
+                      data-hk="snip"
+                      onClick={() => {
+                        setHkMsg(null)
+                        setHkPrev('')
+                        setHkTarget('snip')
+                        setHkCap(true)
+                      }}
+                      title={t('hotkey_capture_hint')}
+                      className={`flex h-9 w-[190px] items-center justify-center rounded-lg border px-2 text-[13px] transition-colors ${
+                        hkCap && hkTarget === 'snip'
+                          ? 'border-accent bg-accent/10 text-accent'
+                          : hkActionValue('snip')
+                            ? 'border-line bg-bg/40 text-accent hover:border-accent'
+                            : 'border-dashed border-line bg-bg/20 text-sub hover:border-accent'
+                      }`}
+                    >
+                      {hkCap && hkTarget === 'snip' ? hkPrev || t('hotkey_capture') : hkActionLabel('snip')}
+                    </button>
+                    {hkActionValue('snip') && (
+                      <button
+                        type="button"
+                        onClick={() => clearAction('snip')}
+                        className="text-[11.5px] text-sub hover:text-red-600"
+                      >
+                        {t('hk_act_clear')}
+                      </button>
+                    )}
+                  </div>
+                  {(hkCap && hkTarget === 'snip') || (hkMsg && hkTarget === 'snip') ? (
+                    <div className={`mt-2 text-[11.5px] leading-5 ${hkCap ? 'text-sub' : hkMsg?.ok ? 'text-emerald-600' : 'text-red-600'}`}>
+                      {hkCap ? t('hotkey_capture_hint') : hkMsg?.text}
+                    </div>
+                  ) : null}
+                </section>
+              </div>
 
               {/* 第 300 项：用户「设置里加个快捷键分区把已经快捷键弄进去」。
                   数据源直接用帮助弹窗那份 KB()，一处维护两处显示 ——
@@ -1677,14 +2051,8 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                 <div className="mt-0.5 text-[12.5px] leading-5 text-sub">{t('sc_tip')}</div>
                 <div className="mt-3 space-y-1.5">
                   {([
-                    [
-                      (s.hotkey_mode || 'double_ctrl') === 'alt_space'
-                        ? t('hotkey_opt_alt_space')
-                        : (s.hotkey_mode || 'double_ctrl') === 'ctrl_space'
-                          ? t('hotkey_opt_ctrl_space')
-                          : t('hotkey_opt_double_ctrl'),
-                      t('kb8'),
-                    ],
+                    [hkLabel(s.hotkey_mode), t('kb8')],
+                    [hkLabel(detailMode), t('kb_detail')],
                     ...KB()
                       .filter(([k]) => k !== 'Ctrl Ctrl')
                       .map(([k, v]) => [k, k === 'Ctrl+G' ? t('sc_g') : v] as [string, string]),
@@ -1791,6 +2159,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
               mode={s.proxy_mode || 'system'}
               host={s.proxy_host || ''}
               port={Number(s.proxy_port) || 7890}
+              pacUrl={s.proxy_pac_url || ''}
               onSave={(p) => patch(p)}
             />
           )}
@@ -1873,36 +2242,53 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
           <div className="pt-1 text-[13px] uppercase tracking-wide text-sub">{t('sb_group')}</div>
           <div className="pt-2 text-[14px] leading-7 text-sub">{t('sb_group_tip')}</div>
           <div className="mt-4 rounded-lg border border-line/70 bg-card/50 px-4 pb-1 pt-1">
-            <Row title={t('sb_types')}>
-              <Toggle
-                label={t('sb_types_label')}
-                on={s.sb_types !== false}
-                onClick={() => patch({ sb_types: s.sb_types === false })}
-              />
-            </Row>
-            <Row title={t('sb_folders')}>
-              <Toggle
-                label={t('sb_folders_label')}
+            {([
+              {
+                key: 'sb_types',
+                title: t('sb_types'),
+                label: t('sb_types_label'),
+                /* 第 337 项之前：类型分类默认开 */
+                on: s.sb_types !== false,
+                toggle: () => patch({ sb_types: s.sb_types === false }),
+              },
+              {
+                key: 'sb_folders',
+                title: t('sb_folders'),
+                label: t('sb_folders_label'),
                 /* 第 337 项：默认关（用户「这一堆感觉没啥用」）—— 打开才显示那 6 个顶层目录 */
-                on={s.sb_folders === true}
-                onClick={() => patch({ sb_folders: s.sb_folders !== true })}
-              />
-            </Row>
-            <Row title={t('sb_time')}>
-              <Toggle
-                label={t('sb_time_label')}
-                on={s.sb_time !== false}
-                onClick={() => patch({ sb_time: s.sb_time === false })}
-              />
-            </Row>
-            <Row title={t('sb_counts')}>
-              <Toggle
-                label={t('sb_counts_label')}
+                on: s.sb_folders === true,
+                toggle: () => patch({ sb_folders: s.sb_folders !== true }),
+              },
+              {
+                key: 'sb_time',
+                title: t('sb_time'),
+                label: t('sb_time_label'),
+                /* 时间筛选默认开 */
+                on: s.sb_time !== false,
+                toggle: () => patch({ sb_time: s.sb_time === false }),
+              },
+              {
+                key: 'sb_counts',
+                title: t('sb_counts'),
+                label: t('sb_counts_label'),
                 /* 第 338 项：计数数字默认关，和 sbFromSettings 的 === true 对齐 */
-                on={s.sb_counts === true}
-                onClick={() => patch({ sb_counts: s.sb_counts !== true })}
-              />
-            </Row>
+                on: s.sb_counts === true,
+                toggle: () => patch({ sb_counts: s.sb_counts !== true }),
+              },
+            ] as {
+              key: string
+              title: string
+              label: string
+              on: boolean
+              toggle: () => void
+            }[])
+              /* 第 464 项：左栏显示的开项排前面，关项排后面；同组保持原顺序 */
+              .sort((a, b) => Number(b.on) - Number(a.on))
+              .map((row) => (
+                <Row key={row.key} title={row.title}>
+                  <Toggle label={row.label} on={row.on} onClick={row.toggle} />
+                </Row>
+              ))}
           </div>
         </>
       )}
@@ -1915,21 +2301,9 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
         <b className="text-ink">{stats.docs.toLocaleString()}</b>{t('stats_line').split('{m}')[1]}
       </div>
 
-      {/* 第 307 项：在资源管理器里点一下文件夹，开着的另存为/选择对话框就跟过去。
-          用户原话：「点击另一个已经打开了文件夹，选择文件夹这里就自动跳转选择那个文件夹的路径」 */}
-      <div className="mt-4 rounded-lg border border-line/70 bg-card/50 p-4">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <div className="text-[14px] font-semibold">{t('blank_jump')}</div>
-            <div className="mt-0.5 text-[12.5px] leading-5 text-sub">{t('blank_jump_tip')}</div>
-          </div>
-          <Toggle
-            label={t('blank_jump')}
-            on={s.blank_jump !== false}
-            onClick={() => patch({ blank_jump: s.blank_jump === false })}
-          />
-        </div>
-      </div>
+      {/* 第 435 项（用户 12-04）：第 307 项的「点一下文件夹，对话框跟过去」
+          是出厂行为，不再给开关（用户原话「应该不能关闭」），卡片整块撤掉；
+          行为在 app_window._blank_jump_on 恒为 True。 */}
 
       {/* 索引范围：文件名层扫了哪些盘、正文层收了哪些文件夹、哪些被排除。
           v0.9.46 起可以直接改 —— 之前只有「看」，用户发现范围不对根本改不了。
@@ -2289,6 +2663,10 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
           ) : null}
             </>
           )}
+
+          {/* 第 435 项：文件类型表（照 Gety 的「本地文件 → 文件类型」）——
+              勾选决定收不收，右侧开关决定抽不抽正文 / 扫描件 OCR。 */}
+          <FileTypesSection />
 
           {(scopeMsg || upd) && (
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 pt-2 text-[12px] leading-4" role="status">
@@ -2788,6 +3166,8 @@ export function CarePanel({
   onCompat,
   titlebar,
   onTitlebar,
+  trayHidden,
+  onTrayHidden,
   /** 第 207 项：在「常规设置」页里不显示「常规」标题与分隔线（导航分类名已经是标题） */
   headless = false,
 }: {
@@ -2796,6 +3176,9 @@ export function CarePanel({
   /** 自绘标题栏（第 180 项）：默认开，关掉退回系统标题栏 */
   titlebar: boolean
   onTitlebar: (v: boolean) => void
+  /** 第 462 项 P2：托盘图标是否隐藏 */
+  trayHidden: boolean
+  onTrayHidden: (v: boolean) => void
   headless?: boolean
 }) {
   const [msg, setMsg] = useState('')
@@ -2853,6 +3236,16 @@ export function CarePanel({
         <span>
           {t('care_titlebar')}
           <span className="block text-[12px] leading-5 text-sub">{t('care_titlebar_hint')}</span>
+        </span>
+      </label>
+
+      {/* 第 462 项 P2：隐藏托盘图标。关掉后仍能用双击 Ctrl / 设置页重新打开。 */}
+      <label className="flex items-start gap-2.5 py-2 text-[13px]">
+        <input type="checkbox" checked={!trayHidden}
+          onChange={(e) => onTrayHidden(!e.target.checked)} className="mt-0.5" />
+        <span>
+          {t('care_tray')}
+          <span className="block text-[12px] leading-5 text-sub">{t('care_tray_hint')}</span>
         </span>
       </label>
 
@@ -3070,6 +3463,25 @@ export function ExtrasPanel({
         </div>
       </div>
 
+      <div className="rounded-lg border border-line/70 bg-card/50 p-4">
+        <div className="mb-1 text-[14px] font-semibold">{t('ex_saved_title')}</div>
+        <div className="mb-2 text-[12px] leading-5 text-sub/80">{t('ex_saved_help')}</div>
+        {saved.length === 0 && <div className="text-[13px] text-sub">{t('ex_saved_empty')}</div>}
+        {saved.map((x) => (
+          <div key={x.q} className="flex items-center gap-2 py-1 text-[13px]">
+            <button className="min-w-0 flex-1 truncate text-left text-accent hover:underline"
+              onClick={() => onPickSearch?.(x.q)}>{x.name}</button>
+            <button className="shrink-0 text-sub hover:underline"
+              onClick={() => void run(() => savedOp('remove', { q: x.q }))}>{t('ex_lib_del')}</button>
+          </div>
+        ))}
+        <button disabled={busy || !currentQ?.trim()}
+          className="mt-2 rounded border border-line px-3 py-1.5 text-[13px] disabled:opacity-60"
+          onClick={() => void run(() => savedOp('add', { q: currentQ?.trim() || '' }))}>
+          {t('ex_saved_add')}
+        </button>
+      </div>
+
       {/* 第 294 项（F）：多库是「小众高级功能」，默认收起。
           用户原话：「我搜学习资料都整理好学习资料这个文件夹了，还需要他来搜干啥」——
           只搜某个文件夹本来就有 `D:\某目录\` 语法（qsyn 里以斜杠结尾 = 限定文件夹），
@@ -3229,24 +3641,6 @@ export function ExtrasPanel({
       </>
       )}
 
-      <div className="rounded-lg border border-line/70 bg-card/50 p-4">
-        <div className="mb-1 text-[14px] font-semibold">{t('ex_saved_title')}</div>
-        <div className="mb-2 text-[12px] leading-5 text-sub/80">{t('ex_saved_help')}</div>
-        {saved.length === 0 && <div className="text-[13px] text-sub">{t('ex_saved_empty')}</div>}
-        {saved.map((x) => (
-          <div key={x.q} className="flex items-center gap-2 py-1 text-[13px]">
-            <button className="min-w-0 flex-1 truncate text-left text-accent hover:underline"
-              onClick={() => onPickSearch?.(x.q)}>{x.name}</button>
-            <button className="shrink-0 text-sub hover:underline"
-              onClick={() => void run(() => savedOp('remove', { q: x.q }))}>{t('ex_lib_del')}</button>
-          </div>
-        ))}
-        <button disabled={busy || !currentQ?.trim()}
-          className="mt-2 rounded border border-line px-3 py-1.5 text-[13px] disabled:opacity-60"
-          onClick={() => void run(() => savedOp('add', { q: currentQ?.trim() || '' }))}>
-          {t('ex_saved_add')}
-        </button>
-      </div>
 
       {/* 「为什么搜不到」不在这里了（第 187 项）：使用帮助里有按钮，点了直接开
           WhyNotFoundModal，和「体检与报错」一样不跳设置。 */}
@@ -3277,6 +3671,7 @@ const KB = (): [string, string][] => [
 
 /** 搜索框语法速览（帮助弹窗与侧栏「可用的语法」共用同一份，别写两份） */
 export const QS = (): [string, string][] => [
+  ['@', t('qs6')],
   ['ext:pdf', t('qs1')],
   ['size:>10m', t('qs2')],
   ['dm:7d', t('qs3')],
@@ -3756,6 +4151,9 @@ export function AboutSection({ onSupport }: {
     state: 'idle',
   })
   const [installing, setInstalling] = useState(false)
+  /** 第 469 项 P3：关于页搜索速度测试 + 本机使用统计 */
+  const [bench, setBench] = useState<{ state: 'idle' | 'busy' | 'done' | 'err'; text?: string }>({ state: 'idle' })
+  const [metrics, setMetrics] = useState<{ name: string; calls: number; p50?: number; p95?: number; h24?: { calls: number; bad: number; bad_rate: number } }[]>([])
   /** 第 380 项：开源组件弹窗（许可清单 + 模型工件指纹） */
   const [ossOpen, setOssOpen] = useState(false)
   /** 一键升级的下载进度（-1 = 还没拿到第一拍）；后端异步下载，前端轮询 */
@@ -3765,6 +4163,15 @@ export function AboutSection({ onSupport }: {
     // 分区是按需挂载的（切到别的分区就卸载），所以这里不用再判 open
     getStats().then(setStats).catch(() => {})
     getPing().then(setPing).catch(() => {})
+    // 使用统计只读本机聚合数（调用次数/耗时），不含搜索词与路径
+    fetch('/api/metrics')
+      .then((r) => r.json())
+      .then((m) => {
+        const rows = Array.isArray(m?.features) ? m.features : []
+        rows.sort((a: { calls?: number }, b: { calls?: number }) => Number(b.calls || 0) - Number(a.calls || 0))
+        setMetrics(rows.slice(0, 6))
+      })
+      .catch(() => {})
     setUp({ state: 'idle' })
     return () => {
       if (dlTimer.current) window.clearInterval(dlTimer.current)
@@ -3825,6 +4232,31 @@ export function AboutSection({ onSupport }: {
       }
     }, 700)
     dlTimer.current = id
+  }
+
+  /* 第 469 项：搜索速度测试。固定查询跑 1 次预热 + 3 次计时，取中位数；
+     走的就是主界面同一条 /api/files 通道，测出来不是「假接口」的数字。 */
+  const doBench = async () => {
+    setBench({ state: 'busy', text: t('about_bench_running') })
+    const one = async () => {
+      const t0 = performance.now()
+      const r = await fetch('/api/files?q=e&s=rel')
+      const d = await r.json()
+      return { ms: performance.now() - t0, n: Array.isArray(d?.items) ? d.items.length : 0 }
+    }
+    try {
+      await one()
+      const runs = [await one(), await one(), await one()].sort((a, b) => a.ms - b.ms)
+      const med = runs[1]
+      setBench({
+        state: 'done',
+        text: t('about_bench_done')
+          .replace('{ms}', String(Math.round(med.ms)))
+          .replace('{n}', String(med.n)),
+      })
+    } catch {
+      setBench({ state: 'err', text: t('about_bench_fail') })
+    }
   }
 
   return (
@@ -3902,6 +4334,48 @@ export function AboutSection({ onSupport }: {
             <div className="pt-1 text-[11px] leading-4 text-sub">
               {dlPct >= 100 ? t('about_dl_hint') : t('about_downloading')}
             </div>
+          </div>
+        )}
+      </div>
+
+      {/* 第 469 项 P3：本机性能与使用统计。都只读本机数据，不上传。 */}
+      <div className="mt-3 border-t border-line pt-3">
+        <div className="mb-1.5 text-[12px] text-sub">{t('about_perf')}</div>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            onClick={doBench}
+            disabled={bench.state === 'busy'}
+            data-act="bench-search"
+            className="rounded-md border border-line px-2.5 py-1 text-[12px] hover:bg-card disabled:opacity-60"
+          >
+            {bench.state === 'busy' ? t('about_bench_running') : t('about_bench')}
+          </button>
+          <span className={`text-[12px] ${bench.state === 'err' ? 'text-red-500' : 'text-sub'}`}>
+            {bench.text || ''}
+          </span>
+        </div>
+        {metrics.length > 0 && (
+          <div className="mt-2 overflow-hidden rounded-md border border-line">
+            <div className="flex items-center justify-between bg-card px-2 py-1 text-[11px] text-sub">
+              <span>{t('about_usage')}</span>
+              <span className="tabular-nums">{t('about_usage_hint')}</span>
+            </div>
+            {metrics.map((m) => (
+              <div key={m.name} className="flex items-center gap-2 border-t border-line px-2 py-1 text-[11px]">
+                <span className="min-w-0 flex-1 truncate font-mono">{m.name}</span>
+                <span className="shrink-0 tabular-nums text-sub">
+                  {Number(m.calls || 0).toLocaleString()} {t('about_usage_calls')}
+                </span>
+                {m.p95 != null && (
+                  <span className="shrink-0 tabular-nums text-sub">p95 {Math.round(Number(m.p95))} ms</span>
+                )}
+                {m.h24 && m.h24.bad > 0 && (
+                  <span className="shrink-0 tabular-nums text-red-500">
+                    {m.h24.bad}/{m.h24.calls}
+                  </span>
+                )}
+              </div>
+            ))}
           </div>
         )}
       </div>
@@ -4907,7 +5381,7 @@ export function Preview({
           <button
             onClick={() => setZoom(true)}
             title={t('preview')}
-            className={`mb-1 grid ${expand ? 'max-h-[70vh]' : 'max-h-[420px]'} w-full cursor-zoom-in place-items-center overflow-hidden rounded-md bg-card`}
+            className={`mb-1 grid shrink-0 ${expand ? 'max-h-[70vh]' : 'max-h-[420px]'} w-full cursor-zoom-in place-items-center overflow-hidden rounded-md bg-card`}
           >
             {!thmbOk && (
               <div className="grid min-h-[200px] w-full place-items-center px-4 text-center text-[12px] text-sub">

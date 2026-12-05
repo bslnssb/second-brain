@@ -66,6 +66,10 @@ _I18N_SAME_OK = {'kind_audio', 'care_title',
                  'sub_pdf', 'sub_word', 'sub_excel', 'sub_ppt', 'sub_md',
                  'te_mymemory', 'te_youdao', 'te_baidu', 'te_iciba', 'te_deepseek', 'te_deepl',
                  'te_deepseek_hint', 'te_field_api_key', 'te_field_appid',
+                 'ai_client_doubao', 'ai_client_deepseek', 'ai_client_kimi', 'ai_client_workbuddy',
+                 # 文件类型名（PDF/Word/Excel/OCR…）本来就不翻译，与 test_i18n_langs 保持同一份
+                 'ft_ocr', 'ft_t_md', 'ft_t_pdf', 'ft_t_word', 'ft_t_ppt',
+                 'ft_t_excel', 'ft_t_html', 'ft_t_wps', 'ft_t_audio',
                  'row_h_sample_name', 'row_h_sample_snip'}
 
 
@@ -2082,7 +2086,7 @@ def check_folder_syntax():
     if "if syn['content']:" not in b:
         miss.append('主窗没给 content: 让位（会混进文件名结果）')
     # /api/files 的两处路由（关键词分支 + 无关键词分支）都要认 folder
-    routes = b.count("or syn['days'] or syn['folder']")
+    routes = b.count("or syn['folder']")
     if routes < 2:
         miss.append('主窗路由只有 %d 处认 folder（要 2 处）' % routes)
     rec('PASS' if not miss else 'FAIL', 'folder/ 语法真的生效',
@@ -2477,7 +2481,7 @@ def check_typing_search():
             "if not q and (syn_m['ext'] or syn_m['size'] != (None, None)",
             'lower(ext) IN (%s)',
             # 第 229 项四轮：全角冒号 + 空关键词浏览最近（文件/文档）
-            "for _pfx in ('ext', 'type', 'size', 'dm', 'content', 'c', '内容')",
+            "for _pfx in ('ext', 'type', 'size', 'dm', 'date', 'content', 'c', '内容')",
             "SELECT path, '' FROM meta")
     miss = [n for n in need if n not in b]
     rec('PASS' if not miss else 'FAIL', '限定文件夹搜索 + 两个开关',
@@ -2720,8 +2724,8 @@ def check_shell_app_entries():
         if b.index('if app_entries.is_shell_app_path(p):') > b.index('if _soft_dir_file(p, ext):'):
             bad.append('对账豁免位置排在文件系统规则之后')
     w = text(ROOT / 'app_window.py')
-    if w.count('app_entries.launch(p)') != 2 or 'import app_entries' not in w:
-        bad.append('原生桥两处启动未改 / 未导入')
+    if w.count('app_entries.launch(p)') != 3 or 'import app_entries' not in w:
+        bad.append('原生桥三处启动未改 / 未导入')
     if 'os.startfile(p)' in w:
         bad.append('原生桥仍直接 os.startfile（虚拟路径会被 realpath/exists 判死）')
     spec = text(ROOT.parent / '上传的干净版' / 'second-brain-app.spec')

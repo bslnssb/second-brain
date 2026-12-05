@@ -94,6 +94,39 @@ class SettingsWriteTest(unittest.TestCase):
         self.sp.write_text('{"welcome_seen": true, "theme": "da', encoding='utf-8')
         self.assertEqual(brain._settings_read(), {})
 
+    def test_corrupt_settings_rolls_back_last_good_backup(self):
+        """第 462 项：settings.json 坏了，自动回滚上一份有效配置。"""
+        ok, _ = brain._settings_update({'theme': 'dark', 'hotkey': True})
+        self.assertTrue(ok)
+        # 第二次成功写入前才会把上一份有效配置备份下来
+        brain._settings_update({'lang': 'en'})
+        self.assertTrue((self.dir / 'settings.json.bak').exists())
+        # 模拟写坏（半截 JSON）
+        self.sp.write_text('{"theme": "dark", "hotk', encoding='utf-8')
+        d = brain._settings_read()
+        self.assertEqual('dark', d.get('theme'))
+        self.assertIs(True, d.get('hotkey'))
+        self.assertEqual(len(list(self.dir.glob('settings.json.bad-*'))), 1)
+        # 回滚后 settings.json 本身恢复成可解析对象
+        self.assertIsInstance(json.loads(self.sp.read_text(encoding='utf-8')), dict)
+
+    def test_empty_settings_file_rolls_back_backup(self):
+        """空文件（写一半掉电）也不能把用户设置清空。"""
+        brain._settings_update({'lang': 'en'})
+        brain._settings_update({'theme': 'dark'})
+        self.sp.write_text('', encoding='utf-8')
+        self.assertEqual('en', brain._settings_read().get('lang'))
+
+    def test_bad_settings_never_overwrites_good_backup(self):
+        """坏文件不能把好备份覆盖掉，否则回滚就失效了。"""
+        brain._settings_update({'theme': 'dark'})
+        brain._settings_update({'lang': 'en'})
+        bak = self.dir / 'settings.json.bak'
+        good = bak.read_text(encoding='utf-8')
+        self.sp.write_text('[]', encoding='utf-8')
+        brain._settings_read()
+        self.assertEqual(good, bak.read_text(encoding='utf-8'))
+
     def test_first_run_terminal_states(self):
         """error / empty 要重试，用户主动 skip 或已建好 auto 才是终态。"""
         with mock.patch.object(brain, 'init_db', return_value=_EmptyDb()):

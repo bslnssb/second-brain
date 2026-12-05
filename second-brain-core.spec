@@ -38,7 +38,8 @@ hiddenimports += ['pypdf', 'scan_docs', 'selftest', 'hotkey', 'tray', 'pypinyin'
                   'license_core', 'libsets', 'pro', 'pro.pro_api', 'pro.ocr_batch', 'pro.xlsx_writer',
                   'error_report', 'settings_backup',  # 错误日志 / 设置备份
                   'pythoncom', 'win32com.client',
-                  'win32gui', 'win32api', 'win32con', 'win32process', 'win32file']
+                  'win32gui', 'win32api', 'win32con', 'win32process', 'win32file',
+                  'socks', 'sockshandler']   # 第 472 项：SOCKS5 代理（PySocks，函数内 import）
 
 # 不打包 OCR 链路，同时挡掉 PyInstaller 顺着本机环境误收的重型包
 EXCLUDES = [

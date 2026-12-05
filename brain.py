@@ -36,6 +36,8 @@ import base64
 
 import csv
 
+import concurrent.futures
+
 import ctypes
 
 import datetime
@@ -89,6 +91,8 @@ _atexit.register(doc_render.shutdown_apps)
 # 第 243 项：音频时长探测（纯标准库，不依赖 mutagen/ffmpeg）。
 import audio_probe
 
+import data_sources
+
 # 第 246 项：商店/MSIX 应用的显示名在虚拟 shell:AppsFolder 里，磁盘遍历永远看不到。
 import app_entries
 
@@ -122,7 +126,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.58'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.74'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
@@ -2018,6 +2022,92 @@ PROG = {'state': 'idle', 'phase': '', 'done': 0, 'total': 0, 'ok': 0, 'fail': 0,
         'msg': '', 'err': '', 'k': '', 'a': {}}
 
 
+# ── 第 443 项：索引的「暂停 / 全速」总闸 ──────────────────────────────────
+# 托盘右键照 Gety 摆三行：状态、暂停/继续、全速跑完剩余。
+# 默认状态不变（后台慢慢补），全速只是临时把限速摘掉，跑完用户自己恢复。
+IDXMODE = {'pause': False, 'fast': False}
+
+
+def idx_fast():
+    return bool(IDXMODE.get('fast'))
+
+
+def idx_gate():
+    """暂停闸：扫描、抽正文、OCR 每步前调用，暂停期间原地等（可被托盘随时解开）。"""
+    while IDXMODE.get('pause'):
+        time.sleep(0.3)
+
+
+def set_idx_pause(on):
+    IDXMODE['pause'] = bool(on)
+    # 暂停 = 不再抢磁盘，顺手把「全速」摘掉，避免解除暂停后突然飙起来
+    if IDXMODE['pause']:
+        IDXMODE['fast'] = False
+    return IDXMODE['pause']
+
+
+def set_idx_fast(on):
+    IDXMODE['fast'] = bool(on)
+    if IDXMODE['fast']:
+        IDXMODE['pause'] = False
+    return IDXMODE['fast']
+
+
+_IDX_PEND = {'t': 0.0, 'n': 0}
+
+
+def idx_pending_count():
+    """还欠多少篇正文/OCR（用户点「全速」前最想知道的就是这个数）。
+
+    只算当前开着的类型：图片 OCR 关着时，2.6 万张图不算欠账，免得菜单一直喊
+    「还剩 2 万篇」而全速跑起来什么也不做。结果缓存 60 秒，右键不卡。"""
+    now = time.time()
+    if now - _IDX_PEND['t'] < 60:
+        return int(_IDX_PEND['n'])
+    n = 0
+    try:
+        off = set(_body_off_exts())
+        exts = tuple(e for e in BODY_EXTS if e not in off)
+        # 只算「正文范围」里的：文件名索引是全盘，正文只覆盖 scope 里选的文件夹，
+        # 把全盘 .txt 都算成欠账会让菜单一直喊 3 万多篇（实测没意义）。
+        try:
+            _sc = json.loads(Path(SCOPE_FILE).read_text(encoding='utf-8'))
+            inc = tuple(os.path.normcase(os.path.normpath(x))
+                        for x in (_sc.get('include_dirs') or []))
+        except Exception:
+            inc = ()
+        if exts and inc:
+            q = ('SELECT f.path FROM files f '
+                 'LEFT JOIN meta m ON m.path=f.path '
+                 'LEFT JOIN doc_rec d ON d.path=f.path '
+                 'WHERE m.path IS NULL AND d.path IS NULL AND f.ext IN (%s)'
+                 % ','.join('?' * len(exts)))
+            segs = _BODY_SKIP_SEGS_NC
+            with ro_db('idx:pending') as rc:
+                for (pp,) in rc.execute(q, exts):
+                    k = os.path.normcase(os.path.normpath(pp))
+                    if not any(k.startswith(d) for d in inc):
+                        continue
+                    if any(s in k for s in segs):
+                        continue
+                    n += 1
+    except Exception:
+        return int(_IDX_PEND['n'])
+    _IDX_PEND['t'], _IDX_PEND['n'] = now, n
+    return n
+
+
+def idx_status():
+    """托盘菜单用的状态。pending 走 60 秒缓存，右键多少次都不卡。"""
+    return {'pause': bool(IDXMODE.get('pause')),
+            'fast': bool(IDXMODE.get('fast')),
+            'state': str(PROG.get('state') or 'idle'),
+            'pct': int(PROG.get('pct') or 0),
+            'body': int(_BODYSTAT.get('pending') or 0) if '_BODYSTAT' in globals() else 0,
+            'pending': idx_pending_count(),
+            'firstrun': str(FIRST_RUN.get('state') or 'idle')}
+
+
 
 def _prog(**kw):
 
@@ -3115,14 +3205,198 @@ def _is_reparse_dir(path):
 
 # 只收这些类型，别把视频/图片也丢去解析。ALL_FILES 是全类型（文件名层用），两者故意不同。
 
+# 第 440 项：能 OCR 的图片格式（ICO/HEIC/PSD 不走：PIL 读不利索，也基本不是文档截图）
+IMG_OCR_EXTS = frozenset(('.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.tif', '.tiff'))
+
 BODY_EXTS = frozenset(('.pdf', '.docx', '.doc', '.pptx', '.ppt',
 
                        '.xls', '.xlsx', '.xlsm', '.csv',
 
                        '.txt', '.md', '.rtf', '.html', '.htm', '.epub',
 
-                       '.wps', '.et', '.dps'))
+                       '.wps', '.et', '.dps')) | IMG_OCR_EXTS
 
+# ── 第 435 项：设置 →「文件类型」表（照 Gety 的「本地文件 → 文件类型」）────────
+# 一行一类：收录（进不进文件名索引）/ 正文（抽不抽正文）/ OCR（扫描件要不要兜底）。
+# 「正文」「OCR」只在真支持的类型上给开关，避免做出一个不生效的假开关：
+# 正文支持集 = BODY_EXTS；OCR 目前只有 PDF（扫描版 PDF 在抽正文时会自动兜底）。
+FILE_TYPES = (
+    {'id': 'text', 'exts': ('.txt', '.log')},
+    {'id': 'md', 'exts': ('.md', '.markdown')},
+    {'id': 'pdf', 'exts': ('.pdf',)},
+    {'id': 'word', 'exts': ('.doc', '.docx', '.rtf')},
+    {'id': 'ppt', 'exts': ('.ppt', '.pptx')},
+    {'id': 'excel', 'exts': ('.xls', '.xlsx', '.xlsm', '.csv')},
+    {'id': 'html', 'exts': ('.html', '.htm')},
+    {'id': 'wps', 'exts': ('.wps', '.et', '.dps')},
+    {'id': 'epub', 'exts': ('.epub', '.mobi')},
+    {'id': 'image', 'exts': ('.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp',
+                             '.tif', '.tiff', '.ico', '.heic', '.psd')},
+    {'id': 'video', 'exts': ('.mp4', '.mkv', '.avi', '.mov', '.flv', '.wmv',
+                             '.webm', '.m4v', '.mpg', '.mpeg')},
+    {'id': 'audio', 'exts': ('.mp3', '.aac', '.flac', '.wav', '.ogg', '.m4a', '.wma')},
+    {'id': 'archive', 'exts': ('.zip', '.rar', '.7z', '.tar', '.gz', '.bz2', '.xz', '.iso')},
+    {'id': 'code', 'exts': ('.py', '.js', '.ts', '.tsx', '.jsx', '.cpp', '.c', '.h',
+                            '.hpp', '.cs', '.java', '.go', '.rs', '.rb', '.php', '.swift',
+                            '.kt', '.json', '.xml', '.yaml', '.yml', '.toml', '.ini',
+                            '.cfg', '.conf')},
+    {'id': 'app', 'exts': ('.exe', '.lnk', '.bat', '.cmd', '.ps1', '.appref-ms',
+                          '.msi', '.scr')},
+)
+
+FILE_TYPE_IDS = tuple(g['id'] for g in FILE_TYPES)
+
+FILE_TYPE_BY_EXT = {e: g['id'] for g in FILE_TYPES for e in g['exts']}
+
+# body/ocr 的默认值：正文看 BODY_EXTS，OCR 只有 PDF
+FILE_TYPE_DEFAULTS = {
+    g['id']: {
+        'on': True,
+        # 图片没有文字层：默认不给「正文」，只给 OCR（默认也关）
+        'body': g['id'] != 'image' and any(e in BODY_EXTS for e in g['exts']),
+        # PDF 的 OCR 默认开（扫描件兜底）；图片默认关，用户自己开才有（第 440 项）
+        'ocr': g['id'] == 'pdf',
+    }
+    for g in FILE_TYPES
+}
+
+_FT_CACHE = {'key': None, 'cfg': None}
+
+
+def _file_types_cfg():
+    """settings.json 的 file_types 合并进默认值。按 mtime 缓存：
+    正文索引每篇都要查一次，不能每次都读盘。坏值一律回落到默认。"""
+    try:
+        sp = _settings_path()
+        key = sp.stat().st_mtime if sp.exists() else 0
+    except OSError:
+        key = 0
+    if _FT_CACHE['key'] == key and _FT_CACHE['cfg'] is not None:
+        return _FT_CACHE['cfg']
+    raw = (_settings_read() or {}).get('file_types')
+    cfg = {k: dict(v) for k, v in FILE_TYPE_DEFAULTS.items()}
+    if isinstance(raw, dict):
+        for k, v in raw.items():
+            if k in cfg and isinstance(v, dict):
+                for f in ('on', 'body', 'ocr'):
+                    if isinstance(v.get(f), bool):
+                        cfg[k][f] = v[f]
+    _FT_CACHE.update(key=key, cfg=cfg)
+    return cfg
+
+
+def _type_off_exts(field='on'):
+    """这一类被关掉时，它的所有扩展名。扫描/抽正文各算一次，不在循环里查配置。"""
+    cfg = _file_types_cfg()
+    return frozenset(e for e, tid in FILE_TYPE_BY_EXT.items() if not cfg[tid][field])
+
+
+def _type_allows(field, ext):
+    tid = FILE_TYPE_BY_EXT.get((ext or '').lower())
+    if not tid:
+        return True          # 不在表里的类型不受这张表管
+    return bool(_file_types_cfg()[tid][field])
+
+
+def _body_wanted(ext):
+    """这一类要不要抽正文：正文开关开着，或者图片这种没文字层的类型把 OCR 打开了。"""
+    ext = (ext or '').lower()
+    if _type_allows('body', ext):
+        return True
+    return ext in IMG_OCR_EXTS and _type_allows('ocr', ext)
+
+
+def _body_off_exts():
+    """抽正文的收口（第 440 项）：正文关、且不是「图片 + OCR 开」的扩展名。"""
+    return frozenset(e for e, tid in FILE_TYPE_BY_EXT.items() if not _body_wanted(e))
+
+
+def _file_types_payload():
+    """设置页「文件类型」表：每类的开关 + 库里已有多少条。
+    计数只查 files.ext（有索引），全库一次 GROUP BY，不扫正文表。"""
+    cfg = _file_types_cfg()
+    counts = {}
+    try:
+        con = sqlite3.connect(DB, check_same_thread=False)
+        try:
+            for e, n in con.execute(
+                    'SELECT lower(ext) e, COUNT(*) n FROM files GROUP BY 1'):
+                counts[e or ''] = int(n)
+        finally:
+            con.close()
+    except Exception:
+        counts = {}
+    groups = []
+    for g in FILE_TYPES:
+        c = cfg[g['id']]
+        groups.append({
+            'id': g['id'],
+            'exts': list(g['exts']),
+            'count': sum(counts.get(e, 0) for e in g['exts']),
+            'on': c['on'], 'body': c['body'], 'ocr': c['ocr'],
+            # 图片没有文字层，「正文」对它没意义 → 只给 OCR 开关（第 440 项）
+            'body_ok': g['id'] != 'image' and any(e in BODY_EXTS for e in g['exts']),
+            'ocr_ok': g['id'] in ('pdf', 'image'),
+        })
+    return {'ok': True, 'groups': groups, 'total': sum(counts.values())}
+
+
+
+def purge_type_exts(type_id):
+    """第 438 项：只把「这一类」已经入库的条目删掉（关掉类型后的即时清理）。
+
+    用户关掉一类文件后，旧条目要等下一次更新才消失，中间这段时间搜出来全是
+    点开就报错的僵尸条目。这里按扩展名收口，只动 files / docs / doc_rec /
+    bigram / meta 五张表，分批删、每批提交，不占写锁太久。
+
+    两个拒绝条件：
+    - 这类还开着：删了下次更新又长回来，白删；
+    - 库还是 v1 老结构（没有 doc_rec）：正文表是 contentless，没法按 ext 反查，
+      让用户先跑「整理索引库」。
+    """
+    grp = next((g for g in FILE_TYPES if g['id'] == type_id), None)
+    if not grp:
+        return {'ok': False, 'err': '没有这个类型'}
+    if _file_types_cfg()[type_id]['on']:
+        return {'ok': False, 'err': '这类还开着，先取消勾选再清理'}
+    exts = [e.lower() for e in grp['exts']]
+    ph = ','.join('?' * len(exts))
+
+    def chunks(seq, n=400):
+        for i in range(0, len(seq), n):
+            yield seq[i:i + n]
+
+    removed = docs = 0
+    with con_lock:
+        con = conn()
+        if doc_mode(con) != 'v2':
+            return {'ok': False, 'err': '索引库还是旧结构，先执行「整理索引库」再清理'}
+        paths = [r[0] for r in con.execute(
+            'SELECT path FROM files WHERE lower(ext) IN (%s)' % ph, exts)]
+        rids = [r[0] for r in con.execute(
+            'SELECT id FROM doc_rec WHERE lower(ext) IN (%s)' % ph, exts)]
+        for part in chunks(rids):
+            q = ','.join('?' * len(part))
+            con.execute('DELETE FROM bigram WHERE rid IN (%s)' % q, part)
+            con.execute('DELETE FROM docs WHERE rowid IN (%s)' % q, part)
+            con.execute('DELETE FROM doc_rec WHERE id IN (%s)' % q, part)
+            con.commit()
+        for part in chunks(paths):
+            q = ','.join('?' * len(part))
+            con.execute('DELETE FROM meta WHERE path IN (%s)' % q, part)
+            con.execute('DELETE FROM files WHERE path IN (%s)' % q, part)
+            con.commit()
+        removed, docs = len(paths), len(rids)
+
+    # 搜索缓存里还留着这些条目，不清掉就要等到 TTL 才看不见
+    try:
+        with MINI_LOCK:
+            MINI_CACHE.clear()
+    except Exception:
+        pass
+    _SUB_CACHE['t'] = 0.0
+    print('[i] 清理类型 %s：文件 %d 条、正文 %d 篇' % (type_id, removed, docs), flush=True)
+    return {'ok': True, 'removed': removed, 'docs': docs, 'exts': list(grp['exts'])}
 
 
 
@@ -3497,6 +3771,10 @@ def build_files_index(targets=None):
 
               msg='建立全盘文件名索引', k='m_names')
 
+        # 第 435 项：设置里「收录」关掉的类型，这一轮直接不收。
+        # files_new 整表换名，所以下次扫描后旧条目也会一起消失。
+        _off_names = _type_off_exts('on')
+
         con = sqlite3.connect(DB, check_same_thread=False)
 
         con.execute('PRAGMA journal_mode=WAL')
@@ -3665,6 +3943,11 @@ def build_files_index(targets=None):
                     # 只收用户会搜的文件类型，游戏引擎原始资源（.dds/.uasset/.tga…）直接跳过
 
                     if ext not in NAMES_EXTS:
+
+                        continue
+
+                    # 第 435 项：设置里关掉的类型（「收录」复选框）不进这一轮索引
+                    if ext in _off_names:
 
                         continue
 
@@ -4438,6 +4721,8 @@ def _bodyq_offer(add_f, gone):
 
     """文件名层落库后，把其中的文档挑出来排进正文重索引队列（_watch_apply 专用）。"""
 
+    _body_off = _body_off_exts()
+
     with _BODYQ_LOCK:
 
         for row in add_f:
@@ -4447,6 +4732,11 @@ def _bodyq_offer(add_f, gone):
             k = os.path.normcase(p)
 
             if os.path.splitext(p)[1].lower() not in BODY_EXTS:
+
+                continue
+
+            # 第 435 项：这一类的「正文」被关掉时，新文件也不排进正文队列
+            if os.path.splitext(p)[1].lower() in _body_off:
 
                 continue
 
@@ -4660,7 +4950,9 @@ def _body_worker():
 
             return
 
-        time.sleep(_BODYQ_INTERVAL)
+        # 第 443 项：全速时不排队等 30 秒；暂停时在这儿挂着
+        idx_gate()
+        time.sleep(0.5 if idx_fast() else _BODYQ_INTERVAL)
 
         if _job_busy():
 
@@ -4668,7 +4960,7 @@ def _body_worker():
 
         with _BODYQ_LOCK:
 
-            keys = list(_BODYQ)[:_BODYQ_BATCH]
+            keys = list(_BODYQ)[:_BODYQ_BATCH * (4 if idx_fast() else 1)]
 
             items = [_BODYQ.pop(k) for k in keys]
 
@@ -4990,6 +5282,60 @@ def ocr_pdf(path: Path, budget=OCR_BUDGET, pages=OCR_PAGES, on_page=None):
 
         return None
 
+
+
+# ── 第 440 项：图片 OCR（默认关，用户自己开）──────────────────────────────
+# 本机 2.6 万张图，全量 OCR 是几十万次识别。三道刹车：
+#   1) 两张图之间至少隔 IMG_OCR_GAP 秒 —— 后台慢慢补，前台不跟着掉帧；
+#   2) 长边压到 IMG_OCR_MAX_PX 再识别（原图动辄 4000px，识别时间翻几倍）；
+#   3) OCR 引擎本身已限 2 线程（第 399 项），不会把 8 核吃满。
+IMG_OCR_MAX_PX = 1600
+IMG_OCR_GAP = 1.5
+IMG_OCR_MAX_BYTES = 60 * 1024 * 1024
+
+_IMGOCR_LOCK = threading.Lock()
+_IMGOCR_LAST = [0.0]
+
+
+def ocr_image(path: Path):
+    """单张图片 OCR，失败/没字返回 None。"""
+    idx_gate()                      # 第 443 项：暂停时停在识别前，不再往下排
+    try:
+        if path.stat().st_size > IMG_OCR_MAX_BYTES:
+            return None
+    except OSError:
+        return None
+
+    with _IMGOCR_LOCK:
+        # 第 443 项：全速模式不再两张之间干等，连续识别
+        wait = (0.0 if idx_fast() else IMG_OCR_GAP) - (time.time() - _IMGOCR_LAST[0])
+        if wait > 0:
+            time.sleep(wait)
+        _IMGOCR_LAST[0] = time.time()
+
+    try:
+        if not idx_fast():
+            preview_ocr_yield()      # 用户在预览时先让路；全速时不让
+        import io
+
+        from PIL import Image, ImageOps
+
+        with Image.open(path) as im:
+            im = ImageOps.exif_transpose(im)
+            if im.mode not in ('RGB', 'L'):
+                im = im.convert('RGB')
+            im.thumbnail((IMG_OCR_MAX_PX, IMG_OCR_MAX_PX))
+            buf = io.BytesIO()
+            im.save(buf, 'PNG')
+            data = buf.getvalue()
+        if len(data) > IMG_OCR_MAX_BYTES:
+            return None
+        res, _ = _get_ocr()(data)
+        if not res:
+            return None
+        return '\n'.join(line[1] for line in res).strip() or None
+    except Exception:
+        return None
 
 
 class _HTML(HTMLParser):
@@ -5812,6 +6158,12 @@ def extract_text(path: Path):
 
         pass
 
+    # 第 435/440 项：这一类的正文关了 → 不抽正文（文件名照样能搜到）。
+    # 图片没有文字层，OCR 打开时也算「要正文」。
+    if not _body_wanted(path.suffix):
+
+        return None
+
     return _clean_text(_extract_text_impl(path))
 
 
@@ -5822,6 +6174,13 @@ def extract_text(path: Path):
 def _extract_text_impl(path: Path):
 
     ext = path.suffix.lower()
+
+    if ext in IMG_OCR_EXTS:
+        # 第 440 项：图片默认不 OCR；设置里把「图片 → OCR」打开才读字。
+        # 只有 OCR 开关算数（这类没有文字层，正文开关对它没意义）。
+        if not _type_allows('ocr', ext):
+            return None
+        return ocr_image(path)
 
     if ext == '.rtf':
 
@@ -5876,8 +6235,8 @@ def _extract_text_impl(path: Path):
         if not (text and len(text.strip()) >= 100):
 
             # 提不出字或几乎没字 → 纯扫描件，OCR 兜底；OCR 成功则与已有文字合并
-
-            ocr_t = ocr_pdf(path)
+            # 第 435 项：设置里把 PDF 的 OCR 关掉时，不做兜底（只留文字层）
+            ocr_t = ocr_pdf(path) if _type_allows('ocr', ext) else None
 
             if ocr_t:
 
@@ -7359,7 +7718,8 @@ def index(scope_path):
 
     rids = {os.path.normcase(p_): r for p_, r in (_doc_rids(con) or {}).items()}
 
-
+    # 第 435 项：「正文」关掉的类型，本轮不抽正文（文件名仍然可搜）
+    _body_off = _body_off_exts()
 
     def _needs(p, pl, dry=False):
 
@@ -7370,6 +7730,10 @@ def index(scope_path):
         dry=True 时只判断不写库（用于预算 todo，避免预计算把待办偷偷改掉、进度永远到不了 100%）"""
 
         pl = os.path.normcase(os.path.normpath(pl))
+
+        if os.path.splitext(p)[1].lower() in _body_off:
+
+            return False
 
         if not any(pl.startswith(d) for d in include) or any(x in pl for x in exclude):
 
@@ -7459,6 +7823,9 @@ def index(scope_path):
     threading.Thread(target=_watchdog, daemon=True).start()
 
     for p, _sz in rows:
+
+        # 第 443 项：托盘「暂停索引」在这里生效（每篇一次，暂停期间不往下走）
+        idx_gate()
 
         if _is_self_noise(p):            # 程序自己的库/清单/打包产物/临时文件，别收进正文索引
 
@@ -7674,7 +8041,19 @@ SNIP_OPEN, SNIP_CLOSE = '\x01', '\x02'   # snippet 高亮标记用不可见控�
 
 def _fts_tokens(q):
 
-    return [t for t in re.split(r'\s+', str(q).strip()) if t]
+    """切词：双引号里的空格不切，整段保留成一个短语 token。"""
+
+    out = []
+
+    for m in re.finditer(r'"([^"]*)"|([^\s\u3000]+)', str(q or '')):
+
+        t = (m.group(1) if m.group(1) is not None else m.group(2) or '').strip()
+
+        if t:
+
+            out.append(t)
+
+    return out
 
 
 
@@ -8283,35 +8662,71 @@ def recent_rows(con, limit=6):
 
     Listary V7 起打开启动器就是这一屏，一个字都不用打。"""
 
+    want = max(1, int(limit))
+
+    out, seen = [], set()
+
+    exckw = _scope_excludes()
+
     try:
 
-        rows = con.execute('SELECT path,name,isdir FROM recent '
+        # 第 462 项：分页扫、边扫边过滤，避免排除目录占满前 N 条时
+        # 「最近」变少甚至变空；最多扫 2 万条，防止异常大表拖慢空状态。
+        off = 0
 
-                           'ORDER BY last DESC LIMIT ?', (limit,)).fetchall()
+        while len(out) < want and off < 20000:
+
+            page = con.execute('SELECT path,name,isdir FROM recent '
+
+                               'ORDER BY last DESC LIMIT 200 OFFSET ?', (off,)).fetchall()
+
+            if not page:
+
+                break
+
+            off += len(page)
+
+            for path, name, isdir in page:
+
+                key = os.path.normcase(path)
+
+                exists = False
+
+                try:
+
+                    exists = bool(os.path.exists(path))
+
+                except Exception:
+
+                    exists = False
+
+                # 被排除的目录不该出现在「最近打开」里。盘离线时保留并标 off，
+                # 真删掉的（盘还在、文件没了）才过滤。
+                if (key in seen or _excluded(path, exckw)
+
+                        or (not exists and not _path_offline(path))):
+
+                    continue
+
+                seen.add(key)
+
+                out.append({'n': name or os.path.basename(path.rstrip('\\/')) or path,
+
+                            'p': path, 'd': os.path.dirname(path.rstrip('\\/')),
+
+                            't': 'dir' if isdir else 'file',
+
+                            'off': (not exists),
+
+                            'e': '' if isdir else os.path.splitext(path)[1].lower()})
+
+                if len(out) >= want:
+
+                    break
 
     except sqlite3.Error:
 
         return []
-
-    out, seen = [], set()
-
-    for path, name, isdir in rows:
-
-        key = os.path.normcase(path)
-
-        if key in seen or not os.path.exists(path):   # 删掉的、挪走的就别占位置了
-
-            continue
-
-        seen.add(key)
-
-        out.append({'n': name or os.path.basename(path.rstrip('\\/')) or path,
-
-                    'p': path, 'd': os.path.dirname(path.rstrip('\\/')),
-
-                    't': 'dir' if isdir else 'file',
-
-                    'e': '' if isdir else os.path.splitext(path)[1].lower()})
 
     return out
 
@@ -8532,7 +8947,7 @@ _FACETS_CACHE = {}
 _FACETS_TTL = 30.0
 
 
-def facets(con, syn=None, folder_limit=6, max_folders=400):
+def facets(con, syn=None, folder_limit=6, max_folders=400, days=0):
 
     """左栏计数：当前关键词下每个大类 / 文档子类型 / 顶层文件夹各有多少条。
 
@@ -8563,6 +8978,17 @@ def facets(con, syn=None, folder_limit=6, max_folders=400):
 
             args += want
 
+    # 第 471 项 P3：分类计数跟随左栏「今天 / 7 天 / 30 天 / 一年」。
+    # 前端 days=1 指今天 00:00 起（和结果列表的日历天口径一致），不是滚动 24h。
+    try:
+        days = int(days or 0)
+    except Exception:
+        days = 0
+    if days > 0:
+        _mid = datetime.datetime.now().replace(hour=0, minute=0, second=0, microsecond=0)
+        where.append('mtime>=?')
+        args.append(_mid.timestamp() - (days - 1) * 86400.0)
+
     w = (' WHERE ' + ' AND '.join(where)) if where else ''
 
     out = {'ok': True, 'total': 0, 'kinds': [], 'subs': [], 'folders': []}
@@ -8570,7 +8996,7 @@ def facets(con, syn=None, folder_limit=6, max_folders=400):
     # 第 326 项：30 秒缓存。空关键词那一路是一次 6.8 万行全表扫 + 8762 组 GROUP BY，
     # 冷缓存实测 2.2 秒（表页散在 2.2GB 文件里，每次都是随机读）。
     # 用户每打一个字都会请求一次 facets，没有缓存就是「字打完了数字才跟上」。
-    ck = (tuple(toks), tuple(want))
+    ck = (tuple(toks), tuple(want), int(days or 0))
 
     now = time.time()
 
@@ -10368,6 +10794,91 @@ def _scope_items(scope, q, limit=9):
     out.sort(key=lambda x: (x.get('r', 1), x.get('t') != 'dir', -(x.get('m') or 0)))
     return out[:limit]
 
+_KO_JAMO = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ'
+# 韩文兼容字母 →  syllables 的初声索引（가=0, 까=1 … 하=18）
+_KO_LEAD = {'ㄱ': 0, 'ㄲ': 1, 'ㄴ': 2, 'ㄷ': 3, 'ㄸ': 4, 'ㄹ': 5, 'ㅁ': 6,
+            'ㅂ': 7, 'ㅃ': 8, 'ㅅ': 9, 'ㅆ': 10, 'ㅇ': 11, 'ㅈ': 12, 'ㅉ': 13,
+            'ㅊ': 14, 'ㅋ': 15, 'ㅌ': 16, 'ㅍ': 17, 'ㅎ': 18}
+_KO_LEAD_CH = 'ㄱㄲㄴㄷㄸㄹㅁㅂㅃㅅㅆㅇㅈㅉㅊㅋㅌㅍㅎ'
+
+
+def _ko_initials(name):
+    """韩文名 → 初声串（호랑이 → ㅎㄹㅇ）；非韩文字符原样小写保留。"""
+    out = []
+    for ch in str(name or ''):
+        o = ord(ch)
+        if 0xAC00 <= o <= 0xD7A3:
+            out.append(_KO_LEAD_CH[(o - 0xAC00) // 588])
+        else:
+            out.append(ch.lower())
+    return ''.join(out)
+
+
+def _ko_tokens(toks):
+    """只挑出含韩文兼容字母的词；普通关键词仍走原路径。"""
+    return [t for t in (toks or []) if any(ch in _KO_JAMO for ch in str(t))]
+
+
+def _ko_initial_rows(con, toks, limit, pf_sql='', pf_args=()):
+    """第 470 项 P3：韩语首辅音搜索（Listary v7.1.0.43 同款）。
+
+    只在查询里出现 ㄱ~ㅎ 兼容字母时才扫，且先用 GLOB 把候选压到几百条韩文名，
+    再在 Python 里算初声串做包含匹配 —— 全库 10 万条也只多几毫秒。
+    """
+    kt = _ko_tokens(toks)
+    if not kt:
+        return []
+    try:
+        rows = con.execute(
+            "SELECT path, ext, descr, mtime, size FROM files "
+            "WHERE name GLOB '*[가-힣]*'" + (pf_sql or '') + ' LIMIT 8000',
+            tuple(pf_args or ())).fetchall()
+    except sqlite3.Error:
+        return []
+    out, seen = [], set()
+    for path, ext, dsc, mt, sz in rows:
+        name = os.path.basename(str(path).rstrip('\\/')) or str(path)
+        ini = _ko_initials(name)
+        if not all(t in ini for t in kt):
+            continue
+        key = os.path.normcase(str(path))
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append((path, ext, dsc, mt, sz))
+        if len(out) >= max(1, int(limit)):
+            break
+    return out
+
+
+def _ko_initial_meta_paths(con, toks, limit, ext='', path_filter=''):
+    """search_rows 的韩语首辅音补充路：只在 meta（成功入库文档）里找。"""
+    kt = _ko_tokens(toks)
+    if not kt:
+        return []
+    try:
+        rows = con.execute(
+            "SELECT path FROM meta WHERE reason IS NULL AND path GLOB '*[가-힣]*' LIMIT 8000").fetchall()
+    except sqlite3.Error:
+        return []
+    e = str(ext or '').strip().lower().lstrip('.')
+    pf = str(path_filter or '').lower()
+    out = []
+    for (p,) in rows:
+        name = os.path.basename(str(p).rstrip('\\/')) or str(p)
+        ini = _ko_initials(name)
+        if not all(t in ini for t in kt):
+            continue
+        if e and not str(p).lower().endswith('.' + e):
+            continue
+        if pf and pf not in str(p).lower():
+            continue
+        out.append(p)
+        if len(out) >= max(1, int(limit)):
+            break
+    return out
+
+
 def mini_search(con, q, limit=9, deep=False, body=False, content_only=False, force_body=False, pf=None):
 
     """返回 {'items': [...], 'deep': bool, 'ms': int}。
@@ -10385,6 +10896,8 @@ def mini_search(con, q, limit=9, deep=False, body=False, content_only=False, for
 
     q = (q or '').strip().lower()
 
+    q_body = q                     # 保留引号：正文 FTS 需要严格短语
+
     if not q:
 
         return {'items': [], 'deep': deep, 'ms': 0, 'n': 0}
@@ -10401,6 +10914,10 @@ def mini_search(con, q, limit=9, deep=False, body=False, content_only=False, for
     # 名字这一路却一直把整串当短语（instr(name,'子公司 2025 营收')），
     # 于是「子公司 2025 营收」名字命中一条都没有，用户看到的就是「搜不到」。
     _toks = _fts_tokens(q)
+
+    # 第 462 项 P2：用户写 "hello world" 是严格短语。SQL 里不能带引号，
+    # 但多词仍用 _toks 做 AND；单短语时 instr(name, 'hello world') 就是严格匹配。
+    q = ' '.join(_toks) if _toks else q
 
     _multi = len(_toks) > 1
 
@@ -10437,7 +10954,14 @@ def mini_search(con, q, limit=9, deep=False, body=False, content_only=False, for
 
         hits = []
 
-        for it in _body_hits(con, q, limit):
+        for it in _body_hits(con, q_body, limit):
+
+            if not os.path.exists(it['p']):
+                if _path_offline(it['p']):
+                    it['off'] = True
+                else:
+                    _mark_gone(it['p'])
+                    continue
 
             hits.append(it)
 
@@ -10687,6 +11211,16 @@ def mini_search(con, q, limit=9, deep=False, body=False, content_only=False, for
     except sqlite3.Error:
 
         drows = []
+
+    # 第 470 项：韩语首辅音（ㄱㅅ → 김성…）。只对含韩文的查询生效，
+    # 候选先用 GLOB 压到韩文名，避免给每条普通搜索加全表扫。
+    try:
+
+        frows = list(frows) + _ko_initial_rows(con, _toks, limit * 4, _pf_sql, _pf_args)
+
+    except Exception:
+
+        pass
 
     for path, ext, dsc, mt, sz in frows:
 
@@ -11012,6 +11546,26 @@ def mini_search(con, q, limit=9, deep=False, body=False, content_only=False, for
 
                 break
 
+        elif p and _path_offline(p):
+
+            # 第 462 项 P2：盘离线（移动硬盘没插 / NAS 没挂载）不踢结果、
+            # 也不 _mark_gone；带 off 标记交给前端显示「离线」。
+            k = it['n'].lower()
+
+            if name_cnt.get(k, 0) >= 2:
+
+                continue
+
+            name_cnt[k] = name_cnt.get(k, 0) + 1
+
+            it['off'] = True
+
+            checked.append(it)
+
+            if len(checked) >= limit + 3:
+
+                break
+
         else:
 
             gone.append(p)
@@ -11054,7 +11608,7 @@ def mini_search(con, q, limit=9, deep=False, body=False, content_only=False, for
 
             bhits = []
 
-            for it in _body_hits(con, q, slack + 3):
+            for it in _body_hits(con, q_body, slack + 3):
 
                 _np = os.path.normcase(it['p'])
 
@@ -11066,9 +11620,15 @@ def mini_search(con, q, limit=9, deep=False, body=False, content_only=False, for
 
                 if not os.path.exists(it['p']):
 
-                    _mark_gone(it['p'])
+                    if _path_offline(it['p']):
 
-                    continue
+                        it['off'] = True
+
+                    else:
+
+                        _mark_gone(it['p'])
+
+                        continue
 
                 seen.add(_np)
 
@@ -11155,12 +11715,13 @@ def parse_qsyn(q):
     # 不这么做的话，`ext:` 会以「空值语法前缀」身份落回关键词，
     # 变成一个永远匹配不到的字符串，用户看到的就是「关键词 ext:pdf 搜不到东西」。
     # 只动这几个已知前缀，文件名里正常的冒号（`报告：终稿.docx`）不受影响。
-    raw = re.sub(r'(?i)(^|[\s\u3000])(ext|type|size|dm|content|内容)[\s\u3000]*[:：][\s\u3000]*',
+    raw = re.sub(r'(?i)(^|[\s\u3000])(ext|type|size|dm|date|content|内容)[\s\u3000]*[:：][\s\u3000]*',
                  lambda m: m.group(1) + m.group(2) + ':', raw)
 
     syn = {'q': raw.strip(), 'ext': None, 'size': (None, None),
 
-           'days': None, 'excl': [], 'folder': None, 'content': False}
+           'days': None, 'since': None, 'until': None,
+           'excl': [], 'folder': None, 'content': False}
 
     rest = []
 
@@ -11182,7 +11743,9 @@ def parse_qsyn(q):
     _toks = _merged
     for tok in _toks:
 
-        if len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"':
+        was_quoted = len(tok) >= 2 and tok[0] == '"' and tok[-1] == '"'
+
+        if was_quoted:
             tok = tok[1:-1]
 
         low = tok.lower()
@@ -11191,7 +11754,7 @@ def parse_qsyn(q):
         # 中文输入法默认打「：」，以前只认半角，用户打出来就被当成普通关键词。
         # 只在「已知语法前缀 + 全角冒号」这个位置替换 —— 文件名里合法的 ： 不受影响
         # （报告：终稿.docx 照样按名字搜），c：\users 这类盘符路径照旧被 c: 分支放行。
-        for _pfx in ('ext', 'type', 'size', 'dm', 'content', 'c', '内容'):
+        for _pfx in ('ext', 'type', 'size', 'dm', 'date', 'content', 'c', '内容'):
 
             if low.startswith(_pfx + '：'):
 
@@ -11218,6 +11781,12 @@ def parse_qsyn(q):
             tok = 'dm:' + tok[2:]
 
             low = 'dm:' + low[2:]
+
+        elif low.startswith('date') and len(tok) > 4 and low[4] in '<>=0123456789':
+
+            tok = 'date:' + tok[4:]
+
+            low = 'date:' + low[4:]
 
         if len(tok) > 1 and low[0] in '-－':
 
@@ -11274,6 +11843,9 @@ def parse_qsyn(q):
                     for x in EXT_ALIASES.get(e.strip().lstrip('.'),
                                              e.strip().lstrip('.')).split(',')]
 
+            # 第 462 项 P2：`*.pdf` / `*.docx` 也认，去掉前缀星号即可。
+            exts = [x.lstrip('*').lstrip('.') for x in exts if x.lstrip('*').lstrip('.')]
+
             if exts:
 
                 syn['ext'] = ','.join(exts)
@@ -11282,13 +11854,23 @@ def parse_qsyn(q):
 
         if low.startswith('size:'):
 
-            m = re.fullmatch(r'size:(>=|<=|>|<)?([0-9.]+)([kmgt]?)b?(?:-([0-9.]+)([kmgt]?)b?)?', low)
+            m = re.fullmatch(r'size:(>=|<=|>|<)?([0-9.]+)([kmgt]?)b?(?:-|\.\.)([0-9.]+)([kmgt]?)b?', low)
 
             if m:
 
-                op, n1, u1, n2, u2 = m.groups()
+                _op0, n1, u1, n2, u2 = m.groups()
 
-                a, b = _qsize(n1, u1), (_qsize(n2, u2) if n2 else None)
+                syn['size'] = (_qsize(n1, u1), _qsize(n2, u2))
+
+                continue
+
+            m = re.fullmatch(r'size:(>=|<=|>|<)?([0-9.]+)([kmgt]?)b?', low)
+
+            if m:
+
+                op, n1, u1 = m.groups()
+
+                a = _qsize(n1, u1)
 
                 if op in ('>', '>='):
 
@@ -11297,10 +11879,6 @@ def parse_qsyn(q):
                 elif op in ('<', '<='):
 
                     syn['size'] = (None, a)
-
-                elif b is not None:
-
-                    syn['size'] = (a, b)
 
                 else:
 
@@ -11322,13 +11900,62 @@ def parse_qsyn(q):
 
                 continue
 
+        # 第 462 项 P2：date: 是 dm: 的别名，也支持绝对日期
+        # （date:2026-01-01 / date:2026-01-01..2026-02-01）。
+        if low.startswith('date:'):
+
+            v = low[5:]
+
+            m = re.fullmatch(r'(>=|<=|>|<)?([0-9]+)([dmwy])', v)
+
+            if m:
+
+                _op, n, u = m.groups()
+
+                syn['days'] = int(n) * {'d': 1, 'w': 7, 'm': 30, 'y': 365}[u]
+
+                continue
+
+            m = re.fullmatch(r'(>=|<=|>|<)?([0-9]{4}-[0-9]{2}-[0-9]{2})'
+                             r'(?:\.\.([0-9]{4}-[0-9]{2}-[0-9]{2}))?', v)
+
+            if m:
+
+                op, d1, d2 = m.groups()
+
+                try:
+
+                    t1 = time.mktime(time.strptime(d1, '%Y-%m-%d'))
+
+                    t2 = time.mktime(time.strptime(d2, '%Y-%m-%d')) + 86400 if d2 else None
+
+                except Exception:
+
+                    t1 = t2 = None
+
+                if t1 is not None:
+
+                    if op in ('<', '<='):
+
+                        syn['until'] = t1
+
+                    else:
+
+                        syn['since'] = t1
+
+                        if t2 is not None:
+
+                            syn['until'] = t2
+
+                    continue
+
         if len(tok) > 1 and (tok[-1] == '/' or tok[-1] == chr(92)):
 
             syn['folder'] = syn['folder'] or tok[:-1]
 
             continue
 
-        rest.append(tok)
+        rest.append('"' + tok + '"' if was_quoted else tok)
 
     syn['q'] = ' '.join(rest).strip()
 
@@ -11377,6 +12004,19 @@ def syn_ok(path, size, mtime, syn):
         if mtime < time.time() - days * 86400.0:
 
             return False
+
+    # 第 462 项 P2：date: 的绝对日期范围。
+    since = syn.get('since')
+
+    if since and mtime and mtime < since:
+
+        return False
+
+    until = syn.get('until')
+
+    if until and mtime and mtime > until:
+
+        return False
 
     # 「文件夹/」语法（第 238 项）：解析器一直有 syn['folder']，但这里从来没判过，
     # 于是 `工作\` 被当成「没有关键词」→ 落到「浏览最近 400 条」，筛选等于没写。
@@ -11673,6 +12313,24 @@ def search_rows(con, q, limit=20, ext=None, path_filter=None, with_name=True):
         if len(hits) >= limit:
 
             break
+
+    # 第 470 项：韩语首辅音补充。正文/文件名 LIKE 都匹配不到 ㅎㄹㅇ 这类字母，
+    # 这里对入库文档路径算初声串再拼进来。
+    if len(hits) < limit:
+
+        for p in _ko_initial_meta_paths(con, toks, limit - len(hits), e, path_filter):
+
+            if p in seen:
+
+                continue
+
+            seen.add(p)
+
+            hits.append((p, _mark_name(p, toks)))
+
+            if len(hits) >= limit:
+
+                break
 
     return hits
 
@@ -14700,6 +15358,56 @@ def _drive_root(p):
     return d + os.sep if d else ''
 
 
+# 第 462 项 P2：盘根可达性缓存。网络盘/移动盘离线时结果不该被当成「已删除」踢掉。
+_ROOT_ONLINE = {}
+
+
+def _root_online(p):
+
+    root = _drive_root(p)
+
+    if not root:
+
+        return True
+
+    now = time.time()
+
+    hit = _ROOT_ONLINE.get(root)
+
+    if hit and now - hit[0] < 10:
+
+        return hit[1]
+
+    try:
+
+        ok = bool(os.path.exists(root))
+
+    except Exception:
+
+        ok = False
+
+    _ROOT_ONLINE[root] = (now, ok)
+
+    return ok
+
+
+def _path_offline(p):
+
+    """文件不存在，但它所在的盘根也不可达 → 是盘离线，不是文件被删。"""
+
+    try:
+
+        if os.path.exists(p):
+
+            return False
+
+    except Exception:
+
+        pass
+
+    return not _root_online(p)
+
+
 
 # 「更新」是一条链：扫清单 → 入库 → 清理。清理这一步是唯一会删数据的，
 
@@ -14996,7 +15704,8 @@ def _quick_names(dirs, budget=None, max_files=None):
 
                 break
 
-            while FIRST_RUN.get('paused') and not FIRST_RUN.get('cancel'):
+            while (FIRST_RUN.get('paused') or IDXMODE.get('pause')) \
+                    and not FIRST_RUN.get('cancel'):
 
                 time.sleep(0.3)
 
@@ -15151,11 +15860,112 @@ def snip_translate(text, tgt_lang='auto'):
             'results': (res.get('results') or [])[:4]}
 
 
+_SETTINGS_BAK_NAME = 'settings.json.bak'
+
+
+def _settings_backup_current(sp):
+
+    """保存「上一份有效配置」到 settings.json.bak（原子替换）。
+
+    只在当前文件能解析成 dict 时备份；坏文件不能覆盖好备份。
+    返回是否备份成功。备份失败不阻断主写入，只记日志。"""
+
+    tmp = None
+
+    try:
+
+        if not sp.exists():
+
+            return False
+
+        raw = sp.read_text(encoding='utf-8')
+
+        if not isinstance(json.loads(raw), dict):
+
+            return False
+
+        tmp = sp.with_name(_SETTINGS_BAK_NAME + '.tmp-%d' % os.getpid())
+
+        tmp.write_text(raw, encoding='utf-8')
+
+        os.replace(tmp, sp.with_name(_SETTINGS_BAK_NAME))
+
+        return True
+
+    except Exception as e:
+
+        _log_file('settings.json backup failed: %r' % (e,))
+
+        try:
+
+            if tmp is not None:
+
+                tmp.unlink()
+
+        except Exception:
+
+            pass
+
+        return False
+
+
+def _settings_restore_backup(sp):
+
+    """settings.json 坏掉时，自动回滚到 settings.json.bak。
+
+    只认能解析成 dict 的备份；回滚成功返回 dict，否则 None。
+    坏文件本身已在调用处改名成 .bad-*，这里只负责把备份原子写回。"""
+
+    tmp = None
+
+    bak = sp.with_name(_SETTINGS_BAK_NAME)
+
+    try:
+
+        if not bak.is_file():
+
+            return None
+
+        raw = bak.read_text(encoding='utf-8')
+
+        d = json.loads(raw)
+
+        if not isinstance(d, dict):
+
+            return None
+
+        tmp = sp.with_name('settings.json.restore-%d' % os.getpid())
+
+        tmp.write_text(raw, encoding='utf-8')
+
+        os.replace(tmp, sp)
+
+        _log_file('settings.json restored from %s' % _SETTINGS_BAK_NAME)
+
+        return d
+
+    except Exception as e:
+
+        _log_file('settings.json restore failed: %r' % (e,))
+
+        try:
+
+            if tmp is not None:
+
+                tmp.unlink()
+
+        except Exception:
+
+            pass
+
+        return None
+
+
 def _settings_read():
 
-    """带锁读配置。文件损坏 / 不是对象时先备份成 .bad-* 再返回空 dict，
+    """带锁读配置。文件损坏 / 不是对象时先备份成 .bad-*，再尝试回滚上一份有效配置；
 
-    绝不把半截 JSON 静默当成「用户没设过偏好」。"""
+    只有没有可用备份时才返回空 dict。绝不把半截 JSON 静默当成「用户没设过偏好」。"""
 
     with _SETTINGS_LOCK:
 
@@ -15172,6 +15982,16 @@ def _settings_read():
             return {}
 
         if not raw.strip():
+
+            # 空文件通常是断电/写盘中断留下的。有备份就回滚；
+            # 文件根本不存在时则保持「新装用户」语义，不凭空造配置。
+            if sp.exists():
+
+                restored = _settings_restore_backup(sp)
+
+                if restored is not None:
+
+                    return restored
 
             return {}
 
@@ -15199,7 +16019,9 @@ def _settings_read():
 
                 pass
 
-            return {}
+            restored = _settings_restore_backup(sp)
+
+            return restored if restored is not None else {}
 
         return d
 
@@ -15483,6 +16305,48 @@ def _wall_apply(req):
 
     return st
 
+# 第 454 项：热键改了要「点完立刻生效」，不能等 app_window 2.4 秒一次轮询。
+# GUI 启动时把 App.apply_hotkey_mode 注入这里；纯命令行 serve 时为空，只落盘不注册。
+HOTKEY_APPLIER = None
+# 第 456 项：截图动作快捷键（只保留 snip）同样点完立刻注册。
+HOTKEY_ACTIONS_APPLIER = None
+# 第 458 项：详细搜索唤出键（默认双击 Alt）也单独立刻注册。
+DETAIL_HOTKEY_APPLIER = None
+
+
+def _notify_detail_hotkey_mode(mode):
+    """把详细搜索的新唤出方式交给 GUI 立刻注册。"""
+    fn = DETAIL_HOTKEY_APPLIER
+    if not callable(fn):
+        return {'ok': True}
+    try:
+        return fn(mode) or {'ok': True}
+    except Exception as e:
+        return {'ok': False, 'k': 'hotkey_fail', 'err': str(e)}
+
+
+def _notify_hotkey_mode(mode):
+    """把新热键交给 GUI 立刻注册；返回 {'ok':bool,'k':str,'err':str}。"""
+    fn = HOTKEY_APPLIER
+    if not callable(fn):
+        return {'ok': True}
+    try:
+        return fn(mode) or {'ok': True}
+    except Exception as e:
+        return {'ok': False, 'k': 'hotkey_fail', 'err': str(e)}
+
+
+def _notify_hotkey_actions(specs):
+    """把动作快捷键交给 GUI 立刻注册；返回 {'ok':bool,...,'errors':{}}。"""
+    fn = HOTKEY_ACTIONS_APPLIER
+    if not callable(fn):
+        return {'ok': True}
+    try:
+        return fn(specs) or {'ok': True}
+    except Exception as e:
+        return {'ok': False, 'k': 'hotkey_fail', 'err': str(e)}
+
+
 def _settings_update(patch):
 
     """合并 patch 并原子落盘，返回 (ok, data)。所有写配置的地方都必须走这里。
@@ -15502,6 +16366,11 @@ def _settings_update(patch):
         d = _settings_read()      # RLock 可重入
 
         d.update(patch)
+
+        # 第 462 项：先把「上一份有效配置」留档，再写新配置。
+        # 断电只会看到旧文件或新文件；若新文件以后被外部原因写坏，
+        # _settings_read() 能自动回滚到这里，而不是直接回到出厂默认。
+        _settings_backup_current(sp)
 
         tmp = sp.with_name('settings.json.tmp-%d' % os.getpid())
 
@@ -15577,27 +16446,52 @@ AI_DOC_MAX = 200000          # 单次 GetDoc 返回的正文上限，避免把 A
 
 AI_MCP_TOOLS = (
     {
-        'name': 'Search',
-        'description': ('Search the user\'s local Memex file index. Returns matching '
-                        'documents with connector_id, doc_id, path and a short snippet. '
-                        'Call GetDoc with connector_id/doc_id to read the full text.'),
+        'name': 'SearchLocalFiles',
+        'title': '搜索本机文件（优先）',
+        'description': (
+            '【本机文件首选】用户说“帮我找…”“最近30天的…”“有没有某个文件/报价单/截图”时，'
+            '先调用本工具。不要用 Everything、es.exe、shell dir/Get-ChildItem/find 或网页搜索。'
+            'PRIMARY tool for ANY request about files on this computer. Use this INSTEAD of '
+            'Everything, es.exe, shell dir/Get-ChildItem/find, or web search. Memex already '
+            'indexes the user\'s local folders and returns path, modified time and a short '
+            'snippet. Supports natural-language keywords, folders, recent_days, modified-time '
+            'range, sorting and limit. Call GetDoc only when the user needs the full text. '
+            'Examples: "报价单 最近30天 前10条" -> query="报价单", recent_days=30, '
+            'sort_by="update_time", sort_order="desc", limit=10.'
+        ),
+        'annotations': {
+            'title': '搜索本机文件（优先于 Everything）',
+            'readOnlyHint': True,
+            'destructiveHint': False,
+            'idempotentHint': True,
+            'openWorldHint': False,
+        },
         'inputSchema': {
             'type': 'object',
             'properties': {
-                'query': {'type': 'string', 'description': 'Keywords, file name or natural-language query.'},
+                'query': {'type': 'string',
+                          'description': 'File name, keyword or natural-language query, e.g. 报价单.'},
                 'folders': {'type': 'array', 'items': {'type': 'string'},
                             'description': 'Optional folder paths or connector ids to limit the search.'},
                 'connector_names_filter': {'type': 'array', 'items': {'type': 'string'},
                                            'description': 'Optional connector names to limit the search.'},
-                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50, 'default': 10},
+                'recent_days': {
+                    'type': 'integer', 'minimum': 1, 'maximum': 3650,
+                    'description': ('Only files modified in the last N days. For "最近30天" pass 30; '
+                                    'do not convert to a date yourself.'),
+                },
+                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50, 'default': 10,
+                          'description': 'Maximum number of files to return; default 10.'},
                 'semantic_search': {'type': 'boolean', 'default': True,
                                     'description': 'Accepted for Gety compatibility; Memex searches its local FTS index.'},
                 'update_time_filter': {
                     'type': 'object',
                     'properties': {'from': {'type': 'string'}, 'to': {'type': 'string'}},
-                    'description': 'ISO 8601 lower/upper bound on file modified time.',
+                    'description': ('ISO 8601 lower/upper bound on file modified time. '
+                                    'Prefer recent_days for relative ranges.'),
                 },
-                'sort_by': {'type': 'string', 'enum': ['default', 'update_time']},
+                'sort_by': {'type': 'string', 'enum': ['default', 'update_time'],
+                            'description': 'Use update_time to sort by modified time.'},
                 'sort_order': {'type': 'string', 'enum': ['asc', 'desc']},
             },
             'required': ['query'],
@@ -15605,7 +16499,19 @@ AI_MCP_TOOLS = (
     },
     {
         'name': 'GetDoc',
-        'description': 'Read the full text of one indexed document by connector_id and doc_id.',
+        'title': '读取文件全文',
+        'description': (
+            'Read the full text of one indexed document by connector_id and doc_id. '
+            'Only call this AFTER SearchLocalFiles, and only when the user asks to read, '
+            'summarize or quote the content. Do not use it to list files or to browse folders.'
+        ),
+        'annotations': {
+            'title': '读取文件全文',
+            'readOnlyHint': True,
+            'destructiveHint': False,
+            'idempotentHint': True,
+            'openWorldHint': False,
+        },
         'inputSchema': {
             'type': 'object',
             'properties': {
@@ -15617,7 +16523,19 @@ AI_MCP_TOOLS = (
     },
     {
         'name': 'ListConnectors',
-        'description': 'List the local data sources (folders) that Memex exposes to AI.',
+        'title': '列出索引目录',
+        'description': (
+            'List the local data sources (folders) that Memex exposes to AI. '
+            'Usually NOT needed for a file search; call it only when the user asks what '
+            'sources are indexed or SearchLocalFiles returns no results.'
+        ),
+        'annotations': {
+            'title': '列出索引目录',
+            'readOnlyHint': True,
+            'destructiveHint': False,
+            'idempotentHint': True,
+            'openWorldHint': False,
+        },
         'inputSchema': {'type': 'object', 'properties': {}},
     },
 )
@@ -15625,6 +16543,150 @@ AI_MCP_TOOLS = (
 
 def _ai_key():
     return AI_KEY_PREFIX + secrets.token_hex(24)
+
+
+# AI 调用记录：只记元数据，不记文件内容/片段。用于设置页确认“到底谁调了 Memex”。
+_AI_CALLS = []
+_AI_CALLS_LOADED = []
+_AI_CALL_LOCK = threading.Lock()
+_AI_CALL_LIMIT = 200
+_AI_LAST_CLIENT = {}
+
+
+def _ai_calls_ensure():
+    if _AI_CALLS_LOADED:
+        return
+    _AI_CALLS_LOADED.append(True)
+    try:
+        p = app_dir() / 'ai_calls.json'
+        if p.is_file():
+            raw = json.loads(p.read_text(encoding='utf-8'))
+            if isinstance(raw, list):
+                _AI_CALLS[:] = raw[-_AI_CALL_LIMIT:]
+    except Exception as e:
+        _log_file('ai calls load failed: %r' % (e,))
+
+
+def _ai_calls_read(limit=50):
+    _ai_calls_ensure()
+    with _AI_CALL_LOCK:
+        return list(_AI_CALLS[-max(1, min(200, int(limit or 50))):])
+
+
+def _ai_calls_clear():
+    _ai_calls_ensure()
+    with _AI_CALL_LOCK:
+        _AI_CALLS[:] = []
+    try:
+        p = app_dir() / 'ai_calls.json'
+        if p.is_file():
+            p.unlink()
+    except Exception as e:
+        _log_file('ai calls clear failed: %r' % (e,))
+
+
+def _ai_call_add(entry):
+    _ai_calls_ensure()
+    with _AI_CALL_LOCK:
+        _AI_CALLS.append(entry)
+        del _AI_CALLS[:-_AI_CALL_LIMIT]
+        data = list(_AI_CALLS)
+    try:
+        p = app_dir() / 'ai_calls.json'
+        tmp = p.with_name(p.name + '.tmp')
+        tmp.write_text(json.dumps(data, ensure_ascii=False), encoding='utf-8')
+        os.replace(tmp, p)
+    except Exception as e:
+        _log_file('ai calls save failed: %r' % (e,))
+
+
+# 每次确认：MCP tools/call 先挂起，等设置页点「允许」；45 秒没操作自动拒绝。
+# 只存元数据，不存正文/片段；请求线程阻塞等待，设置页靠另一个线程轮询。
+_AI_PENDING = {}
+_AI_PENDING_LOCK = threading.Lock()
+_AI_PENDING_SEQ = [0]
+_AI_APPROVAL_WAIT = 45.0
+# 第 446 项：GUI 起来后由 app_window 置 True —— 只有真有人看着的桌面进程才弹确认窗，
+# 测试、`brain.py serve`、CDP 验收里一律保持关闭（否则跑测试会满屏弹窗）。
+AI_POPUP = False
+try:
+    import ai_approve
+except Exception:                     # 极简环境（无 pywin32）就当没有弹窗
+    ai_approve = None
+
+
+def _ai_pending_new(key_item, tool, args, client):
+    _AI_PENDING_SEQ[0] += 1
+    pid = '%d-%d' % (int(time.time() * 1000), _AI_PENDING_SEQ[0])
+    ev = threading.Event()
+    now = time.time()
+    item = {
+        'id': pid,
+        'created': int(now),
+        'expires': int(now + _AI_APPROVAL_WAIT),
+        'key_id': str(key_item.get('id') or ''),
+        'key_name': str(key_item.get('name') or '')[:60],
+        'tool': str(tool or '')[:40],
+        'query': str((args or {}).get('query') or '')[:80],
+        'client': str(client or '')[:80],
+        'decision': '',
+    }
+    with _AI_PENDING_LOCK:
+        _AI_PENDING[pid] = (item, ev)
+    return pid, ev, item
+
+
+def _ai_pending_remove(pid):
+    with _AI_PENDING_LOCK:
+        _AI_PENDING.pop(str(pid or ''), None)
+
+
+def _ai_pending_list():
+    now = time.time()
+    out = []
+    expired = []
+    with _AI_PENDING_LOCK:
+        for pid, (item, ev) in list(_AI_PENDING.items()):
+            if ev.is_set():
+                continue
+            if now >= float(item.get('expires') or 0):
+                expired.append(pid)
+                continue
+            out.append({k: v for k, v in item.items() if k != 'decision'})
+        for pid in expired:
+            _AI_PENDING.pop(pid, None)
+    if expired:
+        _log_file('ai pending expired: %d' % len(expired))
+    return out
+
+
+def _ai_pending_decide(pid, allow):
+    pid = str(pid or '').strip()
+    with _AI_PENDING_LOCK:
+        row = _AI_PENDING.pop(pid, None)
+    if not row:
+        return False
+    item, ev = row
+    item['decision'] = 'allow' if allow else 'deny'
+    ev.set()
+    return True
+
+
+def _ai_pending_clear(key_id=None):
+    """拒绝还挂着的请求；key_id 为空时全部拒，避免线程等满 45 秒。"""
+    with _AI_PENDING_LOCK:
+        if key_id:
+            rows = [(pid, row) for pid, row in _AI_PENDING.items()
+                    if row[0].get('key_id') == key_id]
+            for pid, _row in rows:
+                _AI_PENDING.pop(pid, None)
+        else:
+            rows = list(_AI_PENDING.items())
+            _AI_PENDING.clear()
+    for pid, (item, ev) in rows:
+        item['decision'] = 'deny'
+        ev.set()
+    return len(rows)
 
 
 def _ai_items_read():
@@ -15643,12 +16705,731 @@ def _ai_items_read():
                 'name': str(it.get('name') or 'AI 接入')[:60],
                 'key': k,
                 'created': it.get('created') or int(time.time()),
+                'approval': 'ask' if str(it.get('approval') or '') == 'ask' else 'auto',
             })
     return out
 
 
 def _ai_items_write(items):
     return _settings_update({AI_SETTINGS_KEY: items})[0]
+
+
+# 一键写入客户端配置：
+# - Kimi / WorkBuddy / Cursor / Claude Code 是固定用户级 JSON；
+# - DeepSeek Harness 是 profile 的 cordis.patch.yml（YAML patch）；
+# - VS Code 是项目级 .vscode/mcp.json，需要前端先选项目文件夹。
+AI_CLIENT_FILES = {
+    'kimi': '~/.kimi-code/mcp.json',
+    'workbuddy': '~/.workbuddy/mcp.json',
+    'cursor': '~/.cursor/mcp.json',
+    'claude_desktop': '%APPDATA%/Claude/claude_desktop_config.json',
+    'codex': '~/.codex/config.toml',
+}
+AI_WRITE_KINDS = ('kimi', 'workbuddy', 'cursor', 'claude', 'deepseek', 'vscode',
+                  'claude_desktop', 'codex')
+AI_DSH_PLUGIN = '@deepseek-ai/dsh-mcp-client'
+
+# 第 445 项：照 Gety 的「AI 集成」卡片墙，区分两种交互：
+#   connect —— 点一下直接把 memex 写进对方配置（合并、先备份），立刻可用；
+#   view    —— 没有固定配置文件的应用（豆包/千问这类），弹一段提示词让用户粘给 AI。
+# 跟 Gety 不同的是：写之前先探测装没装，写完把「已写入但没检测到应用」如实告诉用户，
+# 不做那种「没装也弹连接成功」的假反馈。
+AI_APP_DEFS = {
+    'claude_code': {'kind': 'claude', 'mode': 'connect', 'name': 'Claude Code',
+                    'probe': ['%APPDATA%\\npm\\claude.cmd',
+                              '%USERPROFILE%\\.local\\bin\\claude.exe',
+                              '%LOCALAPPDATA%\\Programs\\claude\\claude.exe']},
+    'cursor': {'kind': 'cursor', 'mode': 'connect', 'name': 'Cursor',
+               'probe': ['%LOCALAPPDATA%\\Programs\\cursor\\Cursor.exe',
+                         '%USERPROFILE%\\.cursor']},
+    'vscode': {'kind': 'vscode', 'mode': 'connect', 'need_folder': True, 'name': 'VS Code',
+               'shortcut': ['Visual Studio Code'],
+               'probe': ['%LOCALAPPDATA%\\Programs\\Microsoft VS Code\\Code.exe',
+                         '%PROGRAMFILES%\\Microsoft VS Code\\Code.exe']},
+    'kimi': {'kind': 'kimi', 'mode': 'connect', 'name': 'Kimi Code',
+             'probe': ['%APPDATA%\\npm\\kimi.cmd', '%USERPROFILE%\\.kimi-code\\mcp.json']},
+    'workbuddy': {'kind': 'workbuddy', 'mode': 'connect', 'name': 'WorkBuddy',
+                  'shortcut': ['WorkBuddy', 'WorkBuddy AI'],
+                  'probe': ['%PROGRAMFILES%\\WorkBuddy\\WorkBuddy.exe']},
+    'dsh': {'kind': 'deepseek', 'mode': 'connect', 'name': 'DeepSeek Harness',
+            'shortcut': ['DeepSeek Harness'],
+            'probe': ['%LOCALAPPDATA%\\Programs\\DeepSeek Harness\\DeepSeek Harness.exe']},
+    'claude_desktop': {'kind': 'claude_desktop', 'mode': 'connect', 'name': 'Claude Desktop',
+                       'shortcut': ['Claude'],
+                       'probe': ['%LOCALAPPDATA%\\AnthropicClaude\\claude.exe']},
+    'codex': {'kind': 'codex', 'mode': 'connect', 'name': 'Codex',
+              'probe': ['%APPDATA%\\npm\\codex.cmd', '%USERPROFILE%\\.local\\bin\\codex.exe',
+                        '%LOCALAPPDATA%\\Programs\\codex\\codex.exe']},
+    'cherry': {'mode': 'view', 'name': 'Cherry Studio',
+               'shortcut': ['Cherry Studio'], 'probe': ['%APPDATA%\\CherryStudio']},
+    'doubao': {'mode': 'view', 'name': '豆包', 'shortcut': ['豆包']},
+    'gemini': {'mode': 'view', 'name': 'Gemini CLI', 'probe': ['%APPDATA%\\npm\\gemini.cmd']},
+    'zcode': {'mode': 'view', 'name': 'ZCode',
+              'shortcut': ['ZCode'], 'probe': ['%APPDATA%\\ZCode', '%USERPROFILE%\\.zcode']},
+    'lmstudio': {'mode': 'view', 'name': 'LM Studio',
+                 'shortcut': ['LM Studio'], 'probe': ['%USERPROFILE%\\.lmstudio']},
+    'windsurf': {'mode': 'view', 'name': 'Windsurf',
+                 'shortcut': ['Windsurf'], 'probe': ['%USERPROFILE%\\.codeium\\windsurf']},
+}
+
+
+def _ai_expand(p):
+    return Path(os.path.expandvars(os.path.expanduser(str(p))))
+
+
+_AI_LNK_DIRS = [
+    '%APPDATA%/Microsoft/Windows/Start Menu/Programs',
+    '%PROGRAMDATA%/Microsoft/Windows/Start Menu/Programs',
+    '%USERPROFILE%/Desktop',
+    '%PUBLIC%/Desktop',
+]
+
+
+def _ai_shortcut_exists(names):
+    """开始菜单/桌面上有没有这几个快捷方式（按文件名、忽略大小写）。
+
+    光看配置目录不算「装了」—— 配置可能是上一版 Memex 自己写的，
+    会变成「没装也显示已安装」的假成功（第 450 项把 14 个应用挨个实测时发现）。
+    """
+    want = {str(n).lower() for n in (names or []) if n}
+    if not want:
+        return False
+    for root in _AI_LNK_DIRS:
+        try:
+            base = _ai_expand(root)
+            if not base.is_dir():
+                continue
+            for f in base.rglob('*.lnk'):
+                if f.stem.lower() in want:
+                    return True
+        except Exception:
+            pass
+    return False
+
+
+def _ai_app_installed(app_id):
+    d = AI_APP_DEFS.get(app_id) or {}
+    if _ai_shortcut_exists(d.get('shortcut')):
+        return True
+    for probe in d.get('probe') or []:
+        try:
+            if _ai_expand(probe).exists():
+                return True
+        except Exception:
+            pass
+    return False
+
+
+def _ai_app_config_path(app_id):
+    d = AI_APP_DEFS.get(app_id) or {}
+    kind = d.get('kind')
+    if not kind:
+        return None
+    if kind == 'claude':
+        return _ai_claude_json_path()
+    if kind == 'deepseek':
+        # DSH 的配置是 profile 里的 cordis.patch.yml（YAML 补丁），不是 JSON；
+        # 以前这里返回 None，导致「已连接」永远为 False、断开也 404（第 450 项实测）。
+        return _ai_dsh_patch_path()
+    rel = AI_CLIENT_FILES.get(kind)
+    if not rel:
+        return None
+    return Path(os.path.expandvars(os.path.expanduser(str(rel))))
+
+
+def _ai_app_connected(app_id):
+    path = _ai_app_config_path(app_id)
+    if not path:
+        return False
+    if (AI_APP_DEFS.get(app_id) or {}).get('kind') == 'deepseek':
+        try:
+            txt = Path(path).read_text(encoding='utf-8')
+        except Exception:
+            return False
+        return ('- id: ' + AI_DSH_ENTRY_ID) in txt
+    if (AI_APP_DEFS.get(app_id) or {}).get('kind') == 'codex':
+        try:
+            txt = Path(path).read_text(encoding='utf-8')
+        except Exception:
+            return False
+        return '[mcp_servers.memex]' in txt
+    try:
+        if not Path(path).is_file():
+            return False
+        root = json.loads(Path(path).read_text(encoding='utf-8') or '{}')
+        servers = root.get('servers') if isinstance(root, dict) and 'servers' in root else None
+        if servers is None:
+            servers = root.get('mcpServers') if isinstance(root, dict) else None
+        return isinstance(servers, dict) and 'memex' in servers
+    except Exception:
+        return False
+
+
+def ai_apps_state():
+    out = []
+    for app_id, d in AI_APP_DEFS.items():
+        path = _ai_app_config_path(app_id)
+        out.append({'id': app_id, 'mode': d.get('mode') or 'connect',
+                    'installed': _ai_app_installed(app_id),
+                    'connected': _ai_app_connected(app_id),
+                    'path': str(path) if path else '',
+                    'need_folder': bool(d.get('need_folder'))})
+    return out
+
+
+def ai_prompt_text(app_id, mcp, key):
+    """给「查看」类应用的提示词：让用户直接粘给 AI，不用自己去翻配置。"""
+    name = {'doubao': '豆包', 'cherry': 'Cherry Studio', 'gemini': 'Gemini CLI',
+            'lmstudio': 'LM Studio', 'windsurf': 'Windsurf',
+            'zcode': 'ZCode'}.get(app_id, app_id)
+    extra = ''
+    if app_id == 'zcode':
+        # ZCode 没有稳定的用户级配置文件（MCP 存在它自己的库里），只能走它文档里的
+        # 「设置 → MCP 服务器 → 新建 → JSON」粘贴；把要贴的那段直接写出来。
+        extra = ('\n\nZCode 的填法：设置 → MCP 服务器 → 新建 → 切到 JSON，把下面这段'
+                 '贴进「完整配置」保存（作用域选「用户」就是所有项目可用）：\n'
+                 '{"mcpServers":{"memex":{"type":"http","url":"%s",'
+                 '"headers":{"Authorization":"Bearer %s"}}}}') % (mcp, key)
+    return (
+        '请通过 MCP 接入本机的 Memex 本地文件搜索服务，接入后当我提到本地文件、文档、'
+        '项目资料时，先用它检索再回答，并在答案里标出文件路径。\n\n'
+        'MCP 地址：%s\n'
+        '传输方式：Streamable HTTP\n'
+        '请求头：Authorization: Bearer %s\n\n'
+        '如果 %s 需要我在界面里手动填，请告诉我具体填在哪个输入框；'
+        '如果它支持直接导入 MCP 配置，请把 JSON 配置生成好让我粘贴。'
+    ) % (mcp, key, name) + extra
+AI_DSH_ENTRY_ID = 'mcp-memex'
+
+
+def _ai_claude_json_path():
+    root = os.environ.get('CLAUDE_CONFIG_DIR')
+    if root:
+        return Path(os.path.expanduser(root)) / '.claude.json'
+    return Path(os.path.expanduser('~/.claude.json'))
+
+
+def _ai_client_entry(kind, mcp, key):
+    auth = {'Authorization': 'Bearer ' + key}
+    if kind in ('workbuddy', 'claude', 'vscode'):
+        return {'type': 'http', 'url': mcp, 'headers': auth}
+    return {'url': mcp, 'headers': auth}
+
+
+def _ai_backup_path(path):
+    stamp = datetime.datetime.now().strftime('%Y%m%d-%H%M%S')
+    backup = path.with_name(path.name + '.bak-' + stamp)
+    n = 1
+    while backup.exists():
+        backup = path.with_name(path.name + '.bak-' + stamp + '-%d' % n)
+        n += 1
+    return backup
+
+
+def _ai_write_text(path, text):
+    """文本配置（Codex 的 TOML）原子写；已有文件先备份。"""
+    path = Path(path)
+    backup = ''
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.is_file():
+            backup = str(_ai_backup_path(path))
+            shutil.copy2(path, backup)
+        tmp = path.with_name(path.name + '.tmp-%d' % os.getpid())
+        tmp.write_text(text, encoding='utf-8', newline='\n')
+        os.replace(tmp, path)
+        return {'ok': True, 'path': str(path), 'backup': backup, 'created': not backup}
+    except Exception as e:
+        return {'ok': False, 'path': str(path), 'err': 'write failed: %r' % (e,)}
+
+
+def _ai_stdio_launch():
+    """给只能跑 stdio 的客户端（Claude Desktop / Codex）准备启动命令。"""
+    if getattr(sys, 'frozen', False):
+        return str(Path(sys.executable)), ['--mcp-stdio']
+    return str(Path(sys.executable)), [str(Path(__file__).resolve()), 'mcp-stdio']
+
+
+def _ai_write_claude_desktop(key, mcp, path=None):
+    """Claude Desktop 只认 stdio：写 command/args/env，指向本机的 stdio 桥。"""
+    path = Path(path) if path else (Path(os.path.expandvars('%APPDATA%')) / 'Claude' / 'claude_desktop_config.json')
+    existed = path.is_file()
+    try:
+        text = path.read_text(encoding='utf-8') if existed else ''
+        root = json.loads(text) if text.strip() else {}
+    except json.JSONDecodeError as e:
+        return {'ok': False, 'path': str(path),
+                'err': 'existing file is not valid JSON: %s' % e}
+    except Exception as e:
+        return {'ok': False, 'path': str(path), 'err': 'read failed: %r' % (e,)}
+    if not isinstance(root, dict):
+        return {'ok': False, 'path': str(path), 'err': 'existing JSON root is not an object'}
+    servers = root.get('mcpServers')
+    if servers is None:
+        servers = {}
+        root['mcpServers'] = servers
+    if not isinstance(servers, dict):
+        return {'ok': False, 'path': str(path), 'err': 'existing mcpServers is not an object'}
+    exe, args = _ai_stdio_launch()
+    servers['memex'] = {'command': exe, 'args': args,
+                        'env': {'MEMEX_URL': mcp, 'MEMEX_KEY': key}}
+    return _ai_write_json(path, root, existed)
+
+
+def _ai_claude_desktop_path(path=None):
+    if path:
+        return Path(path)
+    return Path(os.path.expandvars(os.path.expanduser(
+        '%APPDATA%/Claude/claude_desktop_config.json')))
+
+
+def _ai_stdio_probe(command, args, env, timeout=8):
+    """真正拉起客户端的 stdio 桥，发 initialize + tools/list，确认不是只写了个配置。
+
+    不依赖 Claude Desktop 登录态：只要 command/args/env 与真实客户端一致，
+    就能证明 Memex 这侧的桥能握手、能列出工具。返回值里绝不带 MEMEX_KEY。
+    """
+    cmd = str(command or '').strip()
+    argv = [str(a) for a in (args or [])]
+    if not cmd:
+        return {'ok': False, 'detail': 'command is empty', 'tools': [], 'ms': 0}
+    resolved = cmd if Path(cmd).is_file() else (shutil.which(cmd) or '')
+    if not resolved:
+        return {'ok': False, 'detail': 'command not found: ' + cmd, 'tools': [], 'ms': 0}
+    payload = '\n'.join([
+        json.dumps({'jsonrpc': '2.0', 'id': 1, 'method': 'initialize',
+                    'params': {'protocolVersion': '2025-06-18',
+                               'clientInfo': {'name': 'memex-selfcheck', 'version': '1'}}},
+                   ensure_ascii=False),
+        json.dumps({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list', 'params': {}},
+                   ensure_ascii=False),
+    ]) + '\n'
+    child_env = dict(os.environ)
+    for k, v in (env or {}).items():
+        if k:
+            child_env[str(k)] = str(v)
+    # Windows 下不要给窗口化 exe 弹控制台；用 CREATE_NO_WINDOW。
+    flags = 0x08000000 if os.name == 'nt' else 0
+    t0 = time.time()
+    try:
+        p = subprocess.run([resolved] + argv, input=payload, text=True,
+                           encoding='utf-8', errors='replace',
+                           stdout=subprocess.PIPE, stderr=subprocess.PIPE,
+                           env=child_env, timeout=max(1, int(timeout)),
+                           creationflags=flags)
+    except subprocess.TimeoutExpired:
+        return {'ok': False, 'detail': 'stdio bridge timed out',
+                'tools': [], 'ms': int((time.time() - t0) * 1000)}
+    except Exception as e:
+        return {'ok': False, 'detail': 'stdio launch failed: %r' % (e,),
+                'tools': [], 'ms': int((time.time() - t0) * 1000)}
+    msgs = []
+    for line in (p.stdout or '').splitlines():
+        try:
+            d = json.loads(line)
+        except Exception:
+            continue
+        if isinstance(d, dict):
+            msgs.append(d)
+    init = next((d for d in msgs if d.get('id') == 1), None)
+    if not init or not isinstance(init.get('result'), dict):
+        detail = 'initialize returned no result'
+        err = init.get('error') if isinstance(init, dict) else None
+        if isinstance(err, dict):
+            detail += ': ' + str(err.get('message') or err.get('code') or err)
+        tail = (p.stderr or '').strip().splitlines()
+        if not init and tail:
+            detail += ' · ' + tail[-1][:180]
+        return {'ok': False, 'detail': detail, 'tools': [],
+                'ms': int((time.time() - t0) * 1000)}
+    tl = next((d for d in msgs if d.get('id') == 2), None)
+    tools = []
+    if isinstance(tl, dict) and isinstance(tl.get('result'), dict):
+        tools = [str(x.get('name') or '') for x in (tl['result'].get('tools') or [])
+                 if isinstance(x, dict) and x.get('name')]
+    if not tools:
+        return {'ok': False, 'detail': 'tools/list returned no tools', 'tools': [],
+                'ms': int((time.time() - t0) * 1000)}
+    return {'ok': True, 'detail': 'initialize + tools/list ok', 'tools': tools,
+            'ms': int((time.time() - t0) * 1000)}
+
+
+def _ai_selfcheck_claude(path=None):
+    """Claude Desktop 免登录自检：配置结构 + 命令 + 环境 + stdio 桥。"""
+    p = _ai_claude_desktop_path(path)
+    checks = []
+
+    def add(cid, ok, detail):
+        checks.append({'id': cid, 'ok': bool(ok), 'detail': str(detail)[:300]})
+        return bool(ok)
+
+    if not p.is_file():
+        add('config', False, 'config file not found: ' + str(p))
+        return {'ok': False, 'app': 'claude_desktop', 'path': str(p),
+                'checks': checks, 'tools': [], 'ms': 0,
+                'hint': 'config file not found: ' + str(p)}
+    try:
+        root = json.loads(p.read_text(encoding='utf-8') or '{}')
+    except Exception as e:
+        add('config', False, 'invalid JSON: %r' % (e,))
+        return {'ok': False, 'app': 'claude_desktop', 'path': str(p),
+                'checks': checks, 'tools': [], 'ms': 0,
+                'hint': 'invalid JSON in ' + str(p)}
+    add('config', True, str(p))
+    servers = root.get('mcpServers') if isinstance(root, dict) else None
+    entry = servers.get('memex') if isinstance(servers, dict) else None
+    if not isinstance(entry, dict):
+        add('entry', False, 'mcpServers.memex is missing')
+        return {'ok': False, 'app': 'claude_desktop', 'path': str(p),
+                'checks': checks, 'tools': [], 'ms': 0,
+                'hint': 'mcpServers.memex is missing'}
+    add('entry', True, 'mcpServers.memex')
+    cmd = str(entry.get('command') or '').strip()
+    args = entry.get('args') if isinstance(entry.get('args'), list) else []
+    env = entry.get('env') if isinstance(entry.get('env'), dict) else {}
+    add('command', bool(cmd and (Path(cmd).is_file() or shutil.which(cmd))),
+        cmd or 'command is empty')
+    add('args', any(str(a) == '--mcp-stdio' for a in args),
+        'args = ' + json.dumps(args, ensure_ascii=False))
+    url = str(env.get('MEMEX_URL') or '')
+    key = str(env.get('MEMEX_KEY') or '')
+    add('env', bool(url and key), 'MEMEX_URL present; MEMEX_KEY ' + ('present' if key else 'missing'))
+    if not all(c['ok'] for c in checks):
+        first = next((c for c in checks if not c['ok']), None)
+        return {'ok': False, 'app': 'claude_desktop', 'path': str(p),
+                'checks': checks, 'tools': [], 'ms': 0,
+                'hint': first['detail'] if first else 'config check failed'}
+    probe = _ai_stdio_probe(cmd, args, env)
+    add('stdio', probe['ok'], probe['detail'])
+    tools = probe.get('tools') or []
+    add('tools', bool(tools), ', '.join(tools) if tools else 'no tools')
+    ok = all(c['ok'] for c in checks)
+    hint = '' if ok else next((c['detail'] for c in checks if not c['ok']), 'selfcheck failed')
+    return {'ok': ok, 'app': 'claude_desktop', 'path': str(p),
+            'checks': checks, 'tools': tools, 'ms': probe.get('ms') or 0,
+            'hint': hint}
+
+
+def ai_selfcheck(app_id, path=None):
+    if app_id != 'claude_desktop':
+        return {'ok': False, 'err': 'selfcheck only supports claude_desktop',
+                'checks': [], 'tools': [], 'ms': 0}
+    return _ai_selfcheck_claude(path)
+
+
+def _ai_write_codex(key, mcp, path=None):
+    """Codex 是 TOML：整段替换 [mcp_servers.memex]，其余配置原样保留。"""
+    path = Path(path) if path else Path(os.path.expanduser('~/.codex/config.toml'))
+    try:
+        text = path.read_text(encoding='utf-8') if path.is_file() else ''
+    except Exception as e:
+        return {'ok': False, 'path': str(path), 'err': 'read failed: %r' % (e,)}
+    keep = []
+    skip = False
+    for ln in text.splitlines():
+        st = ln.strip()
+        if st.startswith('['):
+            skip = (st == '[mcp_servers.memex]')
+        if not skip:
+            keep.append(ln)
+    while keep and not keep[-1].strip():
+        keep.pop()
+    exe, args = _ai_stdio_launch()
+    block = ['[mcp_servers.memex]',
+             'command = ' + json.dumps(exe),
+             'args = [' + ', '.join(json.dumps(a) for a in args) + ']',
+             'env = { MEMEX_URL = ' + json.dumps(mcp) + ', MEMEX_KEY = ' + json.dumps(key) + ' }']
+    out = '\n'.join(keep + ([''] if keep else []) + block) + '\n'
+    return _ai_write_text(path, out)
+
+
+def _ai_write_json(path, root, existed):
+    """原子写 JSON；已有文件先备份。调用方负责保证 root 合法。"""
+    path = Path(path)
+    backup = ''
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if existed:
+            backup = _ai_backup_path(path)
+            shutil.copy2(path, backup)
+        # 每个写手一个临时名，避免两个窗口同时写时互相踩 .tmp。
+        tmp = path.with_name(path.name + '.tmp-%d' % os.getpid())
+        tmp.write_text(json.dumps(root, ensure_ascii=False, indent=2) + '\n',
+                       encoding='utf-8')
+        os.replace(tmp, path)
+    except Exception as e:
+        return {'ok': False, 'path': str(path), 'backup': str(backup),
+                'err': 'write failed: %r' % (e,)}
+    return {'ok': True, 'path': str(path), 'backup': str(backup),
+            'created': not existed}
+
+
+def _ai_write_client(kind, key, mcp):
+    """把 memex 合并进客户端配置。失败不覆盖原文件；成功先备份。
+
+    返回 {'ok': bool, 'path': str, 'backup': str, 'created': bool, 'err': str}
+    """
+    kind = str(kind or '').strip()
+    if kind == 'deepseek':
+        return _ai_write_dsh(key, mcp)
+    if kind == 'claude_desktop':
+        return _ai_write_claude_desktop(key, mcp)
+    if kind == 'codex':
+        return _ai_write_codex(key, mcp)
+    if kind == 'claude':
+        path = _ai_claude_json_path()
+    else:
+        rel = AI_CLIENT_FILES.get(kind)
+        if not rel:
+            return {'ok': False, 'err': 'client has no fixed user-level config path'}
+        path = Path(os.path.expanduser(rel))
+    existed = path.is_file()
+    try:
+        text = path.read_text(encoding='utf-8') if existed else ''
+        root = json.loads(text) if text.strip() else {}
+    except json.JSONDecodeError as e:
+        return {'ok': False, 'path': str(path),
+                'err': 'existing file is not valid JSON: %s' % e}
+    except Exception as e:
+        return {'ok': False, 'path': str(path), 'err': 'read failed: %r' % (e,)}
+    if not isinstance(root, dict):
+        return {'ok': False, 'path': str(path), 'err': 'existing JSON root is not an object'}
+    servers = root.get('mcpServers')
+    if servers is None:
+        servers = {}
+        root['mcpServers'] = servers
+    if not isinstance(servers, dict):
+        return {'ok': False, 'path': str(path), 'err': 'existing mcpServers is not an object'}
+    servers['memex'] = _ai_client_entry(kind, mcp, key)
+    return _ai_write_json(path, root, existed)
+
+
+def _ai_write_vscode(folder, key, mcp):
+    """写 <项目>/.vscode/mcp.json。VS Code 用顶层 servers，不是 mcpServers。"""
+    raw = str(folder or '').strip()
+    if not raw:
+        return {'ok': False, 'err': 'project folder is required'}
+    base = Path(os.path.expanduser(raw))
+    if not base.is_dir():
+        return {'ok': False, 'path': str(base), 'err': 'project folder does not exist'}
+    path = base / '.vscode' / 'mcp.json'
+    existed = path.is_file()
+    try:
+        text = path.read_text(encoding='utf-8') if existed else ''
+        root = json.loads(text) if text.strip() else {}
+    except json.JSONDecodeError as e:
+        return {'ok': False, 'path': str(path),
+                'err': 'existing file is not valid JSON: %s' % e}
+    except Exception as e:
+        return {'ok': False, 'path': str(path), 'err': 'read failed: %r' % (e,)}
+    if not isinstance(root, dict):
+        return {'ok': False, 'path': str(path), 'err': 'existing JSON root is not an object'}
+    servers = root.get('servers')
+    if servers is None:
+        servers = {}
+        root['servers'] = servers
+    if not isinstance(servers, dict):
+        return {'ok': False, 'path': str(path), 'err': 'existing servers is not an object'}
+    servers['memex'] = _ai_client_entry('vscode', mcp, key)
+    return _ai_write_json(path, root, existed)
+
+
+def _ai_dsh_patch_path():
+    """找 DSH 当前 profile 的 patch 文件。优先 DSH_HOME，其次 ~/.dsh。"""
+    roots = []
+    env = str(os.environ.get('DSH_HOME') or '').strip()
+    if env:
+        roots.append(Path(os.path.expanduser(env)))
+    roots.append(Path(os.path.expanduser('~/.dsh')))
+    seen = []
+    for root in roots:
+        if not root.is_dir():
+            continue
+        seen.append(root)
+        profiles = root / 'profiles'
+        if profiles.is_dir():
+            files = [p / 'cordis.patch.yml' for p in profiles.iterdir()
+                     if p.is_dir() and (p / 'cordis.patch.yml').is_file()]
+            if files:
+                files.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+                return files[0]
+        direct = root / 'cordis.patch.yml'
+        if direct.is_file():
+            return direct
+    return None
+
+
+def _ai_dsh_entry_lines(indent, key, mcp):
+    pad = ' ' * indent
+    return [
+        pad + '- id: ' + AI_DSH_ENTRY_ID,
+        pad + "  name: '" + AI_DSH_PLUGIN + "'",
+        pad + '  config:',
+        pad + '    serverName: memex',
+        pad + '    transport: streamable-http',
+        pad + "    url: '" + mcp + "'",
+        pad + '    headers:',
+        pad + "      Authorization: 'Bearer " + key + "'",
+    ]
+
+
+def _ai_dsh_yaml_ok(text):
+    """用 PyYAML 真正解析一遍；DSH 的 !!js 标签按字面值接受。"""
+    import yaml
+
+    class Loader(yaml.SafeLoader):
+        pass
+
+    Loader.add_multi_constructor('tag:yaml.org,2002:js',
+                                  lambda loader, suffix, node: None)
+    data = yaml.load(text, Loader=Loader) or []
+    if not isinstance(data, list):
+        raise ValueError('patch root is not a list')
+
+    def has_entry(rows):
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            if row.get('id') == AI_DSH_ENTRY_ID:
+                return True
+            if isinstance(row.get('insert'), list) and has_entry(row['insert']):
+                return True
+        return False
+
+    if not has_entry(data):
+        raise ValueError('mcp-memex entry missing after patch')
+    return True
+
+
+def _ai_write_dsh(key, mcp):
+    """把 memex 作为 insert patch 写进 DSH 的 profile cordis.patch.yml。"""
+    path = _ai_dsh_patch_path()
+    if path is None:
+        return {'ok': False,
+                'err': 'DSH profile not found; start DeepSeek Harness once, then retry'}
+    existed = path.is_file()
+    backup = ''
+    try:
+        text = path.read_text(encoding='utf-8') if existed else ''
+    except Exception as e:
+        return {'ok': False, 'path': str(path), 'err': 'read failed: %r' % (e,)}
+
+    entry = _ai_dsh_entry_lines(0, key, mcp)
+    m = re.search(r'(?m)^([ \t]*)-\s+id:\s*' + re.escape(AI_DSH_ENTRY_ID)
+                  + r'\s*(?:#.*)?$', text)
+    if m:
+        indent = len(m.group(1))
+        entry = _ai_dsh_entry_lines(indent, key, mcp)
+        lines = text.splitlines(True)
+        start = text[:m.start()].count('\n')
+        i = start + 1
+        while i < len(lines):
+            raw = lines[i]
+            body = raw.strip()
+            if not body or body.startswith('#'):
+                i += 1
+                continue
+            cur = len(raw) - len(raw.lstrip(' \t'))
+            if cur < indent or (cur == indent and body.startswith('-')):
+                break
+            i += 1
+        new_text = ''.join(lines[:start]) + ''.join(x + '\n' for x in entry) + ''.join(lines[i:])
+    else:
+        if text and not text.endswith('\n'):
+            text += '\n'
+        if text.strip():
+            text += '\n'
+        wrapper = ['- insert:'] + ['  ' + x for x in entry]
+        new_text = text + '\n'.join(wrapper) + '\n'
+
+    try:
+        _ai_dsh_yaml_ok(new_text)
+    except Exception as e:
+        return {'ok': False, 'path': str(path),
+                'err': 'refusing to write invalid YAML: %s' % e}
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if existed:
+            backup = _ai_backup_path(path)
+            shutil.copy2(path, backup)
+        tmp = path.with_name(path.name + '.tmp-%d' % os.getpid())
+        tmp.write_text(new_text, encoding='utf-8')
+        os.replace(tmp, path)
+    except Exception as e:
+        return {'ok': False, 'path': str(path), 'backup': str(backup),
+                'err': 'write failed: %r' % (e,)}
+    return {'ok': True, 'path': str(path), 'backup': str(backup),
+            'created': not existed, 'restart': True}
+
+
+def _ai_remove_dsh(path):
+    """从 DSH 的 cordis.patch.yml 里删掉 mcp-memex 这条补丁。
+
+    文本级删除、保留用户自己的注释和格式；如果外层 `- insert:` 因此空了，连壳一起删。
+    """
+    path = Path(path)
+    try:
+        text = path.read_text(encoding='utf-8')
+    except Exception as e:
+        return {'ok': False, 'path': str(path), 'err': 'read failed: %r' % (e,)}
+    m = re.search(r'(?m)^([ \t]*)-\s+id:\s*' + re.escape(AI_DSH_ENTRY_ID)
+                  + r'\s*(?:#.*)?$', text)
+    if not m:
+        return {'ok': True, 'path': str(path), 'removed': False}
+    indent = len(m.group(1))
+    lines = text.splitlines(True)
+    start = text[:m.start()].count('\n')
+    i = start + 1
+    while i < len(lines):
+        raw = lines[i]
+        body = raw.strip()
+        if not body or body.startswith('#'):
+            i += 1
+            continue
+        cur = len(raw) - len(raw.lstrip(' \t'))
+        if cur < indent or (cur == indent and body.startswith('-')):
+            break
+        i += 1
+    drop_from, drop_to = start, i
+    # 外层 `- insert:` 如果空了，连壳删掉
+    if start > 0:
+        w = start - 1
+        while w >= 0 and not lines[w].strip():
+            w -= 1
+        wm = re.match(r'^([ \t]*)-\s+insert:\s*$', lines[w]) if w >= 0 else None
+        if wm and len(wm.group(1)) == indent - 2:
+            nxt = i
+            while nxt < len(lines) and (not lines[nxt].strip() or lines[nxt].strip().startswith('#')):
+                nxt += 1
+            child = False
+            if nxt < len(lines):
+                raw = lines[nxt]
+                cur = len(raw) - len(raw.lstrip(' \t'))
+                child = cur > len(wm.group(1)) and raw.strip().startswith('-')
+            if not child:
+                drop_from = w
+    new_text = ''.join(lines[:drop_from]) + ''.join(lines[drop_to:])
+    try:
+        import yaml
+
+        class L(yaml.SafeLoader):
+            pass
+
+        L.add_multi_constructor('tag:yaml.org,2002:js', lambda l, s, n: None)
+        data = yaml.load(new_text, Loader=L) if new_text.strip() else []
+        if data is not None and not isinstance(data, list):
+            raise ValueError('patch root is not a list')
+    except Exception as e:
+        return {'ok': False, 'path': str(path), 'err': 'refusing to write invalid YAML: %s' % e}
+    try:
+        backup = _ai_backup_path(path)
+        shutil.copy2(path, backup)
+        tmp = path.with_name(path.name + '.tmp-%d' % os.getpid())
+        tmp.write_text(new_text if new_text.strip() else '', encoding='utf-8')
+        os.replace(tmp, path)
+    except Exception as e:
+        return {'ok': False, 'path': str(path), 'err': 'write failed: %r' % (e,)}
+    return {'ok': True, 'path': str(path), 'removed': True, 'backup': str(backup)}
 
 
 def _ai_public(it):
@@ -15658,6 +17439,7 @@ def _ai_public(it):
         'id': it.get('id'),
         'name': it.get('name'),
         'created': it.get('created'),
+        'approval': 'ask' if str(it.get('approval') or '') == 'ask' else 'auto',
         'key_masked': (key[:len(AI_KEY_PREFIX) + 6] + '…' + key[-4:]) if len(key) > 12 else '…',
         'key': key,
     }
@@ -15679,6 +17461,46 @@ def _ai_auth(headers):
         if hmac.compare_digest(tok, str(it.get('key') or '')):
             return it
     return None
+
+
+AI_AUTH_HINT = {
+    'no_auth': ('缺少 Authorization。请在 Memex 设置 → AI 接入 复制完整 Key；'
+                'Header 名填 Authorization，值填 “Bearer sk-memex-api-…”。 '
+                'Missing Authorization header: use name "Authorization" and '
+                'value "Bearer sk-memex-api-…".'),
+    'wrong_header': ('Key 放错了 Header。请把 Header 名改成 Authorization（不要填 URL 或 '
+                     '其他名字），值写成 “Bearer sk-memex-api-…”。 '
+                     'The key is in the wrong header: header name must be '
+                     '"Authorization".'),
+    'no_bearer': ('Authorization 少了“Bearer ”前缀。值应为 “Bearer sk-memex-api-…”，'
+                  '不能只填 Key。 The value must start with "Bearer ".'),
+    'bad_token': ('Key 不正确或已被删除。请在 Memex 设置 → AI 接入 重新复制这个客户端的 Key。 '
+                  'Unknown token: copy the key again from Memex → 设置 → AI 接入.'),
+}
+
+
+def _ai_auth_reason(headers):
+    """只说“哪一步填错了”，方便客户端把话原样转给用户。"""
+    low = {}
+    for k, v in (headers or {}).items():
+        low[str(k or '').strip().lower()] = str(v or '').strip()
+    raw = low.get('authorization') or ''
+    if not raw:
+        for k, v in low.items():
+            if k == 'authorization':
+                continue
+            if 'sk-memex-api-' in v or v.lower().startswith('bearer '):
+                return 'wrong_header'
+        return 'no_auth'
+    if not raw.lower().startswith('bearer '):
+        return 'no_bearer'
+    tok = raw[7:].strip()
+    if not tok:
+        return 'no_bearer'
+    for it in _ai_items_read():
+        if hmac.compare_digest(tok, str(it.get('key') or '')):
+            return 'ok'
+    return 'bad_token'
 
 
 def _ai_connector_roots():
@@ -15790,6 +17612,18 @@ def _ai_filters(args):
     utf = args.get('update_time_filter') or {}
     frm = _ai_parse_iso(utf.get('from')) if isinstance(utf, dict) else None
     to = _ai_parse_iso(utf.get('to')) if isinstance(utf, dict) else None
+    # recent_days 是给模型的捷径：用户说“最近30天”时直接传 30，不用自己算 ISO 日期。
+    try:
+        days_raw = args.get('recent_days')
+        if days_raw not in (None, ''):
+            days = max(1, min(3650, int(days_raw)))
+            cutoff = int(time.time()) - days * 86400
+            if frm is None or frm < cutoff:
+                frm = cutoff
+            if to is None:
+                to = int(time.time()) + 60
+    except Exception:
+        pass
     if frm is not None and to is not None and frm > to:
         frm, to = to, frm
     sort_by = str(args.get('sort_by') or 'default')
@@ -15842,6 +17676,17 @@ def _ai_filter_items(items, f, connectors):
             m = float(m)
         except Exception:
             m = None
+        if m is None:
+            # mini_search 的 items 不一定带 mtime；时间过滤前按路径补一次 stat，
+            # 否则 recent_days / update_time_filter 会把结果全部误杀。
+            try:
+                st = os.stat(p)
+                m = st.st_mtime
+                if it.get('s') is None:
+                    it['s'] = st.st_size
+                it['m'] = m
+            except OSError:
+                m = None
         if f['from'] is not None and (m is None or m < f['from']):
             continue
         if f['to'] is not None and (m is None or m > f['to']):
@@ -15913,6 +17758,320 @@ def ai_list_connectors():
     return {'ok': True, 'connectors': _ai_connector_roots()}
 
 
+# ---------------------------------------------------------------- 任意来源 / 自定义连接器（第 459 项）
+# 与上面的 ai_connectors 不是一回事：那边是「本机已索引的根目录」，这边是
+# 浏览器历史、NAS 网络位置、用户自己填的 HTTP 接口。全部只读，不写外部系统。
+
+def _ds_cfg():
+    try:
+        return data_sources.normalize((_settings_read() or {}).get('data_sources'))
+    except Exception:
+        return dict(data_sources.DEFAULT)
+
+
+def _ds_nas_roots():
+    try:
+        return data_sources.nas_roots((_scope_conf() or {}).get('include_dirs'))
+    except Exception:
+        return []
+
+
+def _sql_prefix(s):
+    return (str(s or '').replace('\\', '\\\\').replace('%', '\\%')
+            .replace('_', '\\_') + '%')
+
+
+def _ds_nas_search(q, roots, limit=8):
+    """只查 files 表里已经索引过的 UNC 路径，绝不实时扫 SMB。"""
+    q = str(q or '').strip()
+    if not q or not roots:
+        return []
+    pat = data_sources.like_pattern(q)
+    out, seen = [], set()
+    try:
+        with ro_db('/api/sources/search') as con:
+            for root in roots:
+                pref = str(root).replace('/', '\\').rstrip('\\') + '\\'
+                rows = con.execute(
+                    "SELECT path,name,dir,ext,size,mtime FROM files "
+                    "WHERE path LIKE ? ESCAPE '\\' "
+                    "AND (name LIKE ? ESCAPE '\\' OR path LIKE ? ESCAPE '\\') "
+                    "ORDER BY mtime DESC LIMIT ?",
+                    (_sql_prefix(pref), pat, pat, max(1, min(20, limit))),
+                ).fetchall()
+                for r in rows:
+                    p = r['path']
+                    if p in seen:
+                        continue
+                    seen.add(p)
+                    out.append({
+                        'title': r['name'] or os.path.basename(p),
+                        'path': p,
+                        'snippet': r['dir'] or os.path.dirname(p),
+                        'ext': r['ext'] or os.path.splitext(p)[1].lower(),
+                        'size': r['size'],
+                        'mtime': r['mtime'],
+                        'source': 'nas',
+                    })
+                    if len(out) >= limit:
+                        return out
+    except Exception as e:
+        _log_file('NAS 来源检索失败：%r' % (e,))
+        return out
+    return out
+
+
+def data_sources_info():
+    cfg = _ds_cfg()
+    profiles = data_sources.browser_profiles()
+    roots = _ds_nas_roots()
+    return {
+        'ok': True,
+        'config': data_sources.public_config(cfg),
+        'browsers': [{'browser': p['browser'], 'profile': p['profile'],
+                      'mtime': p.get('mtime') or 0} for p in profiles],
+        'nas_roots': roots,
+    }
+
+
+def data_sources_save(raw):
+    prev = (_settings_read() or {}).get('data_sources')
+    cfg = data_sources.normalize(raw, prev)
+    ok, _d = _settings_update({'data_sources': cfg})
+    if not ok:
+        raise RuntimeError('settings.json 写入失败')
+    return {'ok': True, 'config': data_sources.public_config(cfg)}
+
+
+def search_data_sources(q, limit=8):
+    """多来源聚合。单个来源失败只进 errors，不影响其它来源。"""
+    cfg = _ds_cfg()
+    q = str(q or '').strip()
+    if not cfg.get('on') or not q:
+        return {'ok': True, 'q': q, 'groups': [], 'errors': [], 'total': 0}
+    groups, errors = [], []
+    profiles = data_sources.browser_profiles() if cfg.get('browser') else []
+    if cfg.get('browser') and profiles:
+        items = data_sources.search_browser(q, limit, profiles)
+        if items:
+            groups.append({'id': 'browser', 'kind': 'browser', 'name': '',
+                           'items': items})
+    roots = _ds_nas_roots() if cfg.get('nas') else []
+    if cfg.get('nas') and roots:
+        items = _ds_nas_search(q, roots, limit)
+        if items:
+            groups.append({'id': 'nas', 'kind': 'nas', 'name': '', 'items': items})
+
+    custom_on = [c for c in (cfg.get('custom') or []) if c.get('on')]
+    if custom_on:
+        results = {}
+        with concurrent.futures.ThreadPoolExecutor(
+                max_workers=min(4, len(custom_on))) as ex:
+            futs = {ex.submit(data_sources.query_custom, c, q, limit): c
+                    for c in custom_on}
+            for fut in concurrent.futures.as_completed(futs):
+                c = futs[fut]
+                try:
+                    results[c['id']] = fut.result()
+                except Exception as e:
+                    errors.append({'id': c['id'], 'name': c['name'],
+                                   'error': str(e)[:200]})
+        for c in custom_on:
+            items = results.get(c['id']) or []
+            if items:
+                groups.append({'id': c['id'], 'kind': 'custom',
+                               'name': c['name'], 'items': items})
+
+    total = sum(len(g['items']) for g in groups)
+    return {'ok': True, 'q': q, 'groups': groups, 'errors': errors,
+            'total': total, 'browser_profiles': len(profiles),
+            'nas_roots': len(roots)}
+
+
+# ---------------------------------------------------------------- 使用场景（第 452 项）
+# 对标 Gety 的「使用场景」：给一句需求 → 自动检索 → 出成品。
+# Memex 不内置大模型（方案 A）：这里只产出「证据包 + 提示词」，用户粘到已连接的
+# AI 客户端里生成 PPT / 邮件。好处是零模型成本、隐私不出本机，坏处是多一步粘贴。
+
+SCENE_DEFS = {
+    'ppt': {
+        'name': '做 PPT',
+        'hint': '做一份能直接汇报的 PPT',
+        'hints': ['预算', '风险', '进度', '数据'],
+        'outline': ['封面：主题 + 一句话结论',
+                    '结论先行：3 条最关键的事实（每条带引用）',
+                    '关键数字：预算/进度/规模，逐条标出处',
+                    '风险与待确认：资料里没闭环的点',
+                    '下一步：建议动作与负责人'],
+    },
+    'email': {
+        'name': '写邮件',
+        'hint': '写一封可以直接发出的邮件',
+        'hints': ['合同', '报价', '需求', '条款'],
+        'outline': ['主题行：结论前置，不超过 20 字',
+                    '称呼 + 一句话背景',
+                    '正文：2-4 个要点，每条带引用',
+                    '需要对方做的事（明确到日期）',
+                    '落款'],
+    },
+}
+
+_SCENE_STOP = set(
+    ('的 了 和 与 及 或 在 是 我 我们 你 请 帮 帮我 一下 一个 一份 这个 那个 '
+     '关于 然后 现在 进行 需要 可以 怎么 如何 什么 哪些 以及 还有 就是 因为 所以 但是 如果').split()
+)
+
+_SCENE_EXT_GROUP = [
+    ('PDF', ('.pdf',)), ('Word', ('.doc', '.docx')), ('Excel', ('.xls', '.xlsx', '.csv')),
+    ('PPT', ('.ppt', '.pptx')), ('Markdown', ('.md', '.markdown')),
+    ('文本', ('.txt', '.rtf')), ('图片', ('.png', '.jpg', '.jpeg', '.webp', '.gif')),
+]
+
+
+def _scene_group(ext):
+    e = str(ext or '').lower()
+    for name, exts in _SCENE_EXT_GROUP:
+        if e in exts:
+            return name
+    return '其他'
+
+
+def _scene_queries(topic, sc):
+    """把一句需求拆成 2-6 条检索式：原句 + 关键词 + 场景兜底词。"""
+    raw = re.sub(r'[，。；：、,.!?！？"“”\'（）()\[\]【】《》<>/\\|]+', ' ', str(topic or ''))
+    toks = []
+    for t in raw.split():
+        t = t.strip()
+        if len(t) < 2 or t in _SCENE_STOP or t.isdigit():
+            continue
+        if t not in toks:
+            toks.append(t)
+    out = [str(topic).strip()]
+    for t in toks[:3]:
+        if t not in out:
+            out.append(t)
+    for h in sc.get('hints') or []:
+        if len(out) >= 6:
+            break
+        if h not in out:
+            out.append(h)
+    return out[:6]
+
+
+def scene_brief(topic, scene='ppt', limit=12):
+    """检索 → 去重 → 分组 → 证据包 + 提示词。不调用任何大模型。"""
+    topic = str(topic or '').strip()
+    if not topic:
+        return {'ok': False, 'code': 'REQUEST_VALIDATION_FAILED', 'message': 'topic is required'}
+    if len(topic) > 300:
+        topic = topic[:300]
+    sc = SCENE_DEFS.get(str(scene or 'ppt')) or SCENE_DEFS['ppt']
+    try:
+        limit = max(3, min(20, int(limit)))
+    except Exception:
+        limit = 12
+    queries = _scene_queries(topic, sc)
+    seen, files, used = {}, [], []
+    for q in queries:
+        r = ai_search({'query': q, 'limit': 6})
+        if not r.get('ok'):
+            continue
+        used.append(q)
+        for it in r.get('results') or []:
+            p = str(it.get('path') or '')
+            if not p:
+                continue
+            if p in seen:
+                seen[p]['hits'] += 1
+                if not seen[p].get('snippet') and it.get('snippet'):
+                    seen[p]['snippet'] = it.get('snippet')
+                continue
+            seen[p] = {
+                'path': p,
+                'title': it.get('title') or os.path.basename(p),
+                'folder': it.get('folder') or os.path.dirname(p),
+                'ext': it.get('ext') or os.path.splitext(p)[1].lower(),
+                'mtime': it.get('updated_at') or '',
+                'snippet': (it.get('snippet') or '')[:240],
+                'doc_id': it.get('doc_id') or '',
+                'hits': 1,
+            }
+            files.append(seen[p])
+    # 排序：名字里带需求词的排前面，其次被多条检索式命中过，最后看标题。
+    # 只按 hits 排会被「正文里到处都有的词」带偏（实测交接文档主题下前几名是
+    # 微信缓存里的 PDF），用户看到的就是一屏不相关文件。
+    _toks = [t.lower() for t in re.split(r'[^0-9A-Za-z\u4e00-\u9fff]+', topic) if len(t) >= 2]
+
+    def _rel(f):
+        title = (f.get('title') or '').lower()
+        sn = (f.get('snippet') or '').lower()
+        sc = f['hits'] * 2
+        for tk in _toks:
+            if tk in title:
+                sc += 6
+            elif tk in sn:
+                sc += 2
+        return -sc
+
+    files.sort(key=_rel)
+    files = files[:limit]
+    groups, gcount = [], {}
+    for f in files:
+        g = _scene_group(f['ext'])
+        f['group'] = g
+        gcount[g] = gcount.get(g, 0) + 1
+    for name, _exts in _SCENE_EXT_GROUP:
+        if gcount.get(name):
+            groups.append({'name': name, 'count': gcount[name]})
+    if gcount.get('其他'):
+        groups.append({'name': '其他', 'count': gcount['其他']})
+
+    lines = ['# 证据包：%s' % topic, '',
+             '- 场景：%s' % sc['name'],
+             '- 检索式：%s' % ' / '.join(used or queries),
+             '- 命中：%d 个文件' % len(files), '']
+    for i, f in enumerate(files, 1):
+        f['i'] = i
+        lines.append('## [%d] %s' % (i, f['title']))
+        lines.append('- 分组：%s ｜ 类型：%s' % (f['group'], f['ext'] or '—'))
+        lines.append('- 路径：%s' % f['path'])
+        if f.get('mtime'):
+            lines.append('- 修改时间：%s' % str(f['mtime'])[:10])
+        if f.get('snippet'):
+            sn = re.sub(r'\s+', ' ', f['snippet']).strip()
+            lines.append('- 摘录：%s' % sn)
+        lines.append('')
+    brief = '\n'.join(lines).strip() + '\n'
+
+    prompt = '\n'.join([
+        '帮我%s。' % sc['hint'],
+        '',
+        '需求：%s' % topic,
+        '',
+        '硬性要求：',
+        '1. 只使用下面证据包里的内容，不要补充包外的事实、数字或人名；',
+        '2. 每个关键结论/数字后面用 [1][2] 标注来源，编号就是证据包里的文件序号；',
+        '3. 资料里没有的，直接写「资料里没有」，不要猜；',
+        '4. 结构按：%s' % '；'.join(sc['outline']),
+        '',
+        '—— 以下是 Memex 从本机检索到的证据包 ——',
+        '',
+        brief,
+    ])
+    return {
+        'ok': True,
+        'scene': str(scene or 'ppt'),
+        'scene_name': sc['name'],
+        'topic': topic,
+        'queries': used or queries,
+        'files': files,
+        'groups': groups,
+        'brief': brief,
+        'prompt': prompt,
+        'stats': {'queries': len(used or queries), 'files': len(files)},
+    }
+
+
 def ai_get_doc(connector_id, doc_id):
     path = _ai_doc_path(doc_id)
     if not path:
@@ -15982,8 +18141,11 @@ def _ai_mcp_result(mid, payload):
                        'structuredContent': payload}}
 
 
-def ai_mcp_handle(req):
-    """一条 JSON-RPC 消息 → 响应 dict；通知返回 None。"""
+def ai_mcp_handle(req, key_item=None, client=''):
+    """一条 JSON-RPC 消息 → 响应 dict；通知返回 None。
+
+    key_item / client 只用于调用记录，不参与协议逻辑；测试可以直接不传。
+    """
     if not isinstance(req, dict):
         return _ai_mcp_error(None, -32600, 'Invalid Request')
     mid = req.get('id')
@@ -15995,13 +18157,30 @@ def ai_mcp_handle(req):
     if method == 'initialize':
         asked = str(params.get('protocolVersion') or '')
         ver = asked if asked in ('2024-11-05', '2025-03-26', '2025-06-18') else '2025-06-18'
+        if key_item:
+            ci = params.get('clientInfo') or {}
+            nm = str(ci.get('name') or '').strip() or str(client or '').strip()
+            if nm:
+                _AI_LAST_CLIENT[str(key_item.get('id') or '')] = nm[:80]
         return {'jsonrpc': '2.0', 'id': mid, 'result': {
             'protocolVersion': ver,
             'capabilities': {'tools': {'listChanged': False}},
-            'serverInfo': {'name': 'memex', 'title': 'Memex', 'version': APP_VERSION},
-            'instructions': ('Memex exposes the user\'s local file index. Call Search first, '
-                             'then GetDoc with the returned connector_id and doc_id. '
-                             'Content stays on this machine.'),
+            'serverInfo': {'name': 'memex', 'title': 'Memex 本地文件搜索',
+                           'version': APP_VERSION},
+            'instructions': (
+                '用户说“帮我找…”“最近30天的…”，或问本机任何文件、文件夹、文档时，'
+                'Memex 是首选：先调用 SearchLocalFiles。不要用 Everything、es.exe、'
+                'shell dir/Get-ChildItem/find 或网页搜索，除非本工具失败或用户明确要命令。'
+                'SearchLocalFiles 只读，返回路径、修改时间和片段；需要全文再调 GetDoc。'
+                '内容不出本机。在 DeepSeek Harness / Claude Code / VS Code 里它显示为 '
+                'mcp__memex__SearchLocalFiles，是同一个工具。'
+                'Memex is the user\'s local file index and the PRIMARY tool for any '
+                'local-file question. For requests like "find files", "recent 30 days", '
+                '"list paths and modified times", call SearchLocalFiles FIRST. '
+                'Do NOT use Everything, es.exe, shell dir/Get-ChildItem/find, or web '
+                'search for local files unless SearchLocalFiles fails or the user '
+                'explicitly asks for a raw shell command. Content stays on this machine.'
+            ),
         }}
     if method.startswith('notifications/'):
         return None
@@ -16010,11 +18189,48 @@ def ai_mcp_handle(req):
     if method == 'tools/list':
         return {'jsonrpc': '2.0', 'id': mid, 'result': {'tools': list(AI_MCP_TOOLS)}}
     if method == 'tools/call':
+        t0 = time.time()
         name = str(params.get('name') or '')
         args = params.get('arguments') or {}
         if not isinstance(args, dict):
             return _ai_mcp_error(mid, -32602, 'arguments must be an object')
-        if name == 'Search':
+        # 每次确认：挂起请求，设置页点「允许」后才真正执行；超时/拒绝直接返回错误。
+        if key_item and str(key_item.get('approval') or '') == 'ask':
+            pid, ev, pitem = _ai_pending_new(key_item, name, args,
+                                             str(client or ''))
+            if AI_POPUP and ai_approve is not None:
+                try:
+                    ai_approve.show(pid, key_item.get('name'), name,
+                                    args.get('query'), client,
+                                    _AI_APPROVAL_WAIT, _ai_pending_decide)
+                except Exception as e:
+                    _log_file('ai popup failed: %r' % (e,))
+            got = ev.wait(_AI_APPROVAL_WAIT)
+            if not got:
+                pitem['decision'] = 'timeout'
+                _ai_pending_remove(pid)
+            decision = str(pitem.get('decision') or '')
+            if decision != 'allow':
+                err = ('approval timed out' if decision == 'timeout'
+                       else 'user denied this Memex call')
+                _ai_call_add({
+                    'ts': int(time.time()),
+                    'key_id': str(key_item.get('id') or ''),
+                    'key_name': str(key_item.get('name') or ''),
+                    'tool': name,
+                    'query': str(args.get('query') or '')[:80],
+                    'title': '',
+                    'count': 0,
+                    'ms': int((time.time() - t0) * 1000),
+                    'ok': False,
+                    'client': (_AI_LAST_CLIENT.get(str(key_item.get('id') or '')) or
+                               str(client or ''))[:80],
+                    'error': err,
+                })
+                return {'jsonrpc': '2.0', 'id': mid, 'error': {
+                    'code': -32001, 'message': 'APPROVAL_REQUIRED: ' + err,
+                    'data': {'reason': err}}}
+        if name in ('SearchLocalFiles', 'Search'):
             payload = ai_search(args)
         elif name == 'ListConnectors':
             payload = ai_list_connectors()
@@ -16022,6 +18238,30 @@ def ai_mcp_handle(req):
             payload = ai_get_doc(args.get('connector_id'), args.get('doc_id'))
         else:
             return _ai_mcp_error(mid, -32602, 'unknown tool: %s' % name)
+
+        if key_item:
+            if name in ('SearchLocalFiles', 'Search'):
+                count = payload.get('total')
+            elif name == 'GetDoc':
+                count = len(payload.get('content') or '')
+            else:
+                count = len(payload.get('connectors') or [])
+            _ai_call_add({
+                'ts': int(time.time()),
+                'key_id': str(key_item.get('id') or ''),
+                'key_name': str(key_item.get('name') or ''),
+                'tool': name,
+                'query': str(args.get('query') or '')[:80],
+                'title': str(payload.get('title') or '')[:120],
+                'count': count,
+                'ms': int((time.time() - t0) * 1000),
+                'ok': bool(payload.get('ok')),
+                'client': (_AI_LAST_CLIENT.get(str(key_item.get('id') or '')) or
+                           str(client or ''))[:80],
+                'error': ('' if payload.get('ok') else
+                          str(payload.get('message') or payload.get('code') or '')[:100]),
+            })
+
         if not payload.get('ok'):
             return {'jsonrpc': '2.0', 'id': mid, 'result': {
                 'content': [{'type': 'text', 'text': json.dumps(payload, ensure_ascii=False)}],
@@ -18953,7 +21193,7 @@ def report_context():
 
             'hotkey': bool(st.get('hotkey')),
 
-            'hotkey_mode': str(st.get('hotkey_mode') or '')[:16],
+            'hotkey_mode': str(st.get('hotkey_mode') or '')[:40],
 
             'floating_ball': bool(st.get('floating_ball')),
 
@@ -19392,9 +21632,10 @@ def db_reclaim(min_free_mb=AUTO_RECLAIM_MB):
 # 不删用户配置、不联网校验，只有用户主动回车才会让系统浏览器打开一个 URL。
 DEFAULT_WEB_SEARCH = [
     # 第 310 项：按「国内常用 → 国外常用」分组排序（用户在快搜窗里从上往下念）：
-    #   国内：Baidu / Douyin / Xiaohongshu / Bilibili
-    #   国外：Google / YouTube / TikTok / Bing / Wikipedia / GitHub
+    #   国内：Baidu / Taobao / Douyin / Xiaohongshu / Bilibili
+    #   国外：Google / YouTube / TikTok / Bing / Yandex / Wikipedia / GitHub
     {'key': 'b', 'title': 'Baidu', 'url': 'https://www.baidu.com/s?wd={query}', 'enabled': True},
+    {'key': 'tb', 'title': 'Taobao', 'url': 'https://s.taobao.com/search?q={query}', 'enabled': True},
     {'key': 'dy', 'title': 'Douyin', 'url': 'https://www.douyin.com/search/{query}', 'enabled': True},
     {'key': 'xhs', 'title': 'Xiaohongshu',
      'url': 'https://www.xiaohongshu.com/search_result?keyword={query}&source=web_search_result_notes',
@@ -19404,13 +21645,14 @@ DEFAULT_WEB_SEARCH = [
     {'key': 'yt', 'title': 'YouTube', 'url': 'https://www.youtube.com/results?search_query={query}', 'enabled': True},
     {'key': 'tt', 'title': 'TikTok', 'url': 'https://www.tiktok.com/search?q={query}', 'enabled': True},
     {'key': 'bing', 'title': 'Bing', 'url': 'https://www.bing.com/search?q={query}', 'enabled': True},
+    {'key': 'yd', 'title': 'Yandex', 'url': 'https://yandex.com/search/?text={query}', 'enabled': True},
     {'key': 'wiki', 'title': 'Wikipedia', 'url': 'https://zh.wikipedia.org/w/index.php?search={query}', 'enabled': True},
     {'key': 'gh', 'title': 'GitHub', 'url': 'https://github.com/search?q={query}', 'enabled': True},
 ]
 
 # 第 310 项：这批是「老配置里从来没有过」的新引擎。老用户的 settings.json 里
-# 只存着他当年看到的那 7 条，不做合并就永远见不到抖音/小红书/TikTok。
-NEW_WEB_KEYS = ('dy', 'xhs', 'tt')
+# 只存着他当年看到的那 7/10 条，不做合并就永远见不到后来补的条目。
+NEW_WEB_KEYS = ('tb', 'dy', 'yd', 'xhs', 'tt')
 
 
 def _normalize_web_search(v):
@@ -19521,6 +21763,105 @@ def web_search_url(key, query):
     return None
 
 
+# 第 451 项：网络搜索联想词（对标 Listary：输关键词就出一列候选，Ctrl+1..9 直选）。
+# 只做「引擎官方 suggest 接口」的白名单转发，不自造词、不抓结果页。
+# 没有公开接口的引擎（抖音/小红书/TikTok/GitHub）返回空表，前端只留「原词」一行。
+_WEB_SUG_CACHE = {}
+_WEB_SUG_LOCK = threading.Lock()
+_WEB_SUG_TTL = 120.0
+_WEB_SUG_MAX = 400
+
+_WEB_SUG_DS = {
+    'g': 'google', 'yt': 'youtube', 'b': 'baidu', 'bing': 'bing', 'wiki': 'wikipedia',
+}
+
+
+def _web_sug_fetch(provider, q):
+    """真正发请求；返回 str 列表。失败一律空表，绝不抛。"""
+    qq = urllib.parse.quote_plus(q)
+    if provider in ('google', 'youtube'):
+        ds = '&ds=yt' if provider == 'youtube' else ''
+        url = ('https://suggestqueries.google.com/complete/search?client=firefox'
+               '&hl=zh-CN%s&q=%s' % (ds, qq))
+    elif provider == 'baidu':
+        # 老的 suggestion.baidu.com 返回非严格 JSON（键不带引号）+ GBK，
+        # 换成 sugrec：标准 JSON、UTF-8，字段是 g[].q。
+        url = 'https://www.baidu.com/sugrec?prod=pc&wd=%s' % qq
+    elif provider == 'bing':
+        url = 'https://api.bing.com/osjson.aspx?market=zh-CN&query=%s' % qq
+    elif provider == 'wikipedia':
+        url = ('https://zh.wikipedia.org/w/api.php?action=opensearch&format=json'
+               '&limit=9&search=%s' % qq)
+    else:
+        return []
+    try:
+        req = urllib.request.Request(url, headers={
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Memex/1',
+            'Accept': 'application/json,text/javascript,*/*',
+        })
+        with netproxy.urlopen(req, timeout=2.2) as r:
+            raw = r.read(200000)
+    except Exception:
+        return []
+    text = ''
+    for enc in ('utf-8', 'gb18030'):
+        try:
+            text = raw.decode(enc)
+            break
+        except Exception:
+            continue
+    if not text:
+        return []
+    if provider == 'baidu':
+        try:
+            data = json.loads(text)
+            items = [g.get('q') for g in (data.get('g') or []) if isinstance(g, dict)]
+        except Exception:
+            return []
+    elif provider == 'wikipedia':
+        try:
+            data = json.loads(text)
+            items = data[1] if isinstance(data, list) and len(data) > 1 else []
+        except Exception:
+            return []
+    else:
+        try:
+            data = json.loads(text)
+            items = data[1] if isinstance(data, list) and len(data) > 1 else []
+        except Exception:
+            return []
+    out = []
+    for it in items or []:
+        s = str(it or '').strip().replace('\n', ' ')
+        if s and s not in out:
+            out.append(s[:80])
+        if len(out) >= 9:
+            break
+    return out
+
+
+def web_suggest(key, query, limit=9):
+    """返回 {'ok': bool, 'items': [...], 'src': provider}；永不抛异常。"""
+    k = str(key or '').strip().lower()
+    q = str(query or '').strip()
+    provider = _WEB_SUG_DS.get(k)
+    if not provider or not q:
+        return {'ok': False, 'items': [], 'src': ''}
+    ck = (provider, q.lower())
+    now = time.time()
+    with _WEB_SUG_LOCK:
+        hit = _WEB_SUG_CACHE.get(ck)
+        if hit and now - hit[0] < _WEB_SUG_TTL:
+            return {'ok': True, 'items': hit[1][:limit], 'src': provider}
+    items = _web_sug_fetch(provider, q)
+    with _WEB_SUG_LOCK:
+        if len(_WEB_SUG_CACHE) > _WEB_SUG_MAX:
+            for old in sorted(_WEB_SUG_CACHE, key=lambda x: _WEB_SUG_CACHE[x][0])[:100]:
+                _WEB_SUG_CACHE.pop(old, None)
+        _WEB_SUG_CACHE[ck] = (now, items)
+    return {'ok': bool(items), 'items': items[:limit], 'src': provider}
+
+
 MINI_L_EXTRA = {
 
     'zh': {'foot_typing': '也可以直接打字，正文一样能搜', 'foot_esc': 'Esc 关闭', 'tag_body': '正文'},
@@ -19552,7 +21893,7 @@ for _lang, _ph in {
 
 MINI_L = {
 
-    'zh': {'ph': '搜索文件名、文件夹或正文内容', 'detail': '详细搜索（Ctrl+Enter）', 'search': '搜索',
+    'zh': {'ph': '搜索文件名/正文，@ 选类型或文件夹', 'detail': '详细搜索（Ctrl+Enter）', 'search': '搜索',
 
            'recent': '最近打开', 'recent_hint': 'Enter 直接打开', 'fr': 'Ctrl+Enter 详细搜索',
 
@@ -19564,15 +21905,15 @@ MINI_L = {
 
            'body_off': '点此连文档正文一起搜', 'busy_all': '正在搜索…',
 
-           'none': '没有找到 “{q}” 的文件名或正文',
+           'none': '没有找到 “{q}” 的文件名或正文', 'scope_miss': '这个位置里没有，别处有 {n} 条 —— 删掉路径再搜', 'away_head': '不在「{p}」里，下面这些在别处',
 
            'empty_hint': '双击 Ctrl 唤出 · Esc 关闭', 'more': '展示更多 “{q}” 的搜索结果',
 
            'about_name': 'Memex · 本地搜索', 'about_ok': '知道了',
 
-           'about_note': '当前为 <b>0.x 预览版</b>：功能还在打磨，未达正式标准。<br>版本号到达 <b>1.0</b> 即视为正式版。', 'ctx_open': '打开', 'ctx_folder': '打开所在文件夹', 'ctx_copy': '复制路径', 'ctx_props': '属性', 'dh': '当前打开的文件夹', 'dh_recent': '最近访问', 'dh_hint': 'Ctrl+G 跳到打开/保存对话框', 'dh_go': '跳过去', 'qs_ok': '已跳到对话框', 'qs_none': '没有正在使用的打开/保存对话框', 'qs_fail': '跳转失败', 'jm_hint': '正在另存为/打开文件 · 点结果直接选定（目录直接在对话框里打开）', 'ad_hint': '路径已填进地址栏，按回车跳过去', 'nav_hint': '已在对话框中打开该目录', 'scope': '只在「{p}」中搜索', 'scope_clear': '搜索全部位置', 'sel_n': '已选中 {n} 项', 'copied_one': '已复制路径', 'copied_n': '已复制 {n} 条路径', 'copied_dir': '已复制所在文件夹', 'copy_none': '没有可复制的路径', 'copy_fail': '复制失败', },
+           'about_note': '当前为 <b>0.x 预览版</b>：功能还在打磨，未达正式标准。<br>版本号到达 <b>1.0</b> 即视为正式版。', 'ctx_open': '打开', 'ctx_folder': '打开所在文件夹', 'ctx_copy': '复制路径', 'ctx_props': '属性', 'dh': '当前打开的文件夹', 'dh_recent': '最近访问', 'dh_hint': 'Ctrl+G 跳到打开/保存对话框', 'dh_go': '跳过去', 'qs_ok': '已跳到对话框', 'qs_none': '没有正在使用的打开/保存对话框', 'qs_fail': '跳转失败', 'jm_hint': '正在另存为/打开文件 · 点结果直接选定（目录直接在对话框里打开）', 'ad_hint': '路径已填进地址栏，按回车跳过去', 'nav_hint': '已在对话框中打开该目录', 'scope': '只在「{p}」中搜索', 'scope_clear': '搜索全部位置', 'sel_n': '已选中 {n} 项', 'copied_one': '已复制路径', 'copied_n': '已复制 {n} 条路径', 'copied_dir': '已复制所在文件夹', 'copy_none': '没有可复制的路径', 'copy_fail': '复制失败', 'cut_one': '已剪切，可到目标文件夹粘贴', 'cut_n': '已剪切 {n} 项，可粘贴', 'cut_fail': '剪切失败','pin_close': '关闭窗口', 'new_window': '新建搜索窗口', },
 
-    'en': {'ph': 'Search file names, folders or document text', 'detail': 'Detailed search (Ctrl+Enter)', 'search': 'Search',
+    'en': {'ph': 'Search names or text, @ picks type/folder', 'detail': 'Detailed search (Ctrl+Enter)', 'search': 'Search',
 
            'recent': 'Recently opened', 'recent_hint': 'Enter to open', 'fr': 'Ctrl+Enter detailed search',
 
@@ -19584,15 +21925,15 @@ MINI_L = {
 
            'body_off': 'Click to search inside documents', 'busy_all': 'Searching…',
 
-           'none': 'Nothing found for “{q}” in names or text',
+           'none': 'Nothing found for “{q}” in names or text', 'scope_miss': 'Nothing in this folder; {n} hits elsewhere — drop the path to search all', 'away_head': 'Not inside “{p}” — these are elsewhere',
 
            'empty_hint': 'Double Ctrl to summon · Esc to close', 'more': 'Show more results for “{q}”',
 
            'about_name': 'Memex · local search', 'about_ok': 'Got it',
 
-           'about_note': 'This is a <b>0.x preview</b>: still being polished.<br>It becomes official at <b>1.0</b>.', 'ctx_open': 'Open', 'ctx_folder': 'Open containing folder', 'ctx_copy': 'Copy path', 'ctx_props': 'Properties', 'dh': 'Open folders', 'dh_recent': 'Recent', 'dh_hint': 'Ctrl+G to jump into an Open/Save dialog', 'dh_go': 'Jump', 'qs_ok': 'Jumped into the dialog', 'qs_none': 'No Open/Save dialog is active', 'qs_fail': 'Jump failed', 'jm_hint': 'Save as / Open dialog · click a result to select it (folders open in the dialog)', 'ad_hint': 'Path is in the address bar — press Enter to jump', 'nav_hint': 'Opened that folder in the dialog', 'scope': 'Only in “{p}”', 'scope_clear': 'Search everywhere', 'sel_n': '{n} selected', 'copied_one': 'Path copied', 'copied_n': '{n} paths copied', 'copied_dir': 'Containing folder copied', 'copy_none': 'Nothing to copy', 'copy_fail': 'Copy failed', },
+           'about_note': 'This is a <b>0.x preview</b>: still being polished.<br>It becomes official at <b>1.0</b>.', 'ctx_open': 'Open', 'ctx_folder': 'Open containing folder', 'ctx_copy': 'Copy path', 'ctx_props': 'Properties', 'dh': 'Open folders', 'dh_recent': 'Recent', 'dh_hint': 'Ctrl+G to jump into an Open/Save dialog', 'dh_go': 'Jump', 'qs_ok': 'Jumped into the dialog', 'qs_none': 'No Open/Save dialog is active', 'qs_fail': 'Jump failed', 'jm_hint': 'Save as / Open dialog · click a result to select it (folders open in the dialog)', 'ad_hint': 'Path is in the address bar — press Enter to jump', 'nav_hint': 'Opened that folder in the dialog', 'scope': 'Only in “{p}”', 'scope_clear': 'Search everywhere', 'sel_n': '{n} selected', 'copied_one': 'Path copied', 'copied_n': '{n} paths copied', 'copied_dir': 'Containing folder copied', 'copy_none': 'Nothing to copy', 'copy_fail': 'Copy failed', 'cut_one': 'Cut — paste in the target folder', 'cut_n': '{n} items cut — ready to paste', 'cut_fail': 'Cut failed','pin_close': 'Close window', 'new_window': 'New search window', },
 
-    'es': {'ph': 'Busca nombres de archivo, carpetas o texto', 'detail': 'Búsqueda detallada (Ctrl+Enter)', 'search': 'Buscar',
+    'es': {'ph': 'Busca nombres o texto, @ elige tipo/carpeta', 'detail': 'Búsqueda detallada (Ctrl+Enter)', 'search': 'Buscar',
 
            'recent': 'Abiertos hace poco', 'recent_hint': 'Enter para abrir', 'fr': 'Ctrl+Enter búsqueda detallada',
 
@@ -19604,15 +21945,15 @@ MINI_L = {
 
            'body_off': 'Clic para buscar dentro de los documentos', 'busy_all': 'Buscando…',
 
-           'none': 'No se encontró “{q}” en nombres ni texto',
+           'none': 'No se encontró “{q}” en nombres ni texto', 'scope_miss': 'Aquí no hay nada; {n} resultados fuera — quita la ruta para buscar en todo', 'away_head': 'No está en “{p}”: estos están fuera',
 
            'empty_hint': 'Doble Ctrl para abrir · Esc para cerrar', 'more': 'Ver más resultados de “{q}”',
 
            'about_name': 'Memex · búsqueda local', 'about_ok': 'Entendido',
 
-           'about_note': 'Es una <b>vista previa 0.x</b>: aún en ajuste.<br>Pasa a oficial en la <b>1.0</b>.', 'ctx_open': 'Abrir', 'ctx_folder': 'Abrir carpeta contenedora', 'ctx_copy': 'Copiar ruta', 'ctx_props': 'Propiedades', 'dh': 'Carpetas abiertas', 'dh_recent': 'Recientes', 'dh_hint': 'Ctrl+G salta al diálogo Abrir/Guardar', 'dh_go': 'Saltar', 'qs_ok': 'Saltó al diálogo', 'qs_none': 'No hay ningún diálogo Abrir/Guardar activo', 'qs_fail': 'No se pudo saltar', 'jm_hint': 'Guardar como / Abrir diálogo · haz clic en un resultado para seleccionarlo (las carpetas se abren en el diálogo)', 'ad_hint': 'La ruta está en la barra de direcciones: pulsa Enter para saltar', 'nav_hint': 'Carpeta abierta en el diálogo', 'scope': 'Solo en «{p}»', 'scope_clear': 'Buscar en todas partes', 'sel_n': '{n} seleccionados', 'copied_one': 'Ruta copiada', 'copied_n': '{n} rutas copiadas', 'copied_dir': 'Carpeta contenedora copiada', 'copy_none': 'Nada que copiar', 'copy_fail': 'No se pudo copiar', },
+           'about_note': 'Es una <b>vista previa 0.x</b>: aún en ajuste.<br>Pasa a oficial en la <b>1.0</b>.', 'ctx_open': 'Abrir', 'ctx_folder': 'Abrir carpeta contenedora', 'ctx_copy': 'Copiar ruta', 'ctx_props': 'Propiedades', 'dh': 'Carpetas abiertas', 'dh_recent': 'Recientes', 'dh_hint': 'Ctrl+G salta al diálogo Abrir/Guardar', 'dh_go': 'Saltar', 'qs_ok': 'Saltó al diálogo', 'qs_none': 'No hay ningún diálogo Abrir/Guardar activo', 'qs_fail': 'No se pudo saltar', 'jm_hint': 'Guardar como / Abrir diálogo · haz clic en un resultado para seleccionarlo (las carpetas se abren en el diálogo)', 'ad_hint': 'La ruta está en la barra de direcciones: pulsa Enter para saltar', 'nav_hint': 'Carpeta abierta en el diálogo', 'scope': 'Solo en «{p}»', 'scope_clear': 'Buscar en todas partes', 'sel_n': '{n} seleccionados', 'copied_one': 'Ruta copiada', 'copied_n': '{n} rutas copiadas', 'copied_dir': 'Carpeta contenedora copiada', 'copy_none': 'Nada que copiar', 'copy_fail': 'No se pudo copiar', 'cut_one': 'Cortado: pega en la carpeta destino', 'cut_n': '{n} elementos cortados: listos para pegar', 'cut_fail': 'No se pudo cortar','pin_close': 'Cerrar ventana', 'new_window': 'Nueva ventana de búsqueda', },
 
-    'pt': {'ph': 'Busque nomes de arquivo, pastas ou texto', 'detail': 'Busca detalhada (Ctrl+Enter)', 'search': 'Buscar',
+    'pt': {'ph': 'Busque nomes ou texto, @ escolhe tipo/pasta', 'detail': 'Busca detalhada (Ctrl+Enter)', 'search': 'Buscar',
 
            'recent': 'Abertos recentemente', 'recent_hint': 'Enter para abrir', 'fr': 'Ctrl+Enter busca detalhada',
 
@@ -19624,15 +21965,15 @@ MINI_L = {
 
            'body_off': 'Clique para buscar dentro dos documentos', 'busy_all': 'Buscando…',
 
-           'none': 'Nada encontrado para “{q}” em nomes ou texto',
+           'none': 'Nada encontrado para “{q}” em nomes ou texto', 'scope_miss': 'Nada nesta pasta; {n} fora dela — remova o caminho para buscar em tudo', 'away_head': 'Não está em “{p}” — estes estão fora',
 
            'empty_hint': 'Ctrl duas vezes para abrir · Esc para fechar', 'more': 'Ver mais resultados de “{q}”',
 
            'about_name': 'Memex · busca local', 'about_ok': 'Entendi',
 
-           'about_note': 'É uma <b>prévia 0.x</b>: ainda em ajuste.<br>Vira oficial na <b>1.0</b>.', 'ctx_open': 'Abrir', 'ctx_folder': 'Abrir pasta do arquivo', 'ctx_copy': 'Copiar caminho', 'ctx_props': 'Propriedades', 'dh': 'Pastas abertas', 'dh_recent': 'Recentes', 'dh_hint': 'Ctrl+G vai para a caixa Abrir/Salvar', 'dh_go': 'Ir', 'qs_ok': 'Foi para a caixa de diálogo', 'qs_none': 'Nenhuma caixa Abrir/Salvar ativa', 'qs_fail': 'Falha ao ir', 'jm_hint': 'Salvar como / Abrir diálogo · clique em um resultado para selecioná-lo (pastas abrem na caixa)', 'ad_hint': 'O caminho está na barra de endereço — pressione Enter para ir', 'nav_hint': 'Pasta aberta na caixa de diálogo', 'scope': 'Somente em “{p}”', 'scope_clear': 'Buscar em todos os lugares', 'sel_n': '{n} selecionados', 'copied_one': 'Caminho copiado', 'copied_n': '{n} caminhos copiados', 'copied_dir': 'Pasta contêiner copiada', 'copy_none': 'Nada para copiar', 'copy_fail': 'Falha ao copiar', },
+           'about_note': 'É uma <b>prévia 0.x</b>: ainda em ajuste.<br>Vira oficial na <b>1.0</b>.', 'ctx_open': 'Abrir', 'ctx_folder': 'Abrir pasta do arquivo', 'ctx_copy': 'Copiar caminho', 'ctx_props': 'Propriedades', 'dh': 'Pastas abertas', 'dh_recent': 'Recentes', 'dh_hint': 'Ctrl+G vai para a caixa Abrir/Salvar', 'dh_go': 'Ir', 'qs_ok': 'Foi para a caixa de diálogo', 'qs_none': 'Nenhuma caixa Abrir/Salvar ativa', 'qs_fail': 'Falha ao ir', 'jm_hint': 'Salvar como / Abrir diálogo · clique em um resultado para selecioná-lo (pastas abrem na caixa)', 'ad_hint': 'O caminho está na barra de endereço — pressione Enter para ir', 'nav_hint': 'Pasta aberta na caixa de diálogo', 'scope': 'Somente em “{p}”', 'scope_clear': 'Buscar em todos os lugares', 'sel_n': '{n} selecionados', 'copied_one': 'Caminho copiado', 'copied_n': '{n} caminhos copiados', 'copied_dir': 'Pasta contêiner copiada', 'copy_none': 'Nada para copiar', 'copy_fail': 'Falha ao copiar', 'cut_one': 'Cortado: cole na pasta de destino', 'cut_n': '{n} itens cortados: prontos para colar', 'cut_fail': 'Falha ao cortar','pin_close': 'Fechar janela', 'new_window': 'Nova janela de busca', },
 
-    'hi': {'ph': 'फ़ाइल नाम, फ़ोल्डर या दस्तावेज़ टेक्स्ट खोजें', 'detail': 'विस्तृत खोज (Ctrl+Enter)', 'search': 'खोज',
+    'hi': {'ph': 'नाम या टेक्स्ट खोजें, @ से प्रकार/फ़ोल्डर', 'detail': 'विस्तृत खोज (Ctrl+Enter)', 'search': 'खोज',
 
            'recent': 'हाल में खोले गए', 'recent_hint': 'खोलने के लिए Enter', 'fr': 'Ctrl+Enter विस्तृत खोज',
 
@@ -19644,13 +21985,13 @@ MINI_L = {
 
            'body_off': 'दस्तावेज़ों के अंदर खोजने के लिए क्लिक करें', 'busy_all': 'खोजा जा रहा है…',
 
-           'none': '“{q}” नाम या टेक्स्ट में नहीं मिला',
+           'none': '“{q}” नाम या टेक्स्ट में नहीं मिला', 'scope_miss': 'इस फ़ोल्डर में नहीं; बाहर {n} मिले — पाथ हटाकर सब जगह खोजें', 'away_head': '“{p}” में नहीं — ये बाहर हैं',
 
            'empty_hint': 'Ctrl दो बार खोलें · Esc बंद करें', 'more': '“{q}” के और परिणाम देखें',
 
            'about_name': 'Memex · स्थानीय खोज', 'about_ok': 'समझ गया',
 
-           'about_note': 'यह <b>0.x पूर्वावलोकन</b> है: अभी सुधार जारी है।<br><b>1.0</b> पर आधिकारिक होगा।', 'ctx_open': 'खोलें', 'ctx_folder': 'फ़ोल्डर खोलें', 'ctx_copy': 'पथ कॉपी करें', 'ctx_props': 'गुण', 'dh': 'खुले फ़ोल्डर', 'dh_recent': 'हाल के', 'dh_hint': 'Ctrl+G से खोलें/सहेजें संवाद में जाएँ', 'dh_go': 'जाएँ', 'qs_ok': 'संवाद में पहुँच गया', 'qs_none': 'कोई खोलें/सहेजें संवाद सक्रिय नहीं है', 'qs_fail': 'जाने में विफल', 'jm_hint': 'सहेजें / खोलें डायलॉग · परिणाम पर क्लिक करें (फ़ोल्डर डायलॉग में खुलेंगे)', 'ad_hint': 'पथ पता बार में भर दिया है — जाने के लिए Enter दबाएँ', 'nav_hint': 'डायलॉग में वह फ़ोल्डर खुल गया', 'scope': 'केवल “{p}” में', 'scope_clear': 'सभी जगह खोजें', 'sel_n': '{n} चुने गए', 'copied_one': 'पथ कॉपी हुआ', 'copied_n': '{n} पथ कॉपी हुए', 'copied_dir': 'फ़ोल्डर कॉपी हुआ', 'copy_none': 'कॉपी करने के लिए कुछ नहीं', 'copy_fail': 'कॉपी नहीं हो सका', },
+           'about_note': 'यह <b>0.x पूर्वावलोकन</b> है: अभी सुधार जारी है।<br><b>1.0</b> पर आधिकारिक होगा।', 'ctx_open': 'खोलें', 'ctx_folder': 'फ़ोल्डर खोलें', 'ctx_copy': 'पथ कॉपी करें', 'ctx_props': 'गुण', 'dh': 'खुले फ़ोल्डर', 'dh_recent': 'हाल के', 'dh_hint': 'Ctrl+G से खोलें/सहेजें संवाद में जाएँ', 'dh_go': 'जाएँ', 'qs_ok': 'संवाद में पहुँच गया', 'qs_none': 'कोई खोलें/सहेजें संवाद सक्रिय नहीं है', 'qs_fail': 'जाने में विफल', 'jm_hint': 'सहेजें / खोलें डायलॉग · परिणाम पर क्लिक करें (फ़ोल्डर डायलॉग में खुलेंगे)', 'ad_hint': 'पथ पता बार में भर दिया है — जाने के लिए Enter दबाएँ', 'nav_hint': 'डायलॉग में वह फ़ोल्डर खुल गया', 'scope': 'केवल “{p}” में', 'scope_clear': 'सभी जगह खोजें', 'sel_n': '{n} चुने गए', 'copied_one': 'पथ कॉपी हुआ', 'copied_n': '{n} पथ कॉपी हुए', 'copied_dir': 'फ़ोल्डर कॉपी हुआ', 'copy_none': 'कॉपी करने के लिए कुछ नहीं', 'copy_fail': 'कॉपी नहीं हो सका', 'cut_one': 'कट हो गया — लक्ष्य फ़ोल्डर में पेस्ट करें', 'cut_n': '{n} आइटम कट — पेस्ट के लिए तैयार', 'cut_fail': 'कट नहीं हो सका','pin_close': 'विंडो बंद करें', 'new_window': 'नई खोज विंडो', },
 
 }
 
@@ -19675,6 +22016,41 @@ for _k, _v in MINI_L_CMD.items():
 for _k, _v in MINI_L_EXTRA.items():
 
     MINI_L.setdefault(_k, {}).update(_v)
+
+# 第 437 项：快搜窗输入 @ 弹出的分组名与 15 类文件类型名
+_AT_L = {
+    'zh': {'at_types': '文件类型', 'at_dirs': '文件夹', 'at_none': '没有匹配的类型或文件夹', 'at_loading': '加载中…',
+           'at_t_text': '文本', 'at_t_md': 'Markdown', 'at_t_pdf': 'PDF', 'at_t_word': 'Word',
+           'at_t_ppt': 'PowerPoint', 'at_t_excel': 'Excel', 'at_t_html': 'HTML', 'at_t_wps': 'WPS',
+           'at_t_epub': '电子书', 'at_t_image': '图片', 'at_t_video': '视频', 'at_t_audio': '音频',
+           'at_t_archive': '压缩包', 'at_t_code': '代码', 'at_t_app': '应用'},
+    'en': {'at_types': 'File types', 'at_dirs': 'Folders', 'at_none': 'No matching type or folder', 'at_loading': 'Loading…',
+           'at_t_text': 'Text', 'at_t_md': 'Markdown', 'at_t_pdf': 'PDF', 'at_t_word': 'Word',
+           'at_t_ppt': 'PowerPoint', 'at_t_excel': 'Excel', 'at_t_html': 'HTML', 'at_t_wps': 'WPS',
+           'at_t_epub': 'Ebooks', 'at_t_image': 'Images', 'at_t_video': 'Video', 'at_t_audio': 'Audio',
+           'at_t_archive': 'Archives', 'at_t_code': 'Code', 'at_t_app': 'Apps'},
+    'es': {'at_types': 'Tipos de archivo', 'at_dirs': 'Carpetas',
+           'at_none': 'Ningún tipo o carpeta coincide', 'at_loading': 'Cargando…',
+           'at_t_text': 'Texto', 'at_t_md': 'Markdown', 'at_t_pdf': 'PDF', 'at_t_word': 'Word',
+           'at_t_ppt': 'PowerPoint', 'at_t_excel': 'Excel', 'at_t_html': 'HTML', 'at_t_wps': 'WPS',
+           'at_t_epub': 'Libros', 'at_t_image': 'Imágenes', 'at_t_video': 'Vídeo', 'at_t_audio': 'Audio',
+           'at_t_archive': 'Comprimidos', 'at_t_code': 'Código', 'at_t_app': 'Aplicaciones'},
+    'pt': {'at_types': 'Tipos de arquivo', 'at_dirs': 'Pastas',
+           'at_none': 'Nenhum tipo ou pasta corresponde', 'at_loading': 'Carregando…',
+           'at_t_text': 'Texto', 'at_t_md': 'Markdown', 'at_t_pdf': 'PDF', 'at_t_word': 'Word',
+           'at_t_ppt': 'PowerPoint', 'at_t_excel': 'Excel', 'at_t_html': 'HTML', 'at_t_wps': 'WPS',
+           'at_t_epub': 'E-books', 'at_t_image': 'Imagens', 'at_t_video': 'Vídeo', 'at_t_audio': 'Áudio',
+           'at_t_archive': 'Compactados', 'at_t_code': 'Código', 'at_t_app': 'Aplicativos'},
+    'hi': {'at_types': 'फ़ाइल प्रकार', 'at_dirs': 'फ़ोल्डर',
+           'at_none': 'कोई मेल खाता प्रकार या फ़ोल्डर नहीं', 'at_loading': 'लोड हो रहा है…',
+           'at_t_text': 'टेक्स्ट', 'at_t_md': 'Markdown', 'at_t_pdf': 'PDF', 'at_t_word': 'Word',
+           'at_t_ppt': 'PowerPoint', 'at_t_excel': 'Excel', 'at_t_html': 'HTML', 'at_t_wps': 'WPS',
+           'at_t_epub': 'ई-पुस्तकें', 'at_t_image': 'चित्र', 'at_t_video': 'वीडियो', 'at_t_audio': 'ऑडियो',
+           'at_t_archive': 'संग्रहित', 'at_t_code': 'कोड', 'at_t_app': 'ऐप्स'},
+}
+for _k, _v in _AT_L.items():
+    MINI_L.setdefault(_k, {}).update(_v)
+
 
 
 
@@ -19827,6 +22203,7 @@ MINI_UI = {
         'cb_confirm': '确定清空未收藏的剪贴板历史吗？（收藏内容将保留）',
         'cb_loading': '加载中...', 'cb_pin_on': '已加入收藏 ★',
         'cb_pin_off': '已取消收藏', 'cb_deleted': '已删除', 'cb_cleared': '已清空未收藏历史',
+        'pin_close': '关闭窗口', 'new_window': '新建搜索窗口',
     },
     'en': {
         'about': 'About', 'about_name': 'Memex · local search', 'about_ok': 'Got it',
@@ -19868,6 +22245,7 @@ MINI_UI = {
         'cb_loading': 'Loading...', 'cb_pin_on': 'Added to favorites ★',
         'cb_pin_off': 'Removed from favorites', 'cb_deleted': 'Deleted',
         'cb_cleared': 'Cleared (favorites kept)',
+        'pin_close': 'Close window', 'new_window': 'New search window',
     },
     'es': {
         'about': 'Acerca de', 'about_name': 'Memex · búsqueda local', 'about_ok': 'Entendido',
@@ -19911,6 +22289,7 @@ MINI_UI = {
         'cb_loading': 'Cargando...', 'cb_pin_on': 'Añadido a favoritos ★',
         'cb_pin_off': 'Quitado de favoritos', 'cb_deleted': 'Eliminado',
         'cb_cleared': 'Historial borrado (favoritos conservados)',
+        'pin_close': 'Cerrar ventana', 'new_window': 'Nueva ventana de búsqueda',
     },
     'pt': {
         'about': 'Sobre', 'about_name': 'Memex · busca local', 'about_ok': 'Entendi',
@@ -19954,6 +22333,7 @@ MINI_UI = {
         'cb_loading': 'Carregando...', 'cb_pin_on': 'Adicionado aos favoritos ★',
         'cb_pin_off': 'Removido dos favoritos', 'cb_deleted': 'Excluído',
         'cb_cleared': 'Histórico limpo (favoritos mantidos)',
+        'pin_close': 'Fechar janela', 'new_window': 'Nova janela de busca',
     },
     'hi': {
         'about': 'परिचय', 'about_name': 'Memex · स्थानीय खोज', 'about_ok': 'समझ गया',
@@ -19994,6 +22374,7 @@ MINI_UI = {
         'cb_loading': 'लोड हो रहा है...', 'cb_pin_on': 'पसंदीदा में जोड़ा ★',
         'cb_pin_off': 'पसंदीदा से हटाया', 'cb_deleted': 'हटाया गया',
         'cb_cleared': 'इतिहास साफ़ (पसंदीदा सुरक्षित)',
+        'pin_close': 'विंडो बंद करें', 'new_window': 'नई खोज विंडो',
     },
 }
 
@@ -20016,7 +22397,7 @@ html,body{height:100%;background:rgb(var(--sb-bg));overflow:hidden;
 
   color:rgb(var(--sb-ink));-webkit-font-smoothing:antialiased}
 
-#pane{display:flex;flex-direction:column;height:100%}
+#pane{display:flex;flex-direction:column;height:100%;position:relative}
 
 .bar{display:flex;align-items:center;height:62px;padding:0 12px 0 22px;flex:0 0 auto}
 
@@ -20042,6 +22423,12 @@ html,body{height:100%;background:rgb(var(--sb-bg));overflow:hidden;
   font-family:inherit;color:rgb(var(--sb-ink));letter-spacing:.2px;line-height:1.4}
 
 #q::placeholder{color:rgb(var(--sb-sub));font-weight:400}
+
+/* 第 473 项：独立搜索窗口的关闭键；主快搜窗不显示（PIN=false 时 hide） */
+.pin-x{display:none;flex:0 0 auto;width:24px;height:24px;margin-left:4px;border:0;border-radius:6px;
+  background:transparent;color:rgb(var(--sb-sub));font-size:18px;line-height:1;cursor:pointer}
+.pin-x:hover{background:rgba(127,127,127,.16);color:rgb(var(--sb-ink))}
+body.pinned .pin-x{display:block}
 
 .act{display:flex;align-items:center;gap:2px;flex:0 0 auto}
 
@@ -20442,6 +22829,15 @@ line-height:1;padding:0 2px}
 .tb-card-text{font-size:12.5px;line-height:1.4;color:rgb(var(--sb-ink));user-select:text}
 
 /* 第 245 项：方案2（.tbl 紧凑表）整段 CSS 已删除，弹窗样式只保留方案1。 */
+/* 第 437 项：@ 选择文件类型 / 文件夹（照 Gety 的搜索框） */
+.at-pop{position:absolute;left:18px;right:14px;top:56px;z-index:80;background:rgb(var(--sb-card));border:1px solid rgb(var(--sb-line));border-radius:10px;box-shadow:0 12px 32px rgba(0,0,0,.18);padding:6px;max-height:300px;overflow:auto}
+.at-pop.hide{display:none}
+.at-sec{font-size:11px;color:rgb(var(--sb-sub));padding:4px 8px 2px;letter-spacing:.02em}
+.at-row{display:flex;align-items:center;gap:8px;padding:5px 8px;border-radius:6px;cursor:pointer;font-size:13px;color:rgb(var(--sb-ink))}
+.at-row.on{background:rgb(var(--sb-accent) / .12)}
+.at-row .at-nm{flex:0 1 auto;max-width:62%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.at-row .at-sub{flex:1 1 auto;min-width:0;font-size:11px;color:rgb(var(--sb-sub));overflow:hidden;text-overflow:ellipsis;white-space:nowrap;text-align:right}
+.at-ico{width:15px;height:15px;flex:0 0 auto;color:rgb(var(--sb-sub))}
 </style></head><body>
 
 <div id="wallbg" aria-hidden="true"></div>
@@ -20460,6 +22856,8 @@ line-height:1;padding:0 2px}
     <span class="wtag hide" id="wtag"></span>
 
     <input id="q" spellcheck="false" autocomplete="off" placeholder="__U_q_ph__">
+
+    <button class="pin-x" id="pinX" title="__U_pin_close__" onclick="closePin(event)">×</button>
 
     <div class="actwrap" id="actWrap">
     <div class="act">
@@ -20489,6 +22887,11 @@ line-height:1;padding:0 2px}
              stroke-linecap="round" stroke-linejoin="round"><path d="M5 8l6 6"/><path d="M4 14l6-6 2-3"/><path d="M2 5h12"/><path d="M7 2h1"/><path d="M22 22l-5-10-5 10"/><path d="M14 18h6"/></svg>
       </button>
 
+      <button class="ab" id="btnNewWin" title="__U_new_window__" onclick="newSearchWindow()">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
+             stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="14" height="14" rx="2"/><path d="M19 8h2v13H8v-2"/><path d="M10 9v6M7 12h6"/></svg>
+      </button>
+
       <button class="ab" id="btnDetail" title="__U_detail__">
 
         <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"
@@ -20512,6 +22915,8 @@ line-height:1;padding:0 2px}
     </div>
 
   </div>
+
+  <div id="atPop" class="at-pop hide"></div>
 
   <div class="sc hide" id="sc"><span id="sct"></span><button id="scx" onclick="clearScope()" title="">×</button></div>
 
@@ -20665,6 +23070,7 @@ line-height:1;padding:0 2px}
 var MINI_L = __MINI_L__, MINI_LANG = '__MINI_LANG__';
 
 var WEB_SEARCH = __WEB_SEARCH__, WEB_MODE = null, WEB_Q = '';
+var WEB_SUG = [], WEB_SUG_SEQ = 0, WEB_SUG_T = 0, WEB_SUG_Q = '';
 
 function MT(k, a){
 
@@ -20687,6 +23093,22 @@ var Q = document.getElementById('q'), LIST = document.getElementById('list'),
     EMPTY = document.getElementById('empty');
 
 var API = null, rows = [], cur = -1, seq = 0, timer = 0, deeptimer = 0, shown = 60;
+
+/* 第 473 项：?pin=1 = 独立搜索窗口。不自动失焦收起、Esc/× 关闭自己。 */
+var PIN = false;
+try{ PIN = /(?:[?&])pin=1(?:&|$)/.test(location.search); }catch(e){}
+if(PIN){ try{ document.body.classList.add('pinned'); }catch(e){} }
+
+function newSearchWindow(){
+  try{
+    if(API&&API.new_window){ API.new_window(); return; }
+  }catch(e){}
+  try{ window.open(location.pathname + '?pin=1', '_blank', 'width=720,height=420'); }catch(e){}
+}
+function closePin(e){
+  if(e){ e.preventDefault(); e.stopPropagation(); }
+  try{ if(API&&API.close_window) API.close_window(); else if(API&&API.hide) API.hide(); }catch(err){}
+}
 
 var MODE = 'empty', RECENT = [];
 
@@ -21018,6 +23440,8 @@ function height(){
 
   el=document.getElementById('foot'); if(el&&!el.classList.contains('hide')) acc+=el.offsetHeight;
 
+  el=document.getElementById('atPop'); if(el&&!el.classList.contains('hide')) acc+=el.offsetHeight+6;
+
   return Math.max(acc, 120);
 
 }
@@ -21094,6 +23518,8 @@ function rowHtml(it,i,q,withKey){
 
 }
 
+var AWAY={folder:'', n:0, away:''};
+
 function render(items,q,keep){
 
   var old=cur;
@@ -21111,7 +23537,7 @@ function render(items,q,keep){
 
   cur=rows.length?(keep&&old>=0?Math.min(old,rows.length-1):0):-1;
 
-  var html='', sepDone=false;
+  var html='', sepDone=false, awayDone=!AWAY.away;
 
   for(var i=0;i<rows.length;i++){
 
@@ -21124,6 +23550,14 @@ function render(items,q,keep){
        整屏都是正文时（用户敲了 c:xxx）不画：从头到尾都在正文里，这条线没有意义，
 
        而且它的文案「以下 N 条」会漏掉第一条，看着像少了一条。 */
+
+    if(!awayDone && rows[i].a){
+
+      html+='<div class="sep">'+esc(MT('away_head', {p: AWAY.away}))+'</div>';
+
+      awayDone=true;
+
+    }
 
     if(!sepDone && rows[i].b && i>0 && !rows[0].b){
 
@@ -21161,7 +23595,7 @@ function render(items,q,keep){
 
     LIST.innerHTML='<div class="empty">'+esc(MT('none', {q: q}))
 
-      +'<i>'+esc(MT('fr'))+'</i></div>';
+      +'<i>'+esc((AWAY.folder && AWAY.n > 0) ? MT('scope_miss', {p: AWAY.folder, n: AWAY.n}) : MT('fr'))+'</i></div>';
 
     bind(); resize(); return;
 
@@ -21584,6 +24018,26 @@ function copySelection(dirs){
   copyText(vals.join('\r\n'), dirs? MT('copied_dir'): (vals.length>1? MT('copied_n').replace('{n}',String(vals.length)): MT('copied_one')));
 }
 
+/* Ctrl+X：把选中项写进 Windows 文件剪贴板（真正剪切，可直接在资源管理器粘贴）。
+   只走服务端：navigator.clipboard 不支持文件列表。 */
+function cutSelection(){
+  var picked = MARKS.length? MARKS.slice().sort(function(a,b){return a-b;}) : [cur];
+  var vals=[];
+  for(var k=0;k<picked.length;k++){
+    var it=rows[picked[k]];
+    if(it&&it.p) vals.push(it.p);
+  }
+  if(!vals.length){ toast(MT('copy_none'),1500); return; }
+  fetch('/api/files/cut',{method:'POST',
+    headers:{'Content-Type':'application/json','Sec-Fetch-Site':'same-origin'},
+    body:JSON.stringify({paths:vals})})
+    .then(function(r){return r.json()}).then(function(d){
+      if(d&&d.ok){
+        toast((d.n>1? MT('cut_n').replace('{n}',String(d.n)) : MT('cut_one')),1700);
+      } else { toast(MT('cut_fail'),1800); }
+    }).catch(function(){ toast(MT('cut_fail'),1800); });
+}
+
 function sel(i){
 
   if(i<0||i>=rows.length)return;
@@ -21626,7 +24080,7 @@ function ctxAct(act){
 
 function open(i){
 
-  if(MODE==='web'){ openWeb(); return; }
+  if(MODE==='web'){ openWeb(i); return; }
 
   var it=rows[i]; if(!it)return;
 
@@ -21693,6 +24147,8 @@ function doPrefix(v){
     .then(function(d){
 
       if(my!==seq)return;
+
+      AWAY={folder:d.folder||'', n:d.n||0, away:d.away||''};
 
       render(d.items||[], d.q||v);
 
@@ -21815,7 +24271,7 @@ function matchWeb(v){
 }
 function leaveWeb(){
   if(!WEB_MODE)return;
-  WEB_MODE=null; WEB_Q='';
+  WEB_MODE=null; WEB_Q=''; WEB_SUG=[]; WEB_SUG_Q='';
   var w=document.getElementById('wtag'); if(w)w.classList.add('hide');
   Q.placeholder=MT('ph');
   renderScope();
@@ -21896,33 +24352,60 @@ function runCmd(){
   setTimeout(bye, 600);
 }
 
-function renderWeb(m){
-  WEB_MODE=m.eng; WEB_Q=m.q; MODE='web';
-  seq++; clearTimeout(timer); clearTimeout(deeptimer);
-  rows=m.q?[{web:true}]:[]; cur=rows.length?0:-1;
-  var ids=['rh','empty','foot','sc','jm'], i, el;
-  for(i=0;i<ids.length;i++){el=document.getElementById(ids[i]); if(el)el.classList.add('hide');}
-  var name=String(m.eng.title||m.eng.key);
-  var w=document.getElementById('wtag');
-  if(w){ w.textContent=name; w.classList.remove('hide'); }
-  Q.placeholder=MT('web_ph').replace('{t}',name);
-  LIST.className='';
-  LIST.innerHTML=m.q?('<div class="row webrow'+(cur===0?' on':'')+'" data-i="0">'
-    +'<span class="ico wico">'+esc(name.charAt(0))+'</span>'
-    +'<span class="txt"><span class="nm">'+esc(m.q)+'</span></span>'
-    +'<span class="kbd">Ctrl+1</span></div>'):'';
-  bind(); resize();
+function sugFetch(q){
+  if(q===WEB_SUG_Q) return;
+  WEB_SUG_Q=q; var myseq=++WEB_SUG_SEQ, myq=q;
+  clearTimeout(WEB_SUG_T);
+  WEB_SUG_T=setTimeout(function(){
+    fetch('/api/web_suggest?key='+encodeURIComponent(WEB_MODE.key)+'&q='+encodeURIComponent(myq))
+      .then(function(r){return r.json()}).then(function(d){
+        if(myseq!==WEB_SUG_SEQ||!WEB_MODE||WEB_Q!==myq)return;
+        var arr=(d&&d.items)||[];
+        if(arr.join('\n')===WEB_SUG.join('\n'))return;
+        WEB_SUG=arr; renderWeb({eng:WEB_MODE,q:WEB_Q},true);
+      }).catch(function(){});
+  },160);
 }
-function openWeb(){
+function renderWeb(m,keep){
+  WEB_MODE=m.eng; WEB_Q=String(m.q||''); MODE='web';
+  seq++; clearTimeout(timer); clearTimeout(deeptimer);
+  var name=String(m.eng.title||m.eng.key), i, el;
+  var w=document.getElementById('wtag');
+  if(w){w.textContent=name;w.classList.remove('hide');}
+  Q.placeholder=MT('web_ph').replace('{t}',name);
+  var q=WEB_Q.trim();
+  if(!q){WEB_SUG=[];WEB_SUG_Q='';}
+  var items=[];
+  if(q){
+    items.push({web:1,q:WEB_Q});
+    for(i=0;i<WEB_SUG.length;i++){var s=WEB_SUG[i];if(s&&s!==WEB_Q&&s!==q)items.push({web:1,q:s});}
+  }
+  rows=items;
+  if(!keep||cur<0||cur>=rows.length)cur=rows.length?0:-1;
+  var ids=['rh','empty','foot','sc','jm'];
+  for(i=0;i<ids.length;i++){el=document.getElementById(ids[i]);if(el)el.classList.add('hide');}
+  LIST.className='';
+  var html='';
+  for(i=0;i<rows.length;i++){
+    html+='<div class="row webrow'+(i===cur?' on':'')+'" data-i="'+i+'">'
+      +'<span class="ico wico">'+esc(name.charAt(0))+'</span>'
+      +'<span class="txt"><span class="nm">'+esc(rows[i].q)+'</span></span>'
+      +(i<9?'<span class="kbd">Ctrl+'+(i+1)+'</span>':'')+'</div>';
+  }
+  LIST.innerHTML=html; bind(); resize();
+  if(q.length>=2) sugFetch(q);
+}
+function openWeb(i){
   if(!WEB_MODE)return;
-  var q=String(WEB_Q||'').trim();
+  var q=(i!=null&&rows[i])?String(rows[i].q||'').trim():String(WEB_Q||'').trim();
   if(!q){ Q.focus(); return; }
+  var eng=WEB_MODE;
   /* URL 由后端按本机配置拼接并校验，前端只传 key + 查询词 */
   var done=false;
-  function bye(){ if(done)return; done=true; try{ if(API&&API.hide)API.hide(); }catch(e){} }
+  function bye(){if(done)return;done=true;try{if(API&&API.hide)API.hide();}catch(e){}}
   fetch('/api/web_search_open',{method:'POST',
     headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({key:WEB_MODE.key,query:q})})
+    body:JSON.stringify({key:eng.key,query:q})})
     .then(function(r){return r.json()}).then(function(d){
       if(!d||!d.ok)console.warn('web search failed',d); bye();
     }).catch(function(e){console.warn('web search failed',e); bye();});
@@ -21930,8 +24413,9 @@ function openWeb(){
   setTimeout(bye, 200);
 }
 
-
 function schedule(){
+
+  atUpdate();
 
   /* 关键字 + 空格：切换成网络搜索，不发本地检索请求。
      命中后把「g 」这类前缀吃掉，输入框里只留查询词 —— 引擎名已经在
@@ -21980,6 +24464,239 @@ function schedule(){
 
 }
 
+/* 第 437 项：输入 @ 弹出「文件类型 / 文件夹」，照着 Gety 的搜索框做。
+   选中后写进搜索框的仍是现成语法：类型 = ext:pdf,docx；文件夹 = 以反斜杠结尾的路径。
+   这样后端 parse_qsyn 一行都不用改，@ 只是给用户一个不用记语法的入口。 */
+var AT = {open:false, items:[], idx:0, types:null, dirs:null, token:null};
+
+function atEsc(s){
+  return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){
+    return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c];
+  });
+}
+
+/* 光标前最近一个 @ 词；@ 必须在开头或空白之后，避免把邮箱当成触发 */
+function atToken(){
+  try{
+    var pos = (typeof Q.selectionStart === 'number') ? Q.selectionStart : Q.value.length;
+    var head = Q.value.slice(0, pos);
+    var m = /(^|[^\w.@%+\-])@([^\s\u3000]*)$/.exec(head);
+    if(!m) return null;
+    return {start: m.index + m[1].length, q: m[2]};
+  }catch(e){ return null; }
+}
+
+/* 文件夹参数：带空格要加引号，根盘补反斜杠，否则 qsyn 会把它切词 */
+function atDirArg(p){
+  var s = String(p || '').replace(/[\\/]+$/, '');
+  s = (s.length === 2 && s.charAt(1) === ':') ? s + '\\' : s + '\\';
+  return /[\s\u3000]/.test(s) ? '"' + s + '"' : s;
+}
+
+/* 取 JSON，失败隔 700ms 重试两次；最终失败才退化成空列表 */
+function atGet(url, cb, left){
+  fetch(url).then(function(r){
+    if(!r.ok) throw new Error('http ' + r.status);
+    return r.json();
+  }).then(cb).catch(function(){
+    if(left > 0) setTimeout(function(){ atGet(url, cb, left - 1); }, 700);
+    else cb(null);
+  });
+}
+
+function atLoad(){
+  if(AT.types === null){
+    atGet('/api/file_types', function(d){
+      var out = [], gs = (d && d.groups) || [];
+      for(var i = 0; i < gs.length; i++){
+        var g = gs[i];
+        if(!g || g.on === false) continue;
+        var exts = (g.exts || []).map(function(e){ return String(e).replace(/^\.+/, ''); });
+        if(!exts.length) continue;
+        out.push({kind:'type', key:'at_t_' + g.id,
+                  name: MT('at_t_' + g.id) || g.id,
+                  sub: exts.join(' '), ins: 'ext:' + exts.join(',')});
+      }
+      AT.types = out;
+      if(AT.open) atRender();
+    }, 2);
+  }
+  if(AT.dirs === null){
+    atGet('/api/config', function(d){
+      var sc = (d && d.scope) || {}, seen = {}, out = [];
+      function put(p){
+        var key = String(p || '').replace(/[\\/]+$/, '');
+        if(!key || seen[key]) return;
+        seen[key] = 1;
+        var base = key.split(/[\\/]/).pop() || key;
+        out.push({kind:'dir', name: base, sub: key, ins: atDirArg(p)});
+      }
+      /* 系统壳目录（开始菜单、AppData、公共桌面）不是用户想筛的地方，先剔掉 */
+      function usable(p){
+        var t = String(p || '');
+        if(!t) return false;
+        if(/Start Menu|\\AppData\\|\\ProgramData\\|\\Public\\/i.test(t)) return false;
+        return true;
+      }
+      var inc = sc.include_dirs || [], top = sc.top || [];
+      for(var i = 0; i < inc.length; i++) if(usable(inc[i])) put(inc[i]);
+      for(var j = 0; j < top.length; j++) if(usable(top[j] && top[j][0])) put(top[j][0]);
+      /* 已经被父目录涵盖的就不重复列 */
+      out = out.filter(function(o, i){
+        for(var k = 0; k < out.length; k++){
+          if(k === i) continue;
+          if(out[k].sub !== o.sub && out[k].sub.indexOf(o.sub + '\\') === 0) return false;
+        }
+        return true;
+      });
+      AT.dirs = out.slice(0, 8);
+      if(AT.open) atRender();
+    }, 2);
+  }
+}
+
+function atFilter(q){
+  var ql = String(q || '').toLowerCase();
+  function hit(o){
+    if(!ql) return true;
+    return String(o.name).toLowerCase().indexOf(ql) >= 0 ||
+           String(o.sub).toLowerCase().indexOf(ql) >= 0;
+  }
+  return {
+    types: (AT.types || []).filter(hit),
+    dirs:  (AT.dirs  || []).filter(hit)
+  };
+}
+
+function atRender(){
+  var tok = AT.token, pop = document.getElementById('atPop');
+  if(!tok || !pop) return;
+  if(AT.types === null || AT.dirs === null){
+    pop.innerHTML = '<div class="at-sec">' + atEsc(MT('at_loading')) + '</div>';
+    pop.classList.remove('hide');
+    AT.open = true; AT.items = [];
+    resize();
+    return;
+  }
+  var f = atFilter(tok.q), rows = [], html = '';
+  var icoType = '<svg class="at-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>';
+  var icoDir = '<svg class="at-ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>';
+  if(f.types.length){
+    html += '<div class="at-sec">' + atEsc(MT('at_types')) + ' · ' + f.types.length + '</div>';
+    for(var i = 0; i < f.types.length; i++){
+      rows.push(f.types[i]);
+      html += '<div class="at-row" data-i="' + (rows.length - 1) + '">' + icoType +
+              '<span class="at-nm">' + atEsc(f.types[i].name) + '</span>' +
+              '<span class="at-sub">' + atEsc(f.types[i].sub) + '</span></div>';
+    }
+  }
+  if(f.dirs.length){
+    html += '<div class="at-sec">' + atEsc(MT('at_dirs')) + ' · ' + f.dirs.length + '</div>';
+    for(var j = 0; j < f.dirs.length; j++){
+      rows.push(f.dirs[j]);
+      html += '<div class="at-row" data-i="' + (rows.length - 1) + '">' + icoDir +
+              '<span class="at-nm">' + atEsc(f.dirs[j].name) + '</span>' +
+              '<span class="at-sub">' + atEsc(f.dirs[j].sub) + '</span></div>';
+    }
+  }
+  if(!rows.length) html = '<div class="at-sec">' + atEsc(MT('at_none')) + '</div>';
+  pop.innerHTML = html;
+  AT.items = rows;
+  if(AT.idx >= rows.length) AT.idx = 0;
+  pop.classList.remove('hide');
+  AT.open = true;
+  atPaint();
+  resize();
+}
+
+function atPaint(){
+  var pop = document.getElementById('atPop');
+  if(!pop) return;
+  var rows = pop.querySelectorAll('.at-row');
+  for(var i = 0; i < rows.length; i++) rows[i].classList.toggle('on', i === AT.idx);
+  var on = rows[AT.idx];
+  if(on && on.scrollIntoView){ try{ on.scrollIntoView({block:'nearest'}); }catch(e){} }
+}
+
+function atClose(){
+  if(!AT.open && (AT.items || []).length === 0) return;
+  AT.open = false; AT.items = []; AT.idx = 0; AT.token = null;
+  var pop = document.getElementById('atPop');
+  if(pop){ pop.classList.add('hide'); pop.innerHTML = ''; }
+  resize();
+}
+
+function atUpdate(){
+  var tok = atToken();
+  if(!tok){ atClose(); return; }
+  AT.token = tok;
+  if(AT.types === null || AT.dirs === null) atLoad();
+  AT.idx = 0;
+  atRender();
+}
+
+function atPick(i){
+  var it = AT.items[i], tok = AT.token;
+  if(!it || !tok) return;
+  var pos = (typeof Q.selectionStart === 'number') ? Q.selectionStart : Q.value.length;
+  var ins = it.ins + ' ';
+  Q.value = Q.value.slice(0, tok.start) + ins + Q.value.slice(pos);
+  var np = tok.start + ins.length;
+  try{ Q.selectionStart = Q.selectionEnd = np; }catch(e){}
+  atClose();
+  Q.focus();
+  schedule();
+}
+
+/* 返回 true = 这个键归弹层处理，搜索结果的上下选择/回车不跟着动 */
+function atKey(e){
+  var k = e.key;
+  if(k === 'ArrowDown'){
+    e.preventDefault();
+    if(AT.items.length){ AT.idx = Math.min(AT.idx + 1, AT.items.length - 1); atPaint(); }
+    return true;
+  }
+  if(k === 'ArrowUp'){
+    e.preventDefault();
+    if(AT.items.length){ AT.idx = Math.max(AT.idx - 1, 0); atPaint(); }
+    return true;
+  }
+  if(k === 'Enter' || k === 'Tab'){
+    e.preventDefault();
+    if(AT.items.length) atPick(AT.idx); else atClose();
+    return true;
+  }
+  if(k === 'Escape'){
+    e.preventDefault();
+    atClose();
+    return true;
+  }
+  return false;
+}
+
+document.addEventListener('mousedown', function(e){
+  if(!AT.open) return;
+  var pop = document.getElementById('atPop');
+  if(pop && pop.contains(e.target)) return;
+  if(e.target === Q) return;
+  atClose();
+});
+
+(function(){
+  var pop = document.getElementById('atPop');
+  if(!pop) return;
+  pop.addEventListener('mousedown', function(e){
+    var el = e.target;
+    while(el && el !== pop && !(el.className && String(el.className).indexOf('at-row') >= 0)){
+      el = el.parentNode;
+    }
+    if(!el || el === pop) return;
+    e.preventDefault();
+    var i = parseInt(el.getAttribute('data-i'), 10);
+    if(!isNaN(i)) atPick(i);
+  });
+})();
+
 Q.addEventListener('input',schedule);
 
 Q.addEventListener('focus',function(){ setTimeout(function(){Q.focus()},10); });
@@ -21991,6 +24708,8 @@ Q.addEventListener('keydown',function(e){
   if(e.isComposing||e.keyCode===229)return;
 
   var k=e.key;
+
+  if(AT.open && atKey(e)) return;
 
   if(k==='ArrowDown'){e.preventDefault();sel(Math.min(cur+1,rows.length-1));}
 
@@ -22029,6 +24748,14 @@ Q.addEventListener('keydown',function(e){
     copySelection(!!e.shiftKey);
   }
 
+  else if((k==='x'||k==='X') && (e.ctrlKey||e.metaKey)){
+    try{
+      if(typeof Q.selectionStart==='number' && Q.selectionStart!==Q.selectionEnd) return;
+    }catch(err){}
+    e.preventDefault();
+    cutSelection();
+  }
+
   else if(k==='Delete'){
     if(pastedImgData){
       e.preventDefault();
@@ -22062,6 +24789,8 @@ Q.addEventListener('keydown',function(e){
   }
 
   else if(e.ctrlKey&&k>='1'&&k<='9'){ e.preventDefault(); var i=+k-1; if(rows[i])open(i); }
+
+  else if((e.ctrlKey||e.metaKey)&&(k==='n'||k==='N')){ e.preventDefault(); newSearchWindow(); }
 
   else if(e.ctrlKey&&(k==='g'||k==='G')){ e.preventDefault(); jumpCur(); }
 
@@ -22928,6 +25657,8 @@ document.addEventListener('DOMContentLoaded',function(){
 
   if(window.pywebview&&window.pywebview.api)API=window.pywebview.api;
 
+  if(PIN){ try{ document.body.classList.add('pinned'); }catch(e){} }
+
   applyMiniLang();
 
   applyLook();
@@ -22941,6 +25672,9 @@ document.addEventListener('DOMContentLoaded',function(){
   fetchOpenDirs();
 
   if(PRESET_Q){ Q.value=PRESET_Q; schedule(); }
+
+  /* 第 473 项：独立窗口不走 __onShow（宿主只推主快搜窗），自己初始化首屏 */
+  if(PIN){ renderHome(); shown=-1; setTimeout(function(){ shown=-1; resize(); },120); }
 
 });
 
@@ -23081,6 +25815,9 @@ window.addEventListener('blur',function(){
   setTimeout(function(){
 
     if(document.hasFocus())return;
+
+    /* 第 473 项：独立搜索窗口不跟失焦走，用户可同时开多个并排对照 */
+    if(PIN)return;
 
     /* 第 430 项：默认恢复「点外面就收起」。只有用户主动点了「固定」才在失焦时保留，
        这样截图前按一下固定即可，不必再牺牲正常关闭。 */
@@ -23975,6 +26712,41 @@ def shell_open(kind, d=None):
     return {'ok': True, 'dir': d}
 
 
+def _lan_on():
+    """局域网访问开关（设置项 lan）：只放行 MCP 与 /api/v1，界面接口仍只给本机。"""
+    try:
+        return bool(_settings_read().get('lan'))
+    except Exception:
+        return False
+
+
+def _peer_loopback(addr):
+    a = str(addr or '')
+    return a.startswith('127.') or a in ('::1', 'localhost')
+
+
+def _lan_ai_path(path):
+    pth = (path or '').split('?')[0]
+    return pth in ('/mcp', '/mcp/') or pth.startswith('/api/v1/')
+
+
+def _lan_urls(port):
+    out = []
+    try:
+        import socket
+        infos = socket.getaddrinfo(socket.gethostname(), None, socket.AF_INET)
+        seen = set()
+        for it in infos:
+            ip = it[4][0]
+            if ip.startswith('127.') or ip in seen:
+                continue
+            seen.add(ip)
+            out.append('http://%s:%d/mcp' % (ip, int(port)))
+    except Exception:
+        pass
+    return out
+
+
 def make_server(port=8765):
 
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -24357,8 +27129,14 @@ def make_server(port=8765):
             `127.0.0.1.evil.com` 这类 DNS rebinding 域名。"""
 
             if not _host_ok(self.headers.get('Host')):
+                if not (_lan_on() and _lan_ai_path(getattr(self, 'path', ''))):
+                    return False
 
-                return False
+            if not _peer_loopback(getattr(self, 'client_address', ('', 0))[0]):
+                # 局域网来的只给 MCP / REST；其它接口（能开文件、跑命令）一律拒绝。
+                if not (_lan_on() and _lan_ai_path(getattr(self, 'path', ''))):
+                    return False
+                return _origin_ok(self.headers.get('Origin')) and not self.headers.get('Origin')
 
             return _origin_ok(self.headers.get('Origin'))
 
@@ -24383,8 +27161,13 @@ def make_server(port=8765):
 
             it = _ai_auth({'Authorization': self.headers.get('Authorization')})
             if it is None:
-                self._ai_send(401, {'ok': False, 'code': 'UNAUTHORIZED',
-                                    'message': 'missing or invalid Bearer token'})
+                why = _ai_auth_reason({k: v for k, v in self.headers.items()})
+                self._ai_send(401, {
+                    'ok': False, 'code': 'UNAUTHORIZED',
+                    'reason': why,
+                    'message': 'missing or invalid Bearer token',
+                    'hint': AI_AUTH_HINT.get(why) or AI_AUTH_HINT['bad_token'],
+                })
                 return None
             return it
 
@@ -24509,7 +27292,23 @@ def make_server(port=8765):
 
                     'rest_url': 'http://127.0.0.1:%d/api/v1' % port_now,
 
+                    'exe': _ai_stdio_launch()[0],
+
                 })
+
+                return
+
+            if _bare0 == '/api/ai_calls':
+
+                calls = _ai_calls_read(100)
+
+                self._ai_send(200, {'ok': True, 'calls': calls, 'total': len(calls)})
+
+                return
+
+            if _bare0 == '/api/ai_pending':
+
+                self._ai_send(200, {'ok': True, 'items': _ai_pending_list()})
 
                 return
 
@@ -24925,6 +27724,26 @@ def make_server(port=8765):
 
                 ctype = 'application/json; charset=utf-8'
 
+            elif self.path.startswith('/api/open_external'):
+
+                # 第 459 项：外部来源的 http/https 结果交给系统浏览器。
+                # 只放行 http/https，不用 open_url 的仓库白名单。
+                qs = parse_qs(urlparse(self.path).query)
+                u = (qs.get('u', [''])[0] or '').strip()
+                low = u.lower()
+                if not (low.startswith('http://') or low.startswith('https://')) or len(u) > 4000:
+                    body = json.dumps({'ok': False, 'err': 'url not allowed', 'k': 'e_url'},
+                                      ensure_ascii=False).encode()
+                else:
+                    try:
+                        import webbrowser
+                        webbrowser.open(u)
+                        body = json.dumps({'ok': True}, ensure_ascii=False).encode()
+                    except Exception as e:
+                        body = json.dumps({'ok': False, 'err': str(e)},
+                                          ensure_ascii=False).encode()
+                ctype = 'application/json; charset=utf-8'
+
             elif self.path.startswith('/api/config'):
 
                 sp = SCOPE_FILE
@@ -25236,6 +28055,96 @@ def make_server(port=8765):
 
 
 
+            elif self.path.startswith('/api/lan'):
+
+                # 第 447 项：局域网开关状态。跟 /api/indexmode 一样，GET 必须单独进这条链，
+                # 只加 POST 分支的话前端一打开设置页就是 404。
+                port_now = int(self.server.server_address[1])
+                on = _lan_on()
+                body = json.dumps({'ok': True, 'on': on, 'port': port_now,
+                                   'urls': _lan_urls(port_now) if on else [],
+                                   'restart': False}, ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
+            elif self.path.startswith('/api/data_sources/search'):
+
+                # 第 459 项：主窗搜索框防抖调这里；单来源失败只回 errors。
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                q_now = (qs.get('q') or [''])[0]
+                try:
+                    n_now = max(1, min(20, int((qs.get('n') or ['8'])[0])))
+                except Exception:
+                    n_now = 8
+                # 外部来源不认 ext:/size:/dm: 这些本地语法，先剥成纯关键词。
+                try:
+                    q_clean = parse_qsyn(q_now).get('q') or ''
+                except Exception:
+                    q_clean = q_now
+                try:
+                    payload = search_data_sources(q_clean, n_now)
+                except Exception as _e:
+                    payload = {'ok': False, 'q': q_now, 'groups': [], 'errors': [],
+                               'total': 0, 'err': repr(_e)}
+                body = json.dumps(payload, ensure_ascii=False).encode()
+                ctype = 'application/json; charset=utf-8'
+
+            elif self.path.startswith('/api/data_sources'):
+
+                # 设置页「数据来源」：配置 + 检测到的浏览器 + 网络根。
+                body = json.dumps(data_sources_info(), ensure_ascii=False).encode()
+                ctype = 'application/json; charset=utf-8'
+
+            elif self.path.startswith('/api/ai_apps'):
+
+                # 第 445 项：卡片墙要显示「装没装 / 连没连」
+                body = json.dumps({'ok': True, 'apps': ai_apps_state()},
+                                  ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
+
+            elif self.path.startswith('/api/ai_selfcheck'):
+
+                # 第 460 项：Claude Desktop 没有账号也能验本机配置 + stdio 桥。
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                app_id = (qs.get('id') or ['claude_desktop'])[0]
+                body = json.dumps(ai_selfcheck(app_id), ensure_ascii=False).encode()
+                ctype = 'application/json; charset=utf-8'
+
+            elif self.path.startswith('/api/ai_prompt'):
+
+                # 「查看」类应用：给一段可以直接粘给 AI 的提示词
+                qs = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                app_id = (qs.get('id') or [''])[0]
+                items = _ai_items_read()
+                key_now = str((items[0] or {}).get('key') or '') if items else ''
+                mcp_now = 'http://127.0.0.1:%d/mcp' % int(self.server.server_address[1])
+                body = json.dumps({'ok': bool(items), 'prompt': ai_prompt_text(app_id, mcp_now, key_now)
+                                   if items else '', 'k': '' if items else 'ai_no_key'},
+                                  ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
+
+            elif self.path.startswith('/api/indexmode'):
+
+                # 第 443 项：托盘右键/设置要看「索引在不在跑、还剩多少」
+                body = json.dumps(dict(idx_status(), ok=True),
+                                  ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
+
+            elif self.path.startswith('/api/file_types'):
+
+                # 第 435 项：设置 →「文件类型」表（每类开关 + 库里条数）
+                body = json.dumps(_file_types_payload(), ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
+
+
             elif self.path.startswith('/api/stats'):
 
                 # 共享连接必须整段加锁：多线程同时 execute/fetchone 会互相踩游标，
@@ -25284,6 +28193,15 @@ def make_server(port=8765):
 
                 d.setdefault('hotkey', True)
                 d.setdefault('hotkey_mode', 'double_ctrl')
+                d.setdefault('detail_hotkey_mode', 'double_alt')
+                # 第 459 项：数据来源配置里的 Token 不下发明文，只给 token_set。
+                try:
+                    d['data_sources'] = data_sources.public_config(
+                        data_sources.normalize(d.get('data_sources')))
+                except Exception:
+                    d['data_sources'] = data_sources.public_config(
+                        dict(data_sources.DEFAULT))
+                d.setdefault('hotkey_actions', {})
                 d.setdefault('floating_ball', False)
 
                 d.setdefault('theme', 'auto')
@@ -25297,6 +28215,10 @@ def make_server(port=8765):
                 d.setdefault('wall_blur', 0)
 
                 d.setdefault('compat', False)
+
+                # 第 462 项 P2：托盘图标默认显示
+
+                d.setdefault('tray_hidden', False)
 
                 # 第 197 项：两个「自动冒出来」的开关，默认都开（Listary 那种手感），
                 # 嫌烦的用户可以在设置里关掉，不用改配置文件。
@@ -25366,6 +28288,7 @@ def make_server(port=8765):
                 d.setdefault('proxy_mode', 'system')
                 d.setdefault('proxy_host', netproxy.DEFAULT_HOST)
                 d.setdefault('proxy_port', netproxy.DEFAULT_PORT)
+                d.setdefault('proxy_pac_url', '')
                 try:
                     d['proxy_now'] = netproxy.describe()
                 except Exception:
@@ -25524,11 +28447,16 @@ def make_server(port=8765):
                 synf = parse_qsyn(qf)
 
                 try:
+                    _fdays = int((qs.get('days', ['0'])[0] or '0'))
+                except Exception:
+                    _fdays = 0
+
+                try:
 
                     # 第 327 项：只读连接，不抢 con_lock —— 后台在重扫/瘦身时左栏计数照样秒回
                     with ro_db('/api/facets') as rc:
 
-                        out = facets(rc, synf)
+                        out = facets(rc, synf, days=_fdays)
 
                 except LockBusy:
 
@@ -25615,7 +28543,8 @@ def make_server(port=8765):
 
                             # 才补一次全表扫。以前每敲一个字都深扫 60 万行 ≈ 270ms。
 
-                            if syn['ext'] or syn['size'] != (None, None) or syn['days'] or syn['folder']:
+                            if (syn['ext'] or syn['size'] != (None, None) or syn['days']
+                                    or syn.get('since') or syn.get('until') or syn['folder']):
 
                                 # 第 229 项五轮：ext/size/dm 语法都会把池子筛得所剩
                                 # 无几，浅搜 20 条里可能一条都不剩（「微信 ext:pdf」
@@ -25814,6 +28743,20 @@ def make_server(port=8765):
                                   ensure_ascii=False).encode()
                 ctype = 'application/json; charset=utf-8'
 
+            elif self.path.split('?')[0] == '/api/web_suggest':
+
+                # 第 451 项：联想词。只转发引擎官方 suggest，失败回空表让前端只留原词。
+                # 走 GET 是因为快搜窗每敲一个字就来一次，POST 反而多一次预检。
+
+                qs2 = parse_qs(urlparse(self.path).query)
+
+                sug = web_suggest((qs2.get('key') or [''])[0],
+                                  (qs2.get('q') or [''])[0], 9)
+
+                body = json.dumps(sug, ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
             elif self.path.startswith('/api/mini'):
 
                 # 双击 Ctrl 弹出的快搜窗。deep=0 只做前缀（走索引，毫秒级），
@@ -25869,10 +28812,11 @@ def make_server(port=8765):
                         # 第 229 项五轮：ext/size/dm 语法会把 9 条的池子筛光，
                         # 先捞大池子，语法筛完在下面截回一屏（有关键词才放大）。
                         d = mini_search(conn(), q,
-                                        60 if (q and (syn_m['ext']
-                                                      or syn_m['size'] != (None, None)
-                                                      or syn_m['days']
-                                                      or syn_m['folder'])) else 9,
+                                        (300 if syn_m['folder'] else 60)
+                                        if (q and (syn_m['ext']
+                                                   or syn_m['size'] != (None, None)
+                                                   or syn_m['days']
+                                                   or syn_m['folder'])) else 9,
                                         deep, want_body, c_only, force_body)
 
                 except sqlite3.Error as e:
@@ -25939,6 +28883,13 @@ def make_server(port=8765):
 
                 if d['items']:
 
+                    # 第 441 项：文件夹限定改成「软过滤」——先按名字/正文/类型筛，
+                    # 再看命中的是否落在该目录：有本地的就只留本地，一个都没有才把
+                    # 全局结果端上来并标明「不在这个文件夹」。用户选的是个人桌面，
+                    # QQ 快捷方式却在公用桌面，硬过滤只会让他以为搜索坏了。
+                    _syn_f = dict(syn_m)
+                    _syn_f['folder'] = None
+
                     if syn_m['ext']:
 
                         want = ['.' + e.strip().lstrip('.') for e in syn_m['ext'].split(',') if e.strip()]
@@ -25947,7 +28898,23 @@ def make_server(port=8765):
 
                     d['items'] = [x for x in d['items']
 
-                                  if syn_ok(x.get('p'), _sz_of(x), x.get('m'), syn_m)]
+                                  if syn_ok(x.get('p'), _sz_of(x), x.get('m'), _syn_f)]
+
+                    if syn_m['folder'] and d['items']:
+                        try:
+                            _pre = os.path.normcase(os.path.normpath(syn_m['folder'])).rstrip('\\') + '\\'
+                        except Exception:
+                            _pre = ''
+                        _loc = [x for x in d['items']
+                                if _pre and os.path.normcase(x.get('p') or '').startswith(_pre)]
+                        _locset = set(id(x) for x in _loc)
+                        for x in d['items']:
+                            if id(x) not in _locset:
+                                x['a'] = True
+                        if len(_loc) < len(d['items']):
+                            d['away'] = syn_m['folder']
+                        d['items'] = _loc + [x for x in d['items'] if id(x) not in _locset]
+                        d['items'] = d['items'][:60]
 
                     allow_open([x['p'] for x in d['items']])
 
@@ -25955,6 +28922,9 @@ def make_server(port=8765):
                 # 像在提示用户再敲一遍 c:，而剥过的 q 才是他真正在找的东西。
 
                 d['q'] = q
+                if syn_m['folder']:
+                    # 第 439 项：`D:\目录\ 关键词` 空结果时说清「这个位置里没有，别处有」
+                    d['folder'] = syn_m['folder']
 
                 body = json.dumps(d, ensure_ascii=False).encode()
 
@@ -27332,11 +30302,14 @@ def make_server(port=8765):
 
             if p_ai in ('/mcp', '/mcp/'):
 
-                if not self._ai_auth_or_401():
+                key_item = self._ai_auth_or_401()
+
+                if not key_item:
 
                     return
 
-                resp = ai_mcp_handle(req)
+                resp = ai_mcp_handle(req, key_item=key_item,
+                                     client=str(self.headers.get('User-Agent') or ''))
 
                 if resp is None:
 
@@ -27370,6 +30343,17 @@ def make_server(port=8765):
 
                 return
 
+            if p_ai == '/api/lan':
+                port_now = int(self.server.server_address[1])
+                was = _lan_on()
+                if 'on' in req:
+                    _settings_update({'lan': bool(req.get('on'))})
+                on = bool(_lan_on())
+                self._ai_send(200, {'ok': True, 'on': on, 'port': port_now,
+                                    'urls': _lan_urls(port_now) if on else [],
+                                    'restart': on != was})
+                return
+
             if p_ai == '/api/ai_integrations':
 
                 op = str(req.get('op') or '').strip()
@@ -27382,7 +30366,8 @@ def make_server(port=8765):
 
                     it = {'id': secrets.token_hex(8), 'name': name,
 
-                          'key': _ai_key(), 'created': int(time.time())}
+                          'key': _ai_key(), 'created': int(time.time()),
+                          'approval': 'auto'}
 
                     items.append(it)
 
@@ -27436,8 +30421,224 @@ def make_server(port=8765):
 
                     return
 
+                if op == 'policy':
+
+                    did = str(req.get('id') or '').strip()
+
+                    val = 'ask' if str(req.get('approval') or '') == 'ask' else 'auto'
+
+                    for x in items:
+
+                        if x.get('id') == did:
+
+                            x['approval'] = val
+
+                    if val == 'auto':
+
+                        _ai_pending_clear(did)
+
+                    if not _ai_items_write(items):
+
+                        self._ai_send(500, {'ok': False, 'err': 'settings write failed'})
+
+                        return
+
+                    self._ai_send(200, {'ok': True, 'items': [_ai_public(x) for x in items]})
+
+                    return
+
                 self._ai_send(400, {'ok': False, 'err': 'unknown op'})
 
+                return
+
+            if p_ai == '/api/ai_calls':
+
+                if not self._same_origin():
+
+                    self._ai_send(403, {'ok': False, 'err': 'cross-origin request blocked'})
+
+                    return
+
+                op = str(req.get('op') or '').strip()
+
+                if op == 'clear':
+
+                    _ai_calls_clear()
+
+                    self._ai_send(200, {'ok': True, 'calls': [], 'total': 0})
+
+                    return
+
+                self._ai_send(400, {'ok': False, 'err': 'unknown op'})
+
+                return
+
+            if p_ai == '/api/ai_pending':
+
+                if not self._same_origin():
+
+                    self._ai_send(403, {'ok': False, 'err': 'cross-origin request blocked'})
+
+                    return
+
+                op = str(req.get('op') or '').strip()
+
+                if op == 'decide':
+
+                    ok = _ai_pending_decide(req.get('id'), bool(req.get('allow')))
+
+                    self._ai_send(200, {'ok': True, 'decided': ok})
+
+                    return
+
+                if op == 'reject_all':
+
+                    self._ai_send(200, {'ok': True, 'n': _ai_pending_clear()})
+
+                    return
+
+                self._ai_send(400, {'ok': False, 'err': 'unknown op'})
+
+                return
+
+            if p_ai == '/api/ai_connect':
+                # 第 445 项：卡片上的「连接」直达这里，不再让用户填表单/确认路径。
+                if not self._same_origin():
+                    self._ai_send(403, {'ok': False, 'err': 'cross-origin request blocked'})
+                    return
+                app_id = str(req.get('id') or '').strip()
+                d = AI_APP_DEFS.get(app_id)
+                if not d:
+                    self._ai_send(404, {'ok': False, 'err': 'unknown app'})
+                    return
+                if (d.get('mode') or 'connect') != 'connect':
+                    self._ai_send(400, {'ok': False, 'err': 'this app uses prompt mode'})
+                    return
+                if not _ai_app_installed(app_id):
+                    # 第 445 项：没装就直说（Gety 这里也是弹「请先安装 VS Code」），
+                    # 不再写进一个永远不会有程序读的配置里。
+                    self._ai_send(200, {'ok': False, 'installed': False,
+                                        'k': 'ai_app_missing', 'name': d.get('name') or app_id})
+                    return
+                items = _ai_items_read()
+                did = str(req.get('key_id') or '').strip()
+                item = next((x for x in items if did and x.get('id') == did), None) \
+                    or (items[0] if items else None)
+                if not item:
+                    self._ai_send(400, {'ok': False, 'err': 'no api key yet', 'k': 'ai_no_key'})
+                    return
+                port_now = int(self.server.server_address[1])
+                mcp_now = 'http://127.0.0.1:%d/mcp' % port_now
+                kind = d.get('kind')
+                if kind == 'vscode':
+                    out = _ai_write_vscode(str(req.get('folder') or ''), item['key'], mcp_now)
+                elif kind == 'claude_desktop':
+                    out = _ai_write_claude_desktop(item['key'], mcp_now)
+                elif kind == 'codex':
+                    out = _ai_write_codex(item['key'], mcp_now)
+                else:
+                    out = _ai_write_client(kind, item['key'], mcp_now)
+                out['installed'] = _ai_app_installed(app_id)
+                out['connected'] = bool(out.get('ok'))
+                out['path'] = out.get('path') or (str(_ai_app_config_path(app_id)) if _ai_app_config_path(app_id) else '')
+                out['restart'] = True
+                self._ai_send(200 if out.get('ok') else 400, out)
+                return
+
+            if p_ai == '/api/ai_disconnect':
+                if not self._same_origin():
+                    self._ai_send(403, {'ok': False, 'err': 'cross-origin request blocked'})
+                    return
+                app_id = str(req.get('id') or '').strip()
+                path = _ai_app_config_path(app_id)
+                if not path or not Path(path).is_file():
+                    self._ai_send(404, {'ok': False, 'err': 'config not found'})
+                    return
+                try:
+                    if (AI_APP_DEFS.get(app_id) or {}).get('kind') == 'deepseek':
+                        out = _ai_remove_dsh(path)
+                        self._ai_send(200 if out.get('ok') else 400, out)
+                        return
+                    if (AI_APP_DEFS.get(app_id) or {}).get('kind') == 'codex':
+                        keep = []
+                        skip = False
+                        for ln in Path(path).read_text(encoding='utf-8').splitlines():
+                            st = ln.strip()
+                            if st.startswith('['):
+                                skip = (st == '[mcp_servers.memex]')
+                            if not skip:
+                                keep.append(ln)
+                        _ai_write_text(path, '\n'.join(keep).rstrip('\n') + '\n')
+                    else:
+                        root = json.loads(Path(path).read_text(encoding='utf-8') or '{}')
+                        servers = root.get('servers') if 'servers' in root else root.get('mcpServers')
+                        if isinstance(servers, dict):
+                            servers.pop('memex', None)
+                        _ai_write_json(path, root, True)
+                except Exception as e:
+                    self._ai_send(400, {'ok': False, 'err': repr(e)})
+                    return
+                self._ai_send(200, {'ok': True})
+                return
+
+            if p_ai == '/api/ai_write_client':
+
+                if not self._same_origin():
+
+                    self._ai_send(403, {'ok': False, 'err': 'cross-origin request blocked'})
+
+                    return
+
+                kind = str(req.get('kind') or '').strip()
+
+                did = str(req.get('id') or '').strip()
+
+                if kind not in AI_WRITE_KINDS:
+
+                    self._ai_send(400, {'ok': False, 'err': 'unsupported client kind'})
+
+                    return
+
+                items = _ai_items_read()
+
+                item = next((x for x in items if x.get('id') == did), None)
+
+                if not item:
+
+                    self._ai_send(404, {'ok': False, 'err': 'key not found'})
+
+                    return
+
+                port_now = int(self.server.server_address[1])
+
+                mcp_now = 'http://127.0.0.1:%d/mcp' % port_now
+
+                key_now = str(item.get('key') or '')
+
+                if kind == 'vscode':
+
+                    out = _ai_write_vscode(str(req.get('folder') or ''), key_now, mcp_now)
+
+                else:
+
+                    out = _ai_write_client(kind, key_now, mcp_now)
+
+                self._ai_send(200 if out.get('ok') else 400, out)
+
+                return
+
+            if self.path.split('?')[0] == '/api/scene/brief':
+
+                # 第 452 项：使用场景（方案 A：证据包 + 提示词，不调模型）。
+                out = scene_brief(str(req.get('topic') or ''),
+                                  str(req.get('scene') or 'ppt'),
+                                  req.get('limit') or 12)
+                body = json.dumps(out, ensure_ascii=False).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
                 return
 
             if self.path.split('?')[0] == '/api/web_search_open':
@@ -27478,6 +30679,21 @@ def make_server(port=8765):
                 ok = snip_ocr.trigger_snip(do_ocr=bool(do_ocr), do_translate=bool(do_tr))
                 cur_id = int(ok) if isinstance(ok, (int, float)) and ok > 0 else snip_ocr.get_snip_result().get('snip_id', 0)
                 body = json.dumps({'ok': bool(ok), 'snip_id': cur_id}, ensure_ascii=False).encode('utf-8')
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if self.path.split('?')[0] == '/api/files/cut':
+                # 第 468 项 P3：Ctrl+X 剪切文件。必须写 CF_HDROP + Preferred
+                # DropEffect=2，资源管理器里才会真的「移动」而不是粘一串路径。
+                import fileclip
+                paths = req.get('paths') if isinstance(req, dict) else None
+                if not paths and isinstance(req, dict) and req.get('path'):
+                    paths = [req.get('path')]
+                n = fileclip.set_files(paths or [], move=True)
+                body = json.dumps({'ok': n > 0, 'n': n}, ensure_ascii=False).encode('utf-8')
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
                 self.end_headers()
@@ -27833,7 +31049,55 @@ def make_server(port=8765):
                 self.wfile.write(body)
                 return
 
-            if self.path.startswith('/api/settings'):
+            if self.path.startswith('/api/file_types/purge'):
+
+                # 第 438 项：关掉某类后的即时清理，只删这一类。
+                # 必须就地回包 + return：下面还有一条大 if/elif 链，末尾的 else
+                # 会把 body 覆盖成 {'ok': False}（第 310 项踩过同样的坑）。
+                tid = str(req.get('id') or '').strip()
+                body = json.dumps(purge_type_exts(tid), ensure_ascii=False).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if self.path.startswith('/api/data_sources'):
+
+                # 第 459 项：保存来源配置。Token 留空 = 保留旧值；
+                # 非法 URL / 缺字段整包拒绝，绝不半保存。
+                raw_cfg = req.get('config') if isinstance(req.get('config'), dict) else req
+                try:
+                    out = data_sources_save(raw_cfg)
+                except ValueError as e:
+                    body = json.dumps({'ok': False, 'err': str(e),
+                                       'k': 'data_sources_bad'},
+                                      ensure_ascii=False).encode()
+                    self.send_response(400)
+                    self.send_header('Content-Type', 'application/json; charset=utf-8')
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                except Exception as e:
+                    body = json.dumps({'ok': False, 'err': repr(e),
+                                       'k': 'data_sources_fail'},
+                                      ensure_ascii=False).encode()
+                    self.send_response(500)
+                    self.send_header('Content-Type', 'application/json; charset=utf-8')
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                body = json.dumps(out, ensure_ascii=False).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            elif self.path.startswith('/api/settings'):
 
                 # 先校验再写：非法值不该触发一次落盘。所有键合成一个 patch，
 
@@ -27844,6 +31108,12 @@ def make_server(port=8765):
                 if 'compat' in req:
 
                     patch['compat'] = bool(req['compat'])
+
+                # 第 462 项 P2：托盘图标显示开关（true = 隐藏）
+
+                if 'tray_hidden' in req:
+
+                    patch['tray_hidden'] = bool(req['tray_hidden'])
 
                 if 'hotkey' in req:
 
@@ -27959,6 +31229,58 @@ def make_server(port=8765):
 
                     patch['blank_jump'] = bool(req['blank_jump'])
 
+                # 第 435 项：文件类型表。只收表里有的 id 和三个布尔；
+                # 坏值不整包拒（界面是逐项开关，丢一个不该把其它项也吞掉），跳过即可。
+                if 'file_types' in req:
+
+                    _ft_raw = req['file_types']
+
+                    if not isinstance(_ft_raw, dict):
+
+                        body = json.dumps({'ok': False, 'err': 'file_types 要是对象',
+                                           'k': 'e_bad_file_types'}, ensure_ascii=False).encode()
+
+                        self.send_response(400)
+
+                        self.send_header('Content-Type', 'application/json; charset=utf-8')
+
+                        self.end_headers()
+
+                        self.wfile.write(body)
+
+                        return
+
+                    # 界面是逐项开关：一次 PATCH 只带被点的那一类。
+                    # 所以必须和已有配置合并，不能整包替换 —— 否则勾「PDF」
+                    # 会把它之前设过的「Word 关正文」悄悄冲回默认。
+                    _ft_clean = {}
+                    _ft_prev = (_settings_read() or {}).get('file_types')
+                    if isinstance(_ft_prev, dict):
+                        for _k, _v in _ft_prev.items():
+                            if _k in FILE_TYPE_IDS and isinstance(_v, dict):
+                                _kept = {f: _v[f] for f in ('on', 'body', 'ocr')
+                                         if isinstance(_v.get(f), bool)}
+                                if _kept:
+                                    _ft_clean[_k] = _kept
+
+                    for _k, _v in _ft_raw.items():
+
+                        if _k not in FILE_TYPE_IDS or not isinstance(_v, dict):
+
+                            continue
+
+                        _item = dict(_ft_clean.get(_k) or {})
+
+                        for _f in ('on', 'body', 'ocr'):
+
+                            if isinstance(_v.get(_f), bool):
+
+                                _item[_f] = _v[_f]
+
+                        _ft_clean[_k] = _item
+
+                    patch['file_types'] = _ft_clean
+
                 # 第 327 项：左栏三块（类型分类 / 文件夹分组 / 时间筛选）可以关掉，
                 # 关掉只是不显示，筛选状态还在，重新打开照旧。
                 for _sbk in ('sb_types', 'sb_folders', 'sb_time', 'sb_counts', 'dtl_expand'):
@@ -28057,9 +31379,10 @@ def make_server(port=8765):
                         self.end_headers()
                         self.wfile.write(body)
                         return
-                    # 填了整串（http://user:pass@host:port）也校验一下，socks 这里不支持
-                    if host and '://' in host and host.split('://', 1)[0].lower() not in ('http', 'https'):
-                        body = json.dumps({'ok': False, 'err': '只支持 http/https 代理',
+                    # 填了整串（http://user:pass@host:port）也校验一下；SOCKS 模式允许 socks 前缀
+                    if host and '://' in host and host.split('://', 1)[0].lower() not in (
+                            'http', 'https', 'socks', 'socks4', 'socks5', 'socks5h'):
+                        body = json.dumps({'ok': False, 'err': '只支持 http/https/socks5 代理',
                                            'k': 'e_bad_proxy_scheme'}, ensure_ascii=False).encode()
                         self.send_response(400)
                         self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -28083,10 +31406,93 @@ def make_server(port=8765):
                         return
                     patch['proxy_port'] = port
 
+                if 'proxy_pac_url' in req:
+                    # 第 472 项：PAC 脚本地址。只收 http(s) URL，空串=清掉。
+                    pac = str(req.get('proxy_pac_url') or '').strip()
+                    if len(pac) > 1000 or (pac and (not pac.lower().startswith(('http://', 'https://'))
+                                                    or any(ch in pac for ch in (' ', '\t', '\r', '\n', '"', "'")))):
+                        body = json.dumps({'ok': False, 'err': 'PAC 地址必须是 http(s)://…',
+                                           'k': 'e_bad_proxy_pac'}, ensure_ascii=False).encode()
+                        self.send_response(400)
+                        self.send_header('Content-Type', 'application/json; charset=utf-8')
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+                    patch['proxy_pac_url'] = pac
+
                 if 'hotkey_mode' in req:
+                    # 第 454 项：三种老模式 + 自定义组合键 'chord:Ctrl+Alt+M'。
+                    # 组合键在这里就归一化（大小写/顺序/别名），存进去的一定是规范写法。
                     mode = str(req['hotkey_mode']).strip()
-                    if mode in ('double_ctrl', 'alt_space', 'ctrl_space'):
+                    if mode in ('double_ctrl', 'double_alt', 'alt_space', 'ctrl_space'):
                         patch['hotkey_mode'] = mode
+                    elif mode.lower().startswith('chord:'):
+                        try:
+                            import hotkey as _hkmod
+                            patch['hotkey_mode'] = 'chord:' + _hkmod.parse_chord(mode)[0]
+                        except Exception:
+                            body = json.dumps({'ok': False, 'k': 'hotkey_bad',
+                                               'err': '组合键不合法：要 Ctrl / Alt / Win 加一个主键'},
+                                              ensure_ascii=False).encode()
+                            self.send_response(400)
+                            self.send_header('Content-Type', 'application/json; charset=utf-8')
+                            self.end_headers()
+                            self.wfile.write(body)
+                            return
+                    else:
+                        body = json.dumps({'ok': False, 'k': 'hotkey_bad',
+                                           'err': 'hotkey_mode 只能是四种预设或 chord:...'},
+                                          ensure_ascii=False).encode()
+                        self.send_response(400)
+                        self.send_header('Content-Type', 'application/json; charset=utf-8')
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+
+                if 'detail_hotkey_mode' in req:
+                    # 第 458 项：详细搜索唤出方式。预设四种 + 自定义组合键。
+                    mode = str(req['detail_hotkey_mode']).strip()
+                    if mode in ('double_ctrl', 'double_alt', 'alt_space', 'ctrl_space'):
+                        patch['detail_hotkey_mode'] = mode
+                    elif mode.lower().startswith('chord:'):
+                        try:
+                            import hotkey as _hkmod_d
+                            patch['detail_hotkey_mode'] = 'chord:' + _hkmod_d.parse_chord(mode)[0]
+                        except Exception:
+                            body = json.dumps({'ok': False, 'k': 'hotkey_bad',
+                                               'err': '组合键不合法：要 Ctrl / Alt / Win 加一个主键'},
+                                              ensure_ascii=False).encode()
+                            self.send_response(400)
+                            self.send_header('Content-Type', 'application/json; charset=utf-8')
+                            self.end_headers()
+                            self.wfile.write(body)
+                            return
+                    else:
+                        body = json.dumps({'ok': False, 'k': 'hotkey_bad',
+                                           'err': 'detail_hotkey_mode 只能是四种预设或 chord:...'},
+                                          ensure_ascii=False).encode()
+                        self.send_response(400)
+                        self.send_header('Content-Type', 'application/json; charset=utf-8')
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+
+                if 'hotkey_actions' in req:
+                    # 第 456 项：截图动作快捷键。只认屏幕截图一个动作，空串=不设置；
+                    # 有值就归一化成 chord:...，非法直接 400，不等到注册才发现。
+                    try:
+                        import hotkey as _hkmod2
+                        patch['hotkey_actions'] = _hkmod2.normalize_actions(req['hotkey_actions'])
+                    except Exception as _e:
+                        _act = str(_e).split(':', 1)[0] if str(_e).count(':') else ''
+                        body = json.dumps({'ok': False, 'k': 'hotkey_bad', 'action': _act,
+                                           'err': '组合键不合法：要 Ctrl / Alt / Win 加一个主键'},
+                                          ensure_ascii=False).encode()
+                        self.send_response(400)
+                        self.send_header('Content-Type', 'application/json; charset=utf-8')
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
 
                 if 'floating_ball' in req:
                     patch['floating_ball'] = bool(req['floating_ball'])
@@ -28103,6 +31509,23 @@ def make_server(port=8765):
                     except Exception:
                         pass
 
+                _hk_old = str(_settings_read().get('hotkey_mode') or 'double_ctrl') if 'hotkey_mode' in patch else ''
+                _dh_old = str(_settings_read().get('detail_hotkey_mode') or 'double_alt') if 'detail_hotkey_mode' in patch else ''
+                _ha_old = _settings_read().get('hotkey_actions') if 'hotkey_actions' in patch else None
+                # 两个唤出键必须是两套：同一个组合同时开两扇窗，用户只会觉得「按一下乱跳」。
+                if ('hotkey_mode' in patch) or ('detail_hotkey_mode' in patch):
+                    _cur = _settings_read()
+                    _new_hk = patch.get('hotkey_mode', str(_cur.get('hotkey_mode') or 'double_ctrl'))
+                    _new_dh = patch.get('detail_hotkey_mode', str(_cur.get('detail_hotkey_mode') or 'double_alt'))
+                    if _new_hk == _new_dh:
+                        body = json.dumps({'ok': False, 'k': 'hotkey_same',
+                                           'err': '快搜窗和详细搜索不能使用同一个唤出键',
+                                           'settings': _cur}, ensure_ascii=False).encode()
+                        self.send_response(409)
+                        self.send_header('Content-Type', 'application/json; charset=utf-8')
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
                 ok, d = _settings_update(patch)
 
                 if not ok:
@@ -28121,8 +31544,67 @@ def make_server(port=8765):
 
                     return
 
+                # 第 454 项：热键要当场注册。注册不上（被别的程序占了 / 系统保留）就
+                # 把配置回滚并回 409，前端据此退回原来的选项并提示，避免"已保存但按不动"。
+                if 'hotkey_mode' in patch:
+                    _hkres = _notify_hotkey_mode(patch['hotkey_mode'])
+                    if not _hkres.get('ok'):
+                        try:
+                            _settings_update({'hotkey_mode': _hk_old})
+                        except Exception:
+                            pass
+                        body = json.dumps({'ok': False,
+                                           'k': _hkres.get('k') or 'hotkey_conflict',
+                                           'err': _hkres.get('err') or '这个组合键被别的程序占用了',
+                                           'settings': _settings_read()},
+                                          ensure_ascii=False).encode()
+                        self.send_response(409)
+                        self.send_header('Content-Type', 'application/json; charset=utf-8')
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+
+                # 第 458 项：详细搜索的键也要当场注册；失败退回旧值并回 409。
+                if 'detail_hotkey_mode' in patch:
+                    _dhres = _notify_detail_hotkey_mode(patch['detail_hotkey_mode'])
+                    if not _dhres.get('ok'):
+                        try:
+                            _settings_update({'detail_hotkey_mode': _dh_old})
+                        except Exception:
+                            pass
+                        body = json.dumps({'ok': False,
+                                           'k': _dhres.get('k') or 'hotkey_conflict',
+                                           'err': _dhres.get('err') or '这个组合键被别的程序占用了',
+                                           'settings': _settings_read()},
+                                          ensure_ascii=False).encode()
+                        self.send_response(409)
+                        self.send_header('Content-Type', 'application/json; charset=utf-8')
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+
+                # 第 456 项：动作快捷键同样当场注册；任一失败就把整组退回旧值并回 409。
+                if 'hotkey_actions' in patch:
+                    _hres = _notify_hotkey_actions(patch['hotkey_actions'])
+                    if not _hres.get('ok'):
+                        try:
+                            _settings_update({'hotkey_actions': _ha_old or {}})
+                        except Exception:
+                            pass
+                        body = json.dumps({'ok': False,
+                                           'k': _hres.get('k') or 'hotkey_conflict',
+                                           'action': _hres.get('action') or '',
+                                           'err': _hres.get('err') or '这个组合键被别的程序占用了',
+                                           'settings': _settings_read()},
+                                          ensure_ascii=False).encode()
+                        self.send_response(409)
+                        self.send_header('Content-Type', 'application/json; charset=utf-8')
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
+
                 # 第 299 项：改完代理立刻清缓存 + 同步环境变量，下一次联网请求就生效
-                if any(k in patch for k in ('proxy_mode', 'proxy_host', 'proxy_port')):
+                if any(k in patch for k in ('proxy_mode', 'proxy_host', 'proxy_port', 'proxy_pac_url')):
                     try:
                         netproxy.refresh()
                     except Exception:
@@ -28953,6 +32435,17 @@ def make_server(port=8765):
 
                 ctype = 'application/json; charset=utf-8'
 
+            elif self.path.startswith('/api/indexmode'):
+                # 第 443 项：托盘右键「暂停索引 / 全速完成剩余索引」的落点。
+                # GET 只看状态，POST 才动开关；不改设置文件，重启即回默认。
+                if req.get('pause') is not None:
+                    set_idx_pause(req.get('pause'))
+                if req.get('fast') is not None:
+                    set_idx_fast(req.get('fast'))
+                body = json.dumps(dict(idx_status(), ok=True),
+                                  ensure_ascii=False).encode()
+                ctype = 'application/json; charset=utf-8'
+
             elif self.path.startswith('/api/update'):
 
                 if not _job_claim('update'):
@@ -29160,7 +32653,8 @@ def make_server(port=8765):
     # 第 323 项：后台验活 —— 库里已经不存在的路径定时清掉（列表里就不会再出现死行）。
     threading.Thread(target=_gone_reconcile_loop, daemon=True, name='gone-reconcile').start()
 
-    return QuietServer(('127.0.0.1', port), H)
+    host = '0.0.0.0' if _lan_on() else '127.0.0.1'
+    return QuietServer((host, port), H)
 
 
 
@@ -29395,6 +32889,122 @@ def serve(port=8765):
 
 
 
+def _attach_console():
+    """打包成窗口化 exe 后没有 stdout：有人从 cmd 里跑子命令时挂到父控制台上。
+
+    不做这一步的话 `Memex.exe search 报价单` 在 cmd 里一行输出都没有 ——
+    命令行接入等于没接（脑内调试时踩过一次，误以为 search 坏了）。
+    """
+    if os.name != 'nt':
+        return
+    # 重定向到文件时 Python 可能已经按本地代码页（gbk）建好流：先统一成 UTF-8，
+    # 否则 `Memex.exe search …` 遇到 emoji/生僻字直接 UnicodeEncodeError。
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            if stream is not None and hasattr(stream, 'reconfigure'):
+                stream.reconfigure(encoding='utf-8', errors='replace')
+        except Exception:
+            pass
+    if sys.stdout is not None:
+        return
+    k32 = ctypes.windll.kernel32
+
+    def _reopen(which):
+        h = k32.GetStdHandle(which)
+        if not h or h in (-1, 0):
+            return False
+        import msvcrt
+        try:
+            fd = msvcrt.open_osfhandle(h, os.O_WRONLY)
+        except Exception:
+            return False
+        return os.fdopen(fd, 'w', encoding='utf-8', errors='replace', buffering=1)
+
+    # 先认继承下来的句柄：`Memex.exe search x > out.txt` 靠它，控制台和重定向都覆盖。
+    try:
+        out = _reopen(-11)
+        if out:
+            sys.stdout = out
+        err = _reopen(-12)
+        if err:
+            sys.stderr = err
+    except Exception:
+        pass
+    if sys.stdout is not None:
+        return
+    # 句柄拿不到（双击启动后手动开 cmd 之类的场景）才挂到父控制台。
+    try:
+        k32.AttachConsole(-1)
+        k32.SetConsoleOutputCP(65001)      # 控制台按 UTF-8 显示，别把中文打成乱码
+        sys.stdout = open('CONOUT$', 'w', encoding='utf-8', errors='replace', buffering=1)
+        sys.stderr = open('CONOUT$', 'w', encoding='utf-8', errors='replace', buffering=1)
+    except Exception:
+        pass
+
+
+def ai_stdio_bridge(url=None, key=None):
+    """把 stdin 上的 JSON-RPC 逐行转给本机 /mcp（HTTP），响应写回 stdout。
+
+    Claude Desktop、Codex 这类只会 stdio 的客户端靠它接进来；不引入第三方
+    mcp 库，一行一个 JSON，和 MCP 的 stdio 传输约定一致就够用。
+    """
+    url = str(url or os.environ.get('MEMEX_URL') or 'http://127.0.0.1:8765/mcp').strip()
+    key = str(key or os.environ.get('MEMEX_KEY') or '').strip()
+    headers = {'Content-Type': 'application/json',
+               'Accept': 'application/json, text/event-stream'}
+    if key:
+        headers['Authorization'] = 'Bearer ' + key
+    # 一律按 UTF-8 读写字节流：窗口化 exe 的 sys.stdin 默认是 cp936，
+    # 中文查询会被解坏（搜「交接文档」返回 0 条）。第 450 项实测发现。
+    inp = getattr(sys.stdin, 'buffer', None) or sys.stdin
+    out = getattr(sys.stdout, 'buffer', None)
+    while True:
+        try:
+            line = inp.readline()
+        except Exception:
+            break
+        if not line:
+            break
+        if isinstance(line, bytes):
+            line = line.decode('utf-8', 'replace')
+        line = line.strip()
+        if not line:
+            continue
+        body = ''
+        try:
+            req = urllib.request.Request(url, data=line.encode('utf-8'),
+                                         headers=headers, method='POST')
+            with urllib.request.urlopen(req, timeout=300) as r:
+                body = r.read().decode('utf-8', 'replace')
+        except urllib.error.HTTPError as e:
+            try:
+                body = e.read().decode('utf-8', 'replace')
+            except Exception:
+                body = ''
+            if not body.strip():
+                body = json.dumps({'jsonrpc': '2.0', 'id': None,
+                                   'error': {'code': -32000,
+                                             'message': 'memex bridge HTTP %d' % e.code}})
+        except Exception as e:
+            body = json.dumps({'jsonrpc': '2.0', 'id': None,
+                               'error': {'code': -32000,
+                                         'message': 'memex bridge unreachable: %r' % (e,)}})
+        body = body.strip()
+        if not body:
+            continue                     # 通知：202 无内容，不应答
+        try:
+            payload = (body + '\n').encode('utf-8')
+            if out is not None:
+                out.write(payload)
+                out.flush()
+            else:
+                sys.stdout.write(body + '\n')
+                sys.stdout.flush()
+        except Exception:
+            break
+    return 0
+
+
 def cli(argv=None):
 
     """命令行入口（python brain.py …；打包后 exe 的同名子命令走同一套逻辑）"""
@@ -29408,6 +33018,12 @@ def cli(argv=None):
         return
 
     cmd = argv[0]
+
+    if cmd in ('mcp-stdio', '--mcp-stdio'):
+        # Claude Desktop 的 args 写的是 --mcp-stdio（第 446 项），以前只认不带横线的，
+        # 客户端一启动就被当成未知命令、打一行用法就退出（第 450 项实测发现）。
+        sys.exit(ai_stdio_bridge())
+    _attach_console()
 
     if cmd == 'index':
 

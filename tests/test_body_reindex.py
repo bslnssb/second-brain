@@ -191,7 +191,8 @@ class BodyReindexTest(unittest.TestCase):
         for e in ('.pdf', '.docx', '.doc', '.txt', '.md', '.xlsx', '.epub', '.rtf'):
             self.assertIn(e, brain.BODY_EXTS)
         for e in ('.mp4', '.jpg', '.exe', '.zip', '.py'):
-            self.assertNotIn(e, brain.BODY_EXTS)
+            # 第 440 项：图片进了 BODY_EXTS，但默认不算「要正文」——只有 OCR 打开才算
+            self.assertFalse(brain._body_wanted(e))
 
 
 if __name__ == '__main__':

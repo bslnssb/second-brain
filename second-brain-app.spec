@@ -86,6 +86,8 @@ hiddenimports += ['PIL.Image', 'cv2', 'numpy', 'scan_docs', 'selftest', 'env_che
                   'uninstall',   # 第 296 项：卸载（函数内 import，漏了按钮点了没反应）
                   'sys_apps',    # 第 297 项：系统程序清单（设置/cmd…，查询时补结果）
                   'netproxy',    # 第 299 项：网络代理唯一出口（brain/translator 都 import）
+                  'fileclip',    # 第 468 项：Ctrl+X 文件剪贴板（CF_HDROP）
+                  'socks', 'sockshandler',   # 第 472 项：SOCKS5 代理（PySocks）
                   'feature_metrics', 'breadcrumb',   # 第 277 项：指标表 / 面包屑（import 在 try 里，漏了会静默失效）
                   'pro', 'pro.pro_api', 'pro.ocr_batch', 'pro.xlsx_writer',  # Pro 私有包
                   'pythoncom', 'win32com.client',

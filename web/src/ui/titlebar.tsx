@@ -157,6 +157,7 @@ export function TitleBar({
   onSnipTranslate,
   onClipboard,
   onTranslate,
+  onScene,
   onOpenAbout,
   ver,
 }: {
@@ -167,6 +168,7 @@ export function TitleBar({
   onSnipTranslate?: () => void
   onClipboard?: () => void
   onTranslate?: () => void
+  onScene?: () => void
   onOpenAbout?: () => void
   ver?: string
 }) {
@@ -515,6 +517,20 @@ export function TitleBar({
             </div>
           )}
         </div>
+
+        {/* 第 452 项：使用场景（证据包 + 提示词） */}
+        <button
+          className={`${CAP} hover:bg-card hover:text-ink`}
+          onClick={onScene}
+          title={t('sce_title')}
+          aria-label={t('sce_title')}
+          data-act="scene"
+        >
+          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" aria-hidden="true">
+            <path d="M12 3l1.8 4.7L18.5 9.5 13.8 11.3 12 16l-1.8-4.7L5.5 9.5l4.7-1.8L12 3z" />
+            <path d="M19 15l.9 2.1L22 18l-2.1.9L19 21l-.9-2.1L16 18l2.1-.9L19 15z" />
+          </svg>
+        </button>
 
         {/* 剪贴板历史 */}
         <button

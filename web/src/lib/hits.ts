@@ -312,8 +312,12 @@ export function dayLabel(sec: number, nowSec = Date.now() / 1000, lang = 'zh'): 
   })
 }
 
-/** 1024 → 1.0 KB（和资源管理器口径一致，用 1024） */
-export function fmtSize(bytes?: number | null): string {
+/** 1024 → 1.0 KB（和资源管理器口径一致，用 1024）
+ *
+ * 小数点跟随地区：西语/葡语等用逗号。默认跟随系统区域（toLocaleString
+ * 不传 locale），调用方也可显式传 locale（测试与导出用）。
+ */
+export function fmtSize(bytes?: number | null, locale?: string): string {
   if (!bytes || bytes < 0) return ''
   const u = ['B', 'KB', 'MB', 'GB', 'TB']
   let v = bytes
@@ -322,5 +326,11 @@ export function fmtSize(bytes?: number | null): string {
     v /= 1024
     i++
   }
-  return `${i === 0 ? v : v.toFixed(v >= 10 ? 0 : 1)} ${u[i]}`
+  if (i === 0) return `${v} ${u[i]}`
+  const digits = v >= 10 ? 0 : 1
+  const n = v.toLocaleString(locale, {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
+  })
+  return `${n} ${u[i]}`
 }

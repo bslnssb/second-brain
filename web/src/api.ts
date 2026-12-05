@@ -47,12 +47,16 @@ export type TimelineGroup = { d: string; label: string; n: number; more?: boolea
 
 export type Settings = {
   hotkey?: boolean
+  /** 第 456 项：截图动作快捷键 {'snip'|'snip_ocr'|'snip_tr': 'chord:...'}；空串=不设置 */
+  hotkey_actions?: Record<string, string>
   /** 旧的深浅色开关，已被 palette 取代；留着只为兼容老配置文件 */
   theme?: string
   /** 主题配色 id（第 191 项）：真值以 localStorage.sb_palette 为准 */
   palette?: string
   lang?: string
   compat?: boolean
+  /** 第 462 项 P2：true = 隐藏托盘图标 */
+  tray_hidden?: boolean
   /** 自绘标题栏（第 180 项）：窗口样式开机时改，要重启才生效 */
   titlebar?: boolean
   /** 文件对话框一出现就自动弹快搜窗（第 197 项） */
@@ -74,11 +78,13 @@ export type Settings = {
   trans_engines?: string[]
   /** 第 274 项：哪几家自带密钥已经配好（只下发布尔，密钥本身永不下发） */
   trans_byok_ready?: Record<string, boolean>
-  /** 第 299 项：网络代理模式 system / none / custom（默认 system） */
+  /** 第 472 项 P3：网络代理模式 system / none / custom / pac / wpad / socks */
   proxy_mode?: string
-  /** 自定义代理地址：host、host:port 或 http://user:pass@host:port */
+  /** 自定义 HTTP/SOCKS 代理地址：host、host:port 或 socks5://user:pass@host:port */
   proxy_host?: string
   proxy_port?: number
+  /** PAC 脚本地址（proxy_mode=pac 时生效；wpad 自动发现不用填） */
+  proxy_pac_url?: string
   /** 后端只读快照：现在实际用的代理（'' = 直连）与检测到的系统代理 */
   proxy_now?: { mode?: string; url?: string; system?: string }
   /** 第 275 项：快搜窗空状态「最近打开」紧凑显示（默认关 = 原来的两排大行） */
@@ -91,8 +97,10 @@ export type Settings = {
   blank_jump?: boolean
   /** 第 273 项：后端算好的「自动」文案（随界面语言变化） */
   trans_auto_label?: string
-  /** 唤出方式热键模式：'double_ctrl' | 'alt_space' | 'ctrl_space' */
-  hotkey_mode?: 'double_ctrl' | 'alt_space' | 'ctrl_space'
+  /** 快搜窗唤出方式：'double_ctrl' | 'double_alt' | 'alt_space' | 'ctrl_space' | 'chord:Ctrl+Alt+M' */
+  hotkey_mode?: string
+  /** 第 458 项：详细搜索唤出方式；缺省 = 双击 Alt */
+  detail_hotkey_mode?: string
   /** 第 327 项：左栏三块能不能关掉（默认都开）——类型分类 / 文件夹分组 / 时间筛选 */
   sb_types?: boolean
   sb_folders?: boolean
@@ -103,6 +111,8 @@ export type Settings = {
   dtl_expand?: boolean
   /** 第 387 项：结果列表行高（px），设置里可选 6 / 14 / 22；缺键按 14 */
   row_h?: number
+  /** 界面字号：整体缩放百分比（100 = 原样，可选 100/110/120/130）；缺键按 100 */
+  ui_zoom?: number
   /** 桌面常驻悬浮球/悬浮窗开关 */
   floating_ball?: boolean
   floating_ball_x?: number
@@ -139,6 +149,37 @@ async function api<T>(path: string, init?: RequestInit): Promise<T> {
   if (!r.ok) throw new Error(`${path} ${r.status}`)
   return (await r.json()) as T
 }
+
+/** 第 452 项：使用场景 → 证据包 + 提示词（不调模型，纯本地检索）。 */
+export type SceneBrief = {
+  ok: boolean
+  scene: string
+  scene_name: string
+  topic: string
+  queries: string[]
+  files: {
+    i: number
+    path: string
+    title: string
+    folder: string
+    ext: string
+    mtime: string
+    snippet: string
+    group: string
+    hits: number
+  }[]
+  groups: { name: string; count: number }[]
+  brief: string
+  prompt: string
+  stats: { queries: number; files: number }
+}
+
+export const sceneBrief = (topic: string, scene: 'ppt' | 'email', limit = 12) =>
+  api<SceneBrief>('/api/scene/brief', {
+    method: 'POST',
+    headers: { 'Sec-Fetch-Site': 'same-origin' },
+    body: JSON.stringify({ topic, scene, limit }),
+  })
 
 export const getStats = () => api<Stats>('/api/stats')
 
@@ -376,6 +417,62 @@ export const getTimeline = (days = 14, kind = 'all') => {
 export const getSettings = () => api<Settings>('/api/settings')
 export const saveSettings = (patch: Settings) =>
   api<{ ok: boolean }>('/api/settings', { method: 'POST', body: JSON.stringify(patch) })
+
+/** 第 454 项：换热键要当场知道成没成 —— 被别的程序占了要提示并退回。
+ *  后端 409/400 会带 k / err，所以这里不用 api()，把错误体也读出来。 */
+export const saveHotkeyMode = async (mode: string) => {
+  const r = await fetch('/api/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ hotkey_mode: mode, hotkey: true }),
+  })
+  const d = (await r.json().catch(() => ({}))) as {
+    ok?: boolean
+    k?: string
+    err?: string
+    settings?: Settings
+  }
+  return { ok: r.ok && d.ok !== false, k: d.k || '', err: d.err || '', settings: d.settings }
+}
+
+/** 第 458 项：详细搜索唤出键，和快搜窗分开存；保存时立刻注册，冲突回 409。 */
+export const saveDetailHotkeyMode = async (mode: string) => {
+  const r = await fetch('/api/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ detail_hotkey_mode: mode, hotkey: true }),
+  })
+  const d = (await r.json().catch(() => ({}))) as {
+    ok?: boolean
+    k?: string
+    err?: string
+    settings?: Settings
+  }
+  return { ok: r.ok && d.ok !== false, k: d.k || '', err: d.err || '', settings: d.settings }
+}
+
+/** 第 456 项：动作快捷键（截图 / 识字 / 翻译）。传全量三条，空串表示清除。 */
+export const saveHotkeyActions = async (actions: Record<string, string>) => {
+  const r = await fetch('/api/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ hotkey_actions: actions }),
+  })
+  const d = (await r.json().catch(() => ({}))) as {
+    ok?: boolean
+    k?: string
+    err?: string
+    action?: string
+    settings?: Settings
+  }
+  return {
+    ok: r.ok && d.ok !== false,
+    k: d.k || '',
+    err: d.err || '',
+    action: d.action || '',
+    settings: d.settings,
+  }
+}
 
 /** 第 413 项：预览失败诊断。失败卡复制的是 pid，这里换回可读原因。 */
 export type PreviewDiag = {

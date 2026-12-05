@@ -87,14 +87,56 @@ class TestRememberSize(unittest.TestCase):
 
         app = DummyApp()
         saved = {}
-        with patch('brain._settings_mark', side_effect=lambda k, v: saved.update({k: v})):
+        with patch('brain._settings_update',
+                   side_effect=lambda patch: (saved.update(patch), (True, saved))[1]):
             app._remember_size()
         self.assertEqual(1050, saved.get('win_w'))
         self.assertEqual(850, saved.get('win_h'))
         self.assertEqual(1050, app._main_w)
         self.assertEqual(850, app._main_h)
 
-    def test_remember_size_skips_when_maximized(self):
+    def test_remember_size_records_position_and_max_flag(self):
+        from unittest.mock import MagicMock, patch
+        import ctypes.wintypes as wt
+
+        class DummyApp:
+            def __init__(self):
+                self.hwnd_main = 12345
+                self.main = MagicMock()
+                self.main.width = 1050
+                self.main.height = 850
+                self._main_w = 980
+                self._main_h = 880
+
+            _remember_size = aw.App._remember_size
+
+        app = DummyApp()
+        mock_u = MagicMock()
+        mock_u.IsZoomed.return_value = 0
+        mock_u.IsIconic.return_value = 0
+
+        def _rect(hwnd, ref):
+            rc = ref._obj
+            rc.left, rc.top, rc.right, rc.bottom = 120, 80, 1170, 930
+            return 1
+
+        mock_u.GetWindowRect.side_effect = _rect
+        saved = {}
+        def _save(patch):
+            saved.update(patch)
+            return True, saved
+
+        with patch.object(aw, '_win', return_value=(mock_u, wt)):
+            with patch.object(aw, 'screen_metrics', return_value=(1920, 1080, 1.0)):
+                with patch('brain._settings_update', side_effect=_save):
+                    app._remember_size()
+        self.assertEqual(1050, saved.get('win_w'))
+        self.assertEqual(850, saved.get('win_h'))
+        self.assertEqual(120, saved.get('win_x'))
+        self.assertEqual(80, saved.get('win_y'))
+        self.assertIs(False, saved.get('win_max'))
+
+    def test_remember_size_records_max_only_when_maximized(self):
         from unittest.mock import MagicMock, patch
 
         class DummyApp:
@@ -112,9 +154,10 @@ class TestRememberSize(unittest.TestCase):
         mock_u.IsIconic.return_value = 0
         saved = {}
         with patch.object(aw, '_win', return_value=(mock_u, MagicMock())):
-            with patch('brain._settings_mark', side_effect=lambda k, v: saved.update({k: v})):
+            with patch('brain._settings_update',
+                       side_effect=lambda patch: (saved.update(patch), (True, saved))[1]):
                 app._remember_size()
-        self.assertEqual({}, saved)
+        self.assertEqual({'win_max': True}, saved)
 
 
 if __name__ == '__main__':

@@ -1,8 +1,8 @@
 {
-  "version": "v0.9.58",
-  "published": "2026-11-23",
+  "version": "v0.9.74",
+  "published": "2026-12-05",
   "page": "https://github.com/bslnssb/second-brain/releases",
-  "notes": "v0.9.58（开发版）：新增「AI 接入」。设置 → AI 接入 可为本机 Memex 生成独立的 sk-memex-api 密钥，并以 MCP（http://127.0.0.1:8765/mcp）或本地 REST（http://127.0.0.1:8765/api/v1）交给 Claude Code、Cursor、Codex、VS Code、Cherry Studio 等外部 AI。提供 Search / GetDoc / ListConnectors 三个工具，搜索复用快搜窗的文件名 + 正文命中，GetDoc 返回已索引文档全文；索引与文件内容仍只在本机，不上传。设置页可直接复制各客户端配置并测试连接。此前 0.9.57 的预览看门狗、OFFICE_CONVERT / FILE_BUSY 人话、索引集、保存搜索、PDF 页码、整本 OCR 等能力保持不变。",
+  "notes": "v0.9.74：快搜窗 Ctrl+X 剪切文件、Ctrl+N 新建独立搜索窗口（最多 6 个）；关于页新增搜索速度测试与使用统计；支持韩语首辅音搜索；分类计数跟随修改时间范围；网络代理新增 PAC / WPAD / SOCKS5。",
   "manual_page": "",
   "assets": []
 }

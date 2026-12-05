@@ -3,9 +3,9 @@ import { IconRefresh, IconCheck, IconSearch, IconStop, IconZip } from './icons'
 import { t } from '../lib/i18n'
 
 /**
- * 维护工具：扫描 / 更新 / 重建文件名索引 / 引擎体检。
+ * 维护工具：更新 / 引擎体检 /（更多）扫描全盘、整理索引库。
  *
- * 这四个动作在旧界面是四段各自的轮询代码（`smartScan`/`upd`/`buildNames`/`selftest`），
+ * 这几个动作在旧界面是几段各自的轮询代码（`smartScan`/`upd`/`buildNames`/`selftest`），
  * 现在统一收在这里：点按钮 → POST 一次 → 每 700ms 读一次进度 → 结束时把 msg 显示出来。
  * 后端本来就只允许同时跑一个后台任务（`_job_busy`），所以这里不排队，忙的时候按钮全禁用。
  */
@@ -32,16 +32,15 @@ const etaText = (sec: number): string =>
     ? fill(t('eta_min'), { m: Math.floor(sec / 60), s: sec % 60 })
     : fill(t('eta_s'), { s: sec })
 
-type Job = 'scan' | 'update' | 'names' | 'selftest' | 'compact'
+type Job = 'scan' | 'update' | 'selftest' | 'compact'
 
 /* 第 247 项那两个诊断面板（失败清单 / 排除规则自检）已按第 294 项（G）搬去
-   设置页「高级」里（panels.tsx 的 ExtrasPanel），本文件只留四个任务按钮。 */
+   设置页「高级」里（panels.tsx 的 ExtrasPanel），本文件只留任务按钮。 */
 
 /** 按钮名与「正在干什么」都走 i18n；以前这两张表是写死的中文，切成英文后整块不跟着变 */
 const LABEL_KEY: Record<Job, string> = {
   scan: 'maint_scan',
   update: 'maint_update',
-  names: 'maint_names',
   selftest: 'maint_selftest',
   compact: 'maint_compact',
 }
@@ -49,7 +48,6 @@ const LABEL_KEY: Record<Job, string> = {
 const BUSY_KEY: Record<Job, string> = {
   scan: 'maint_busy_scan',
   update: 'maint_busy_update',
-  names: 'maint_busy_names',
   selftest: 'maint_busy_selftest',
   compact: 'maint_busy_compact',
 }
@@ -88,7 +86,6 @@ async function getJson<T>(path: string): Promise<T> {
 const PROBE: Record<Job, string> = {
   scan: '/api/discover',
   update: '/api/status',
-  names: '/api/names',
   selftest: '/api/selftest',
   compact: '/api/compact',
 }
@@ -97,13 +94,15 @@ const PROBE: Record<Job, string> = {
 const START_PATH: Record<Job, string> = {
   scan: '/api/discover',
   update: '/api/update',
-  names: '/api/names',
   selftest: '/api/selftest',
   compact: '/api/compact',
 }
 
 export function Maintenance({ onDone }: { onDone?: () => void }) {
   const [job, setJob] = useState<Job | null>(null)
+  // 用户 12-04：「这些维护工具还有存在的必要吗？」—— 常用只剩「更新索引」，
+  // 扫描全盘 / 重建 / 整理都是低频排障，收进「更多维护」，默认不占视线。
+  const [more, setMore] = useState(false)
   const [prog, setProg] = useState<Prog>({})
   const [note, setNote] = useState('')
   const timer = useRef<number | null>(null)
@@ -161,24 +160,10 @@ export function Maintenance({ onDone }: { onDone?: () => void }) {
       <div className="flex flex-wrap gap-1.5">
         <button
           disabled={!!job}
-          onClick={() => start('scan')}
-          className="flex items-center gap-1.5 rounded border border-line px-3 py-2 text-[13px] hover:border-accent disabled:opacity-50"
-        >
-          <IconSearch size={13} /> {t('maint_scan')}
-        </button>
-        <button
-          disabled={!!job}
           onClick={() => start('update')}
-          className="flex items-center gap-1.5 rounded border border-line px-3 py-2 text-[13px] hover:border-accent disabled:opacity-50"
+          className="flex items-center gap-1.5 rounded border border-accent bg-accent/5 px-3 py-2 text-[13px] text-accent hover:bg-accent/10 disabled:opacity-50"
         >
           <IconRefresh size={13} /> {t('maint_update')}
-        </button>
-        <button
-          disabled={!!job}
-          onClick={() => start('names')}
-          className="flex items-center gap-1.5 rounded border border-line px-3 py-2 text-[13px] hover:border-accent disabled:opacity-50"
-        >
-          <IconRefresh size={13} /> {t('maint_names')}
         </button>
         <button
           disabled={!!job}
@@ -187,16 +172,35 @@ export function Maintenance({ onDone }: { onDone?: () => void }) {
         >
           <IconCheck size={13} /> {t('maint_selftest')}
         </button>
-        {/* 第 366 项：老库迁移以前只在「空闲 10 分钟」后台偷偷跑，5 秒心跳让它永远不成立；
-            这里给一个手动入口，迁移 + FTS 合并 + VACUUM 一次跑完（先自动备份）。 */}
         <button
-          disabled={!!job}
-          onClick={() => start('compact')}
-          className="flex items-center gap-1.5 rounded border border-line px-3 py-2 text-[13px] hover:border-accent disabled:opacity-50"
+          onClick={() => setMore((v) => !v)}
+          aria-expanded={more}
+          className="px-1 text-[12.5px] text-accent hover:underline"
         >
-          <IconZip size={13} /> {t('maint_compact')}
+          {more ? t('ex_adv_close') : t('maint_more')}
         </button>
       </div>
+
+      {more && (
+        <div className="mt-1.5 flex flex-wrap gap-1.5">
+          <button
+            disabled={!!job}
+            onClick={() => start('scan')}
+            className="flex items-center gap-1.5 rounded border border-line px-3 py-2 text-[13px] hover:border-accent disabled:opacity-50"
+          >
+            <IconSearch size={13} /> {t('maint_scan')}
+          </button>
+          {/* 第 366 项：老库迁移以前只在「空闲 10 分钟」后台偷偷跑，5 秒心跳让它永远不成立；
+              这里给一个手动入口，迁移 + FTS 合并 + VACUUM 一次跑完（先自动备份）。 */}
+          <button
+            disabled={!!job}
+            onClick={() => start('compact')}
+            className="flex items-center gap-1.5 rounded border border-line px-3 py-2 text-[13px] hover:border-accent disabled:opacity-50"
+          >
+            <IconZip size={13} /> {t('maint_compact')}
+          </button>
+        </div>
+      )}
 
       {job && (
         <div className="mt-2.5 text-[13px] text-sub">

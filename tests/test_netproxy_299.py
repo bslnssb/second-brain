@@ -40,9 +40,10 @@ class BuildUrlTest(unittest.TestCase):
         self.assertEqual('https://proxy.local:443',
                          netproxy.build_url('https://proxy.local', 443))
 
-    def test_05_socks_rejected(self):
-        # urllib 不认 socks：直接拒绝，别让它变成一个更难懂的 DNS 错误
-        self.assertEqual('', netproxy.build_url('socks5://127.0.0.1:1080', 0))
+    def test_05_socks_accepted(self):
+        # 第 472 项 P3：SOCKS5 由 PySocks handler 接管，不再拒绝
+        self.assertEqual('socks5://127.0.0.1:1080',
+                         netproxy.build_url('socks5://127.0.0.1:1080', 0))
 
     def test_06_empty_host_falls_back_to_default(self):
         self.assertEqual('http://127.0.0.1:7890', netproxy.build_url('', 7890))
@@ -134,7 +135,7 @@ class TestProbeTest(unittest.TestCase):
 
     def test_21_bad_custom_url(self):
         netproxy._settings = lambda: {'proxy_mode': 'custom'}
-        r = netproxy.test(draft={'mode': 'custom', 'host': 'socks5://x', 'port': 1},
+        r = netproxy.test(draft={'mode': 'custom', 'host': 'ftp://x', 'port': 1},
                           target='http://127.0.0.1:%d/x' % self.port, timeout=3)
         self.assertFalse(r['ok'])
         self.assertEqual('bad', r['code'])

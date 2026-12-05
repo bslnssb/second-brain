@@ -36,7 +36,7 @@ class TestSidebarFoldersDefaultOff(unittest.TestCase):
         self.assertNotIn('folders: s.sb_folders !== false', self.app)
 
     def test_toggle_reflects_default(self):
-        self.assertIn('on={s.sb_folders === true}', self.panels)
+        self.assertIn('on: s.sb_folders === true,', self.panels)
         self.assertIn('patch({ sb_folders: s.sb_folders !== true })', self.panels)
 
     def test_other_two_blocks_keep_default_on(self):

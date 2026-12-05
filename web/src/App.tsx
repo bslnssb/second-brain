@@ -3,6 +3,7 @@ import { baseName, dirName, fmtSize, fmtTime, mergeHits, midName, nextSortCol, s
 import { parseQSyn } from './lib/qsyn'
 import { previewOpenOnStart } from './lib/previewState'
 import { DiagnosticsModal, Preview, SettingsDrawer, SupportModal, WhyNotFoundModal } from './ui/panels'
+import type { SecId } from './ui/panels'
 import { useColResize } from './ui/useColResize'
 import { TitleBar } from './ui/titlebar'
 import { OcrBatchModal } from './ui/ocrbatch'
@@ -10,6 +11,8 @@ import { PerfPopover } from './ui/perf'
 import { SnipModal, type SnipResultData } from './ui/snipmodal'
 import { ClipboardModal } from './ui/ClipboardModal'
 import { TranslateModal } from './ui/TranslateModal'
+import { SceneModal } from './ui/SceneModal'
+import { SourceHits } from './ui/SourceHits'
 import { setLang, t } from './lib/i18n'
 import { crumb } from './lib/errhook'
 import { nextKind } from './lib/sidebar'
@@ -41,13 +44,14 @@ import {
   IconVideo,
   IconAudio,
   IconGauge,
+  IconRefresh,
 } from './ui/icons'
 
 type Stats = { files: number; docs: number }
 const THUMB_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'pdf', 'docx', 'xlsx', 'pptx']
 const APP_EXTS = ['.exe', '.lnk', '.bat', '.cmd', '.msi', '.appref-ms', '.url', '.ps1']
 
-type Row = Hit & { dn?: string; z?: number; d?: string; e?: string; b?: string; alts?: number; pin?: number }
+type Row = Hit & { dn?: string; z?: number; d?: string; e?: string; b?: string; alts?: number; pin?: number; off?: boolean }
 
 const sortLabel = (k: SortKey) => t('sort_' + k)
 
@@ -284,7 +288,147 @@ export default function App() {
       return ''
     }
   })
+  /* 第 439 项：主搜索框也吃 `@`（文件类型 / 文件夹），数据与快搜窗同一套。
+     快搜窗是内联模板自己一套，这里只能重写成 React 版，交互保持一致：
+     前导字符不是 \w . @ % + - 才触发（邮箱不误触），↑↓/Enter/Tab/Esc/点外面。 */
+  const [atOpen, setAtOpen] = useState(false)
+  const [atQ, setAtQ] = useState('')
+  const [atSpan, setAtSpan] = useState<[number, number]>([0, 0])
+  const [atSel, setAtSel] = useState(0)
+  const [atTypes, setAtTypes] = useState<{ id: string; exts: string[]; count: number }[] | null>(null)
+  const [atDirs, setAtDirs] = useState<string[] | null>(null)
+  const atBox = useRef<HTMLDivElement | null>(null)
+
+  // 两个请求必须各自一个 effect：合在一起时 /api/file_types 先回来会触发依赖变化，
+  // React 先跑上一次的 cleanup（dead=true），/api/config 的结果就被丢掉，
+  // atDirs 永远 null → 面板一直停在「加载中」（用户 2026-12-05 踩到）。
+  useEffect(() => {
+    if (!atOpen || atTypes) return
+    let dead = false
+    void fetch('/api/file_types')
+      .then((r) => r.json())
+      .then((d) => {
+        if (dead) return
+        const gs = Array.isArray(d?.groups) ? d.groups : []
+        setAtTypes(
+          gs
+            .filter((g: { on?: boolean }) => g.on !== false)
+            .map((g: { id: string; exts?: string[]; count?: number }) => ({
+              id: String(g.id || ''),
+              exts: g.exts || [],
+              count: Number(g.count || 0),
+            })),
+        )
+      })
+      .catch(() => !dead && setAtTypes([]))
+    return () => {
+      dead = true
+    }
+  }, [atOpen, atTypes])
+
+  useEffect(() => {
+    if (!atOpen || atDirs) return
+    let dead = false
+    void fetch('/api/config')
+      .then((r) => r.json())
+      .then((d) => {
+        if (dead) return
+        const inc: string[] = (d?.scope?.include_dirs || d?.include_dirs || []).map(String)
+        const top: string[] = (d?.scope?.top || d?.top || []).map(String)
+        const skip = /start menu|\\appdata\\|\\programdata\\|\\public\\|^c:\\program/i
+        const seen: string[] = []
+        for (const p of [...inc, ...top]) {
+          if (!p || skip.test(p)) continue
+          if (seen.some((s) => p.toLowerCase().startsWith(s.toLowerCase() + '\\'))) continue
+          seen.push(p)
+        }
+        setAtDirs(seen.slice(0, 8))
+      })
+      .catch(() => !dead && setAtDirs([]))
+    return () => {
+      dead = true
+    }
+  }, [atOpen, atDirs])
+
+  // 点面板外面收起
+  useEffect(() => {
+    if (!atOpen) return
+    const onDown = (e: MouseEvent) => {
+      const t = e.target as Node
+      if (atBox.current?.contains(t) || qEl.current === t) return
+      setAtOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    return () => document.removeEventListener('mousedown', onDown)
+  }, [atOpen])
+
+  const atLow = atQ.toLowerCase()
+  const atTypeRows = (atTypes || []).filter(
+    (x) => !atLow || x.id.toLowerCase().includes(atLow) || x.exts.join(',').includes(atLow),
+  )
+  const atDirRows = (atDirs || []).filter((d) => !atLow || d.toLowerCase().includes(atLow)).slice(0, 8)
+  const atLen = atTypeRows.length + atDirRows.length
+
+  /** 把 `@xxx` 换成现成语法：类型 ext:pdf，文件夹 D:\目录\（含空格加引号）。 */
+  const atPick = (kind: 'type' | 'dir', val: string) => {
+    const token =
+      kind === 'type' ? 'ext:' + val : val.includes(' ') ? `"${val}\\"` : val + '\\'
+    const [a, b] = atSpan
+    const next = q.slice(0, a) + token + ' ' + q.slice(b)
+    setQ(next)
+    setAtOpen(false)
+    requestAnimationFrame(() => {
+      const el = qEl.current
+      if (!el) return
+      el.focus()
+      const pos = a + token.length + 1
+      el.setSelectionRange(pos, pos)
+    })
+  }
+
+  const atKey = (e: React.KeyboardEvent) => {
+    if (!atOpen) return false
+    if (e.key === 'Escape') {
+      e.preventDefault()
+      setAtOpen(false)
+      return true
+    }
+    if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+      e.preventDefault()
+      if (!atLen) return true
+      const step = e.key === 'ArrowDown' ? 1 : -1
+      setAtSel((i) => (i + step + atLen) % atLen)
+      return true
+    }
+    if (e.key === 'Enter' || e.key === 'Tab') {
+      if (!atLen) return false
+      e.preventDefault()
+      const i = Math.min(atSel, atLen - 1)
+      if (i < atTypeRows.length) atPick('type', atTypeRows[i].exts.length === 1 ? atTypeRows[i].exts[0].replace(/^\./, '') : atTypeRows[i].exts.map((x) => x.replace(/^\./, '')).join(','))
+      else atPick('dir', atDirRows[i - atTypeRows.length])
+      return true
+    }
+    return false
+  }
+
+  /** 输入时判断刚敲的 `@` 要不要弹面板。 */
+  const atDetect = (val: string, caret: number) => {
+    const before = val.slice(0, caret)
+    const m = /(^|[^\w.@%+-])@([^\s@]*)$/.exec(before)
+    if (!m) {
+      setAtOpen(false)
+      return
+    }
+    const word = m[2]
+    setAtQ(word)
+    setAtSpan([caret - 1 - word.length, caret])
+    setAtSel(0)
+    setAtOpen(true)
+  }
+
   const [rows, setRows] = useState<Row[]>([])
+  // 第 459 项：外部来源有结果时，本地为空也不显示「没有结果」。
+  const [srcCount, setSrcCount] = useState(0)
   const [sort, setSort] = useState<SortKey>(() => {
     const saved = localStorage.getItem('sb_sort')
     return (SORT_KEYS as string[]).includes(saved || '') ? (saved as SortKey) : 'rel'
@@ -350,6 +494,13 @@ export default function App() {
   const [dtlExpand, setDtlExpand] = useState(false)
   /** 第 387 项：结果行高（px），设置里可调；默认 10 比原来的 5 松一点 */
   const [rowH, setRowH] = useState(14)
+  /** 界面字号（整体缩放 %，设置 → 常规）。100 为原样；嫌详情栏文件名小就往大调 */
+  const [uiZoom, setUiZoom] = useState(() => {
+    // 界面字号存本机：后端 settings.json 没有这个键（不值得为它重打 exe），
+    // 所以首屏一开始就按 localStorage 里的值渲染，避免先 100% 再跳一下。
+    const v = Number(localStorage.getItem('sb_ui_zoom'))
+    return v >= 80 && v <= 200 ? v : 100
+  })
   // `?panel=about` 直接打开某个面板：截图、演示录屏、排查「关于面板打不开」时用，
   // 正常使用没有任何人会带这个参数（和 /mini 的 ?q= 预填同一类调试入口）。
   const [panel, setPanel] = useState<null | 'settings' | 'about' | 'ocr'>(() => {
@@ -359,9 +510,14 @@ export default function App() {
     return ['about', 'settings', 'ocr'].includes(m || '') ? (m as 'settings' | 'about' | 'ocr') : null
   })
   /** 第 358 项：打开设置时先落在哪一页（「使用帮助」并进设置后由入口决定） */
-  const [settingsSec, setSettingsSec] = useState<'help' | undefined>(() =>
-    new URLSearchParams(location.search).get('panel') === 'help' ? 'help' : undefined,
-  )
+  // 第 434 项：`?panel=settings&sec=ai` 直接落到某个分区，验收截图用（正常入口不带）。
+  const [settingsSec, setSettingsSec] = useState<SecId | undefined>(() => {
+    const q = new URLSearchParams(location.search)
+    if (q.get('panel') === 'help') return 'help'
+    const sec = q.get('sec')
+    const all: SecId[] = ['general', 'appearance', 'hotkey', 'files', 'sidebar', 'mini', 'web', 'network', 'ai', 'translate', 'help', 'about']
+    return all.includes(sec as SecId) ? (sec as SecId) : undefined
+  })
   /** 任何入口要「看使用帮助」都走这里：开设置 + 直接切到 help 分区 */
   const openHelp = () => {
     setSettingsSec('help')
@@ -388,6 +544,8 @@ export default function App() {
   /** 剪贴板历史与聚合翻译弹层 */
   const [clipOpen, setClipOpen] = useState(false)
   const [transOpen, setTransOpen] = useState(false)
+  /** 第 452 项：使用场景（证据包 + 提示词） */
+  const [sceneOpen, setSceneOpen] = useState(false)
   /** 粘贴到搜索框的图片 base64 数据与识字状态 */
   const [pastedImg, setPastedImg] = useState<string | null>(null)
   const [pastedImgLoading, setPastedImgLoading] = useState(false)
@@ -629,6 +787,7 @@ export default function App() {
         setSb(sbFromSettings(r))
         setDtlExpand(r.dtl_expand === true)
         setRowH(typeof r.row_h === 'number' ? r.row_h : 14)
+        setUiZoom((cur) => (typeof r.ui_zoom === 'number' ? r.ui_zoom : cur))
       })
       .catch(() => {})
   }, [])
@@ -642,6 +801,20 @@ export default function App() {
   useEffect(() => {
     document.documentElement.style.setProperty('--sb-title', customTitle ? '36px' : '0px')
   }, [customTitle])
+
+  // 界面字号（设置 → 常规）：整体缩放到 documentElement，等价浏览器 Ctrl+ 缩放。
+  // 产品里字号全是 text-[10px]/text-[12px] 这类固定 px，逐个改不现实；zoom 一次到位，
+  // 详情栏文件名、列表、弹层一起变大。写 html 而不是根 div：createPortal 到 body
+  // 的右键菜单/导览才继承得到。
+  useEffect(() => {
+    const z = Math.min(200, Math.max(80, Number(uiZoom) || 100))
+    document.documentElement.style.zoom = String(z / 100)
+    try {
+      localStorage.setItem('sb_ui_zoom', String(z))
+    } catch {
+      /* 隐私模式写不进去也不影响本次生效 */
+    }
+  }, [uiZoom])
 
   // 托盘「关于/设置/帮助」会带 ?panel= 打开新界面：这里接住并清掉参数
   useEffect(() => {
@@ -1096,12 +1269,13 @@ export default function App() {
      q 原样交给后端：语法（ext:/dm:/-排除）在 parse_qsyn 里统一剥，前端不重复解析。 */
   useEffect(() => {
     const tm = window.setTimeout(() => {
-      api<Facets>(`/api/facets?q=${encodeURIComponent(q)}`)
+      // 第 471 项 P3：计数跟随左栏时间筛选（今天/7天/30天/一年）
+      api<Facets>(`/api/facets?q=${encodeURIComponent(q)}&days=${days}`)
         .then((f) => setFacets(f && f.ok !== false ? f : {}))
         .catch(() => {})
     }, 600)
     return () => window.clearTimeout(tm)
-  }, [q, reload])
+  }, [q, reload, days])
 
   // 侧栏筛选：一屏只有几十行，本地先过一遍最省事。但**后端也收到了同一份 ext 约束**
   // （见搜索 effect 里的 kindExts）——本地这层只负责兜底与目录行，别指望它救场：
@@ -1242,6 +1416,14 @@ export default function App() {
         })()
         return
       }
+      if (e.key === 'F5') {
+        // 第 462 项 P2：文件搜索全局刷新。F5 在输入框里也生效；
+        // 阻止 WebView 默认刷新整页，只重跑当前查询。
+        e.preventDefault()
+        setReload((x) => x + 1)
+        setToast(t('search_refreshed'))
+        return
+      }
       if (e.key === 'Escape') {
         // 输入法正在出候选词时按 Esc 是「取消这个词」，不是「清空搜索框」。
         // 全仓原本没有 isComposing 判断，中文用户每打错一次就被清一次搜索词。
@@ -1285,6 +1467,27 @@ export default function App() {
         }
       }
       if (typing) return
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x') {
+        // 第 468 项 P3：Ctrl+X 真正剪切文件（不是复制路径文本），
+        // 粘到资源管理器就直接移动。焦点在搜索框时不抢，保留文本剪切。
+        e.preventDefault()
+        const r = curRow || shown[0]
+        if (!r) return
+        void (async () => {
+          try {
+            const res = await fetch('/api/files/cut', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
+              body: JSON.stringify({ paths: [r.p] }),
+            })
+            const d = await res.json()
+            setToast(d?.ok ? t('cut_ok') : t('cut_fail'))
+          } catch {
+            setToast(t('cut_fail'))
+          }
+        })()
+        return
+      }
       if (!shown.length) return
       if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
         e.preventDefault()
@@ -1344,6 +1547,23 @@ export default function App() {
             if (!ok) setToast(t('ctx_reveal_fail'))
           } catch {
             setToast(t('ctx_reveal_fail'))
+          }
+        },
+      },
+      {
+        label: t('ctx_cut'),
+        hint: 'Ctrl+X',
+        onClick: async () => {
+          try {
+            const r = await fetch('/api/files/cut', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
+              body: JSON.stringify({ paths: [p] }),
+            })
+            const d = await r.json()
+            setToast(d?.ok ? t('cut_ok') : t('cut_fail'))
+          } catch {
+            setToast(t('cut_fail'))
           }
         },
       },
@@ -1499,6 +1719,7 @@ export default function App() {
           onSnipTranslate={triggerSnipTranslate}
           onClipboard={() => setClipOpen(true)}
           onTranslate={() => setTransOpen(true)}
+          onScene={() => setSceneOpen(true)}
           onOpenAbout={() => setPanel('about')}
           ver={ver}
         />
@@ -1532,11 +1753,16 @@ export default function App() {
           )}
           <input
             ref={qEl}
+            data-memex-search="1"
             value={q}
             autoFocus
             spellCheck={false}
-            onChange={(e) => setQ(e.target.value)}
+            onChange={(e) => {
+              setQ(e.target.value)
+              atDetect(e.target.value, e.target.selectionStart ?? e.target.value.length)
+            }}
             onKeyDown={(e) => {
+              if (atKey(e)) return
               if (e.key === 'Enter' && pastedImg) {
                 e.preventDefault()
                 setPreviewImgOpen(false)
@@ -1559,10 +1785,22 @@ export default function App() {
               }
             }}
             placeholder={pastedImg ? t('app_paste_ocr_ph') : t('placeholder')}
-            className={`h-12 w-full rounded-xl border border-line bg-card pr-10 text-[15px] outline-none focus:border-accent focus:ring-2 focus:ring-accent/15 ${
+            className={`h-12 w-full rounded-xl border border-line bg-card pr-16 text-[15px] outline-none focus:border-accent focus:ring-2 focus:ring-accent/15 ${
               pastedImg ? 'pl-20' : 'pl-11'
             }`}
           />
+          <button
+            type="button"
+            data-memex-refresh="1"
+            className="absolute right-8 top-1/2 -translate-y-1/2 rounded p-1 text-sub transition-colors hover:text-ink"
+            title={t('search_refresh_tip')}
+            onClick={() => {
+              setReload((x) => x + 1)
+              setToast(t('search_refreshed'))
+            }}
+          >
+            <IconRefresh size={15} />
+          </button>
           {q && (
             <button
               className="absolute right-2 top-1/2 -translate-y-1/2 text-sub hover:text-ink"
@@ -1574,6 +1812,67 @@ export default function App() {
             >
               <IconClose size={14} />
             </button>
+          )}
+          {atOpen && (
+            <div
+              ref={atBox}
+              className="absolute left-0 right-0 top-[54px] z-30 max-h-[356px] overflow-auto rounded-xl border border-line bg-card py-1 shadow-xl"
+            >
+              {!atTypes || !atDirs ? (
+                <div className="px-3 py-2 text-[12.5px] text-sub">{t('clip_loading')}</div>
+              ) : atLen === 0 ? (
+                <div className="px-3 py-2 text-[12.5px] text-sub">{t('empty')}</div>
+              ) : (
+                <>
+                  {atTypeRows.length > 0 && (
+                    <div className="px-3 pb-1 pt-1.5 text-[11px] text-sub">
+                      {t('ft_title')} · {atTypeRows.length}
+                    </div>
+                  )}
+                  {atTypeRows.map((g, i) => (
+                    <div
+                      key={'t' + g.id}
+                      onMouseDown={(e) => {
+                        e.preventDefault()
+                        atPick('type', g.exts.length === 1 ? g.exts[0].replace(/^\./, '') : g.exts.map((x) => x.replace(/^\./, '')).join(','))
+                      }}
+                      onMouseEnter={() => setAtSel(i)}
+                      className={`flex cursor-pointer items-center gap-2 px-3 py-1.5 text-[13px] ${
+                        atSel === i ? 'bg-accent/10 text-ink' : 'text-ink/85'
+                      }`}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{g.id}</span>
+                      <span className="shrink-0 text-[11.5px] text-sub">
+                        {g.exts.join(' ').slice(0, 34)}
+                      </span>
+                      <span className="w-12 shrink-0 text-right text-[11.5px] text-sub">
+                        {g.count.toLocaleString()}
+                      </span>
+                    </div>
+                  ))}
+                  {atDirRows.length > 0 && (
+                    <div className="px-3 pb-1 pt-1.5 text-[11px] text-sub">
+                      {t('kind_dir')} · {atDirRows.length}
+                    </div>
+                  )}
+                  {atDirRows.map((d, j) => (
+                    <div
+                      key={'d' + d}
+                      onMouseDown={(e) => {
+                        e.preventDefault()
+                        atPick('dir', d)
+                      }}
+                      onMouseEnter={() => setAtSel(atTypeRows.length + j)}
+                      className={`flex cursor-pointer items-center gap-2 px-3 py-1.5 text-[13px] ${
+                        atSel === atTypeRows.length + j ? 'bg-accent/10 text-ink' : 'text-ink/85'
+                      }`}
+                    >
+                      <span className="min-w-0 flex-1 truncate">{d}</span>
+                    </div>
+                  ))}
+                </>
+              )}
+            </div>
           )}
         </div>
         {/* flex-wrap：顶栏右侧现在有 5 个图标按钮，窄窗口下必须能换行，
@@ -2036,7 +2335,18 @@ export default function App() {
           </div>
         )}
 
-        {q.trim() && !busy && shown.length === 0 && (
+        {/* 第 459 项：外部来源分组。它是本地结果的补充，不参与键盘上下选择。 */}
+        <SourceHits
+          q={q}
+          enabled={!extClash}
+          onCount={setSrcCount}
+          onOpenPath={(p) => {
+            void openRow(p)
+          }}
+          toast={setToast}
+        />
+
+        {q.trim() && !busy && shown.length === 0 && srcCount === 0 && (
           <div className="grid h-full place-items-center text-center text-sub">
             <div>
               <div className="text-[15px] text-ink">
@@ -2090,6 +2400,7 @@ export default function App() {
                   <div className="px-1.5 py-1">
                     <div className="truncate text-[11px]" title={r.dn || r.n}>
                       <Hi text={midName(String(r.dn || r.n || r.p.split(/[\\/]/).pop() || ''), 16)} q={q} />
+                      {r.off && <span className="ml-1 rounded bg-line px-1 text-[9px] text-sub">{t('row_offline')}</span>}
                     </div>
                     <div className="truncate text-[10px] text-sub">{fmtSize(r.s)}</div>
                   </div>
@@ -2129,6 +2440,7 @@ export default function App() {
                   <span className="min-w-0" title={r.dn || r.n}>
                     <span className="block truncate">
                       <Hi text={midName(String(r.dn || r.n || r.p.split(/[\\/]/).pop() || ''), 80)} q={q} />
+                      {r.off && <span className="ml-1 rounded bg-line px-1 text-[10px] text-sub">{t('row_offline')}</span>}
                     </span>
                     {r.ty === 'hit' && r.b ? (
                       <Snip text={String(r.b)} />
@@ -2254,6 +2566,7 @@ export default function App() {
         onSettings={(p) => {
           setDtlExpand((cur) => (p.dtl_expand !== undefined ? p.dtl_expand : cur))
           setRowH((cur) => (p.row_h !== undefined ? p.row_h : cur))
+          setUiZoom((cur) => (p.ui_zoom !== undefined ? p.ui_zoom : cur))
           setSb((cur) => ({
             types: p.sb_types !== undefined ? p.sb_types : cur.types,
             folders: p.sb_folders !== undefined ? p.sb_folders : cur.folders,
@@ -2302,6 +2615,11 @@ export default function App() {
         onClose={() => setTransOpen(false)}
         onToast={(msg) => setToast(msg)}
         initialQuery={q}
+      />
+      <SceneModal
+        isOpen={sceneOpen}
+        onClose={() => setSceneOpen(false)}
+        onToast={(msg) => setToast(msg)}
       />
       {previewImgOpen && pastedImg && (
         <div

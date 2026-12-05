@@ -40,7 +40,7 @@ class TestSidebarCountsDefaultOff(unittest.TestCase):
         self.assertEqual(3, self.app.count('sb.counts &&'))
 
     def test_toggle_in_settings(self):
-        self.assertIn('on={s.sb_counts === true}', self.panels)
+        self.assertIn('on: s.sb_counts === true,', self.panels)
         self.assertIn('patch({ sb_counts: s.sb_counts !== true })', self.panels)
         self.assertIn('sb_counts?: boolean', self.api)
 

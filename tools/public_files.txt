@@ -18,6 +18,7 @@
 
 # ─────────────────────────── 内核（开发根是唯一维护地） ───────────────────────────
 sync  brain.py
+sync  data_sources.py
 sync  pdf_engine.py
 sync  clipboard_mgr.py
 sync  translator.py
@@ -69,6 +70,7 @@ sync  tests/test_fs_safety.py
 sync  tests/test_db_recovery.py
 sync  tests/test_env_check.py
 sync  tests/test_i18n_langs.py
+sync  tests/test_459_data_sources.py
 sync  tests/test_titlebar_flag.py
 sync  tests/test_qsyntax.py
 sync  tests/test_license.py
@@ -207,6 +209,7 @@ sync  tests/test_floating_ball.py
 sync  tests/test_telemetry.py
 sync  tools/verify_user_runtime.py
 sync  netproxy.py
+sync  fileclip.py
 sync  tests/test_netproxy_299.py
 
 

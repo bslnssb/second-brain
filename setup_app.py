@@ -17,7 +17,7 @@ from pathlib import Path
 APP_ZH = 'Memex'
 APP_EN = 'Memex'
 DIR_NAME = 'Memex'   # 安装目录固定英文名，不跟界面语言变
-VERSION = '0.9.58'
+VERSION = '0.9.74'
 
 SILENT = os.environ.get('SB_SILENT') == '1'
 NO_LAUNCH = os.environ.get('SB_NO_LAUNCH') == '1'
@@ -390,8 +390,10 @@ def set_autostart(exe, on=True):
     关掉再打开时路径仍然指向这次安装的 exe。
     取消勾选 / SB_NO_AUTOSTART=1（静默安装验收）时什么都不做，尤其**不删**
     已有的同名值 —— 那可能是别处安装或用户自己配的命令，不该由安装器抹掉。
+    第 433 项：SB_INSTALL_DIR 指定了临时目录（验收用）时同样不写 ——
+    包删掉后自启项就指向一个不存在的 exe，开机只会多一条报错。
     """
-    if not on or os.environ.get('SB_NO_AUTOSTART') == '1':
+    if not on or os.environ.get('SB_NO_AUTOSTART') == '1' or FORCE_DIR:
         return False
     try:
         import winreg
@@ -433,7 +435,7 @@ def install_cli(payload, dest, lang='zh'):
     if not exe.exists():
         print(L[lang]['no_exe'], flush=True)
         return 4
-    if os.environ.get('SB_NO_SHORTCUT') != '1':
+    if not FORCE_DIR and os.environ.get('SB_NO_SHORTCUT') != '1':
         make_shortcut(exe, L[lang]['app'])
     auto = set_autostart(exe)
     print('installed to %s (autostart=%s)' % (dest, auto), flush=True)
@@ -1288,7 +1290,8 @@ def install_gui(payload, lang):
                                    else tr('empty_pack'))
             write_lang(target, st.get('applang') or st['lang'])
             sc = False
-            if keep.get() and os.environ.get('SB_NO_SHORTCUT') != '1':
+            if (keep.get() and not FORCE_DIR
+                    and os.environ.get('SB_NO_SHORTCUT') != '1'):
                 sc = make_shortcut(exe, DIR_NAME)
             auto = set_autostart(exe, boot.get())
             root.after(0, lambda: finish_ok(target, exe, sc, auto))
@@ -1358,3 +1361,4 @@ def main():
 
 if __name__ == '__main__':
     sys.exit(main())
+

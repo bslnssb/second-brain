@@ -11,8 +11,8 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import brain  # noqa: E402
 
 
-CN_KEYS = ('b', 'dy', 'xhs', 'bi')
-ABROAD_KEYS = ('g', 'yt', 'tt', 'bing', 'wiki', 'gh')
+CN_KEYS = ('b', 'tb', 'dy', 'xhs', 'bi')
+ABROAD_KEYS = ('g', 'yt', 'tt', 'bing', 'yd', 'wiki', 'gh')
 
 
 class WebEnginesTest(unittest.TestCase):
@@ -45,6 +45,8 @@ class WebEnginesTest(unittest.TestCase):
         self.assertIn('dy', keys)
         self.assertIn('xhs', keys)
         self.assertIn('tt', keys)
+        self.assertIn('tb', keys)
+        self.assertIn('yd', keys)
 
     def test_deleted_old_engine_not_resurrected(self):
         # 用户删掉 Bing，但没改过别的：可以重排、可以补新引擎，但不能把 Bing 复活

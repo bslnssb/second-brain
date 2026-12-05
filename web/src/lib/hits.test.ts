@@ -254,6 +254,12 @@ describe('格式化', () => {
     expect(fmtSize(2048)).toBe('2.0 KB')
     expect(fmtSize(5 * 1024 * 1024)).toBe('5.0 MB')
   })
+  it('fmtSize 小数点跟随地区（西语/葡语用逗号）', () => {
+    expect(fmtSize(2048, 'es-ES')).toBe('2,0 KB')
+    expect(fmtSize(2048, 'pt-BR')).toBe('2,0 KB')
+    expect(fmtSize(2048, 'en-US')).toBe('2.0 KB')
+    expect(fmtSize(12 * 1024, 'es-ES')).toBe('12 KB')
+  })
 })
 
 

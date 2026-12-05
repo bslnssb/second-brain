@@ -160,8 +160,8 @@ class AppEntriesTest(unittest.TestCase):
             self.assertIn(tok, b, 'brain.py 缺接线：' + tok)
         w = read('app_window.py')
         self.assertIn('import app_entries', w)
-        self.assertEqual(2, w.count('app_entries.launch(p)'),
-                         '主窗 / 快搜窗两个原生桥都要改')
+        self.assertEqual(3, w.count('app_entries.launch(p)'),
+                         '主窗 / 快搜窗 / 独立搜索窗三个原生桥都要改')
         self.assertNotIn('os.startfile(p)', w)
         # 对账豁免必须排在文件系统规则之前（否则虚拟条目重建完又被清掉）
         i_guard = b.index('if app_entries.is_shell_app_path(p):')

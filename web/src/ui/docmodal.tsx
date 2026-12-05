@@ -17,13 +17,19 @@ export function DocViewModal({
 }) {
   const e = String(ext || '').replace(/^\./, '').toLowerCase()
   const host = useRef<HTMLDivElement | null>(null)
-  const [mode, setMode] = useState<'' | 'docx' | 'xlsx'>('')
+  const [mode, setMode] = useState<'' | 'docx' | 'xlsx' | 'pptx'>('')
   const [err, setErr] = useState('')
   const [loading, setLoading] = useState(true)
   const [pages, setPages] = useState(0)
   const [sheets, setSheets] = useState<SheetTable[]>([])
   const [si, setSi] = useState(0)
   const [zv, setZv] = useState(1)
+  /* ppss/pptry：ppt 的版面不走前端解析，交给后端用本机 Office/WPS 转 PDF 出页图。
+     pgs = 总页数，shown = 已铺出来的页数（一次铺 6 页，别把引擎打满），pgTry 只用于重试换地址。 */
+  const [pgs, setPgs] = useState(0)
+  const [shown, setShown] = useState(6)
+  const [pgTry, setPgTry] = useState(0)
+  const isPpt = e === 'pptx' || e === 'ppt' || e === 'dps'
 
   useEffect(() => {
     const onKey = (ev: KeyboardEvent) => {
@@ -44,6 +50,9 @@ export function DocViewModal({
     setSheets([])
     setPages(0)
     setZv(1)
+    setPgs(0)
+    setShown(6)
+    setPgTry(0)
     void (async () => {
       try {
         if (e === 'docx') {
@@ -54,6 +63,34 @@ export function DocViewModal({
           if (!alive) return
           setPages(n)
           setMode('docx')
+        } else if (isPpt) {
+          /* 第 385 项遗留的坑：pptx 以前掉进下面的 else，被当成工作簿交给 SheetJS，
+             于是「预览版面」直接弹 Could not find workbook。前端没有成熟的 PPT 版式
+             渲染器，但后端本来就会用本机 Office/WPS 把 PPT 转成 PDF 再出页图
+             （详情栏的页图就是这条路），这里直接复用：轮询页数，转好了就铺页图。 */
+          let state = ''
+          for (let i = 0; i < 45; i++) {
+            if (!alive) return
+            let n = 0
+            try {
+              const r = await fetch(`/api/pdfmeta?p=${encodeURIComponent(path)}`)
+              const j = (await r.json()) as { pages?: number; state?: string }
+              n = Number(j?.pages || 0)
+              state = String(j?.state || '')
+            } catch {
+              /* 单次请求抖一下不算失败，继续等 */
+            }
+            if (n > 0) {
+              setPgs(n)
+              setMode('pptx')
+              return
+            }
+            if (state === 'failed') {
+              throw new Error('这份 PPT 在本机转不出页面（Office/WPS 没起来，或者文件本身加密/损坏）')
+            }
+            await new Promise((res) => setTimeout(res, 900))
+          }
+          throw new Error('等 PPT 转页图超时了，用「打开」按钮在 PowerPoint 里看吧')
         } else {
           const ss = await readSheets(path)
           if (!alive) return
@@ -102,6 +139,37 @@ export function DocViewModal({
             style={{ zoom: zv }}
             className="docview-docx rounded-md bg-white shadow-2xl"
           />
+        )}
+        {mode === 'pptx' && (
+          <div
+            onClick={(ev) => ev.stopPropagation()}
+            style={{ zoom: zv }}
+            className="flex flex-col items-center gap-4"
+          >
+            {Array.from({ length: Math.min(pgs, shown) }).map((_, i) => (
+              <img
+                key={i}
+                alt={`第 ${i + 1} 页`}
+                draggable={false}
+                src={
+                  `/api/thumb?p=${encodeURIComponent(path)}&xl=1&pg=${i + 1}` +
+                  (pgTry ? `&force=1&t=${pgTry}` : '')
+                }
+                className="block w-[min(92vw,1500px)] rounded-sm bg-white shadow-2xl"
+              />
+            ))}
+            {shown < pgs && (
+              <button
+                onClick={(ev) => {
+                  ev.stopPropagation()
+                  setShown((s) => s + 8)
+                }}
+                className="rounded-full bg-white px-4 py-1.5 text-[12px] text-[#333] shadow hover:bg-[#f2f2f2]"
+              >
+                再看 8 页（共 {pgs} 页）
+              </button>
+            )}
+          </div>
         )}
         {mode === 'xlsx' && sheet && (
           <div onClick={(ev) => ev.stopPropagation()} className="rounded-md bg-white shadow-2xl">
@@ -152,11 +220,14 @@ export function DocViewModal({
       <div className="pointer-events-none fixed bottom-3 left-0 right-0 text-center text-[11px] text-white/80">
         {name}
         {mode === 'docx' && pages > 0 ? ` · 共 ${pages} 页` : ''}
-        {mode === 'docx' ? ` · ${Math.round(zv * 100)}%` : ''}
+        {mode === 'pptx' && pgs > 0 ? ` · 共 ${pgs} 页` : ''}
+        {mode === 'docx' || mode === 'pptx' ? ` · ${Math.round(zv * 100)}%` : ''}
         {' · 点空白或 Esc 关闭'}
       </div>
-      {mode === 'docx' && (
-        <div className="fixed bottom-10 left-0 right-0 flex justify-center gap-2">
+      {(mode === 'docx' || mode === 'pptx') && (
+        /* 缩放按钮原来居中吊在底部，正好压在版面上的正文（ppt 第 2 页那几行就被盖住了），
+           挪到右下角贴边，别挡内容。 */
+        <div className="fixed bottom-4 right-4 flex gap-2">
           {[
             ['－', -0.1],
             ['＋', 0.1],

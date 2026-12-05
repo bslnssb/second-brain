@@ -28,6 +28,20 @@ describe('parseQSyn', () => {
     expect(parseQSyn('合同 ext:pdf,docx').ext).toBe('pdf,docx')
     expect(parseQSyn('合同 type:PDF').ext).toBe('pdf')
     expect(parseQSyn('合同 ext:.xlsx').ext).toBe('xlsx')
+    expect(parseQSyn('合同 ext:*.pdf').ext).toBe('pdf')
+  })
+
+  it('size: 支持 .. 区间', () => {
+    expect(parseQSyn('a size:1k..2m').size).toEqual([1024, 2 * 1024 * 1024])
+  })
+
+  it('date: 是 dm: 别名，也认绝对日期', () => {
+    expect(parseQSyn('a date:7d').days).toBe(7)
+    expect(parseQSyn('a date:>7d').days).toBe(7)
+    const s = parseQSyn('a date:2026-01-01..2026-02-01')
+    expect(s.q).toBe('a')
+    expect(s.since).toBe(Math.floor(new Date('2026-01-01T00:00:00').getTime() / 1000))
+    expect(s.until).toBe(Math.floor(new Date('2026-02-02T00:00:00').getTime() / 1000))
   })
 
   it('ext: 后面没东西时不吞掉这个词', () => {

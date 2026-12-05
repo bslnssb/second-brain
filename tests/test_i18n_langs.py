@@ -19,6 +19,11 @@ SAME_OK = {'kind_audio', 'care_title',
            'sub_pdf', 'sub_word', 'sub_excel', 'sub_ppt', 'sub_md',
            'te_mymemory', 'te_youdao', 'te_baidu', 'te_iciba', 'te_deepseek', 'te_deepl',
            'te_deepseek_hint', 'te_field_api_key', 'te_field_appid',
+           'ai_client_doubao',
+           'ai_client_deepseek', 'ai_client_kimi', 'ai_client_workbuddy',
+           # 第 435 项文件类型表：格式名（PDF/Word/Excel/HTML/WPS…）与 OCR 本来就不翻译
+           'ft_ocr', 'ft_t_md', 'ft_t_pdf', 'ft_t_word', 'ft_t_ppt',
+           'ft_t_excel', 'ft_t_html', 'ft_t_wps', 'ft_t_audio',
            # 设置页行高示例故意统一用英文，展示国际化；不是漏翻
            'row_h_sample_name', 'row_h_sample_snip'}
 
@@ -90,7 +95,35 @@ class TestI18n(unittest.TestCase):
         # 952：第 422 项自带密钥「获取密钥 / 官方教程 / 测试连接」，共 +15 键
         # 969：第 432 项 AI 接入（MCP/REST + 令牌管理），共 +17 键
         # 970：配置串里没有密钥时的占位提示也走界面语言，+1 键
-        self.assertEqual(970, len(self.D['ZH']))
+        # 972：补豆包客户端模板 + 密钥行「复制密钥」按钮，+2 键
+        # 975：补 DeepSeek Harness / Kimi Code / WorkBuddy 模板，+3 键
+        # 989：AI 接入设置页内置「使用教程」，+14 键
+        # 994：测试连接显示工具数/耗时/协议版本，+5 键
+        # 995：补「测试连接只验证本地 MCP」说明，+1 键
+        # 996：测试结果标出所用密钥名，+1 键
+        # 1036：最近调用 5 + 复制安装 4 + 审批/写入/验证 14 + 客户端指南 11
+        # 1060：第 434 项「AI 集成」照 Gety 改成应用卡片墙 —— 12 个应用说明 +
+        #       提示词牌（标题/复制/说明/模板/豆包补充/curl 补充）+ 手动配置/密钥/关闭，共 +24
+        # 1086：第 435 项「文件类型」表 —— 15 个类型名 + 表头/数量/正文/OCR/
+        #       全选/全部取消/不支持/已保存/说明，共 +26
+        # 1085：同一项收尾 —— 撤掉「点文件夹」开关（blank_jump 2 键），
+        #       维护工具加「更多维护」1 键
+        # 1098：第 445 项「一键连接」—— 查看/已连接/没检测到/连接成功/失败/
+        #       无密钥/提示词弹窗标题/说明/复制/应用未安装，共 +9
+        # 1103：第 446 项补 Claude Desktop / Codex 两张卡说明（+2），
+        #       另把三个语言的示意文件名本地化（键数不变）
+        # 1108：第 447 项局域网访问卡片，+5
+        # 1109：补回被覆盖掉的 Claude Code 卡片说明
+        # 1110：第 448 项 ZCode 卡片说明
+        # 1128：第 452 项使用场景补 17 个 sce_* 文案
+        # 1135：第 454 项自定义唤出键 7 个文案（选项/录制提示/缺修饰键/冲突/非法/已生效）
+        # 1140：第 456 项动作快捷键精简为只保留屏幕截图（每语言移除 2 键）
+        # 1144：第 458 项双击 Alt 唤出详细搜索 4 个文案（标题/说明/选项/一览）
+        # 1145：第 458 项两处唤出键重复时的专用提示（hotkey_same）
+        # 1186：第 459 项任意来源 / 自定义连接器 41 个文案（数据来源开关/浏览器/
+        #       NAS/自定义连接器表单/外部来源分组）
+        # 1190：第 460 项 Claude Desktop 免登录自检 4 个文案
+        self.assertEqual(1218, len(self.D['ZH']))
         for n in ('EN', 'ES', 'PT', 'HI'):
             self.assertEqual(len(self.D['ZH']), len(self.D[n]), n)
 

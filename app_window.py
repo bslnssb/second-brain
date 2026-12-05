@@ -356,6 +356,11 @@ def _start_server(port):
         _log_always('make_server FAILED (port %d):%s%s' % (port, chr(10), _START_ERR[0]))
         return None
     threading.Thread(target=srv.serve_forever, daemon=True).start()
+    # 第 446 项：桌面进程里才允许弹「AI 请求确认」小窗（服务模式/测试不弹）。
+    try:
+        brain.AI_POPUP = True
+    except Exception:
+        pass
     # 桌面模式同样要开实时监听：用户不会去点「更新」，新建的文件必须自己进库
     try:
         brain.start_watcher()
@@ -545,6 +550,24 @@ def cursor_monitor_rect():
         return _monitor_info(hmon)
     except Exception:
         return None
+
+
+def point_on_monitor(x, y):
+    """物理坐标是否落在当前连接的某块显示器上。
+
+    用于启动时校验上次保存的窗口位置：副屏拔掉、分辨率变了，
+    旧坐标可能落在虚空里。两个点都命中才算可见（左上 + 80,40），
+    避免只露出一个角、用户以为窗口丢了。"""
+    u, wt = _win()
+    if not u:
+        return False
+    try:
+        for px, py in ((int(x), int(y)), (int(x) + 80, int(y) + 40)):
+            if not u.MonitorFromPoint(wt.POINT(px, py), 0):   # MONITOR_DEFAULTTONULL
+                return False
+        return True
+    except Exception:
+        return False
 
 
 def primary_monitor_rect():
@@ -2280,6 +2303,13 @@ class Api:
         self._open_mini = None      # App 注入：唤出快搜窗（欢迎页按钮用）
         self._hide_main = None      # App 注入：收起详情窗（顶栏/标题栏「快搜」按钮用）
 
+    def set_tray_visible(self, visible):
+        """第 462 项 P2：主窗口设置页切换托盘图标显示/隐藏。"""
+        app = getattr(self, '_app', None)
+        if app is None:
+            return {'ok': False, 'err': 'app not ready'}
+        return app.set_tray_visible(bool(visible))
+
     def set_dark(self, dark, bg=None):
         """页面切主题时同步系统标题栏，免得「黑内容 + 白标题栏」。
 
@@ -2309,6 +2339,22 @@ class Api:
             _log('set_dark(%s, %s) → %s' % (bool(dark), bg, ok))
             return ok
         except Exception:
+            return False
+
+    def focus_search(self):
+        """第 458 项：双击 Alt 唤出详细搜索后，把光标落回主搜索框。
+
+        主窗已经开着时 show_main() 不会重新导航，React 的 autoFocus 也就不会
+        再触发一次；这里直接让页面把 input 聚焦并全选，用户抬手就能打字。
+        """
+        if self._win is None:
+            return False
+        try:
+            return bool(self._win.evaluate_js(
+                "(()=>{const el=document.querySelector('input[data-memex-search]');"
+                "if(!el)return false;el.focus();el.select();return true;})()"))
+        except Exception as e:
+            _log('Api.focus_search failed: %r' % (e,))
             return False
 
     def open_mini(self):
@@ -3096,6 +3142,18 @@ class MiniApi:
         self._app.hide_mini()
         return True
 
+    def new_window(self):
+        """第 473 项：从快搜窗再开一个独立搜索窗（Ctrl+N）。"""
+        try:
+            return bool(self._app.open_pin_window())
+        except Exception:
+            return False
+
+    def close_window(self):
+        """主快搜窗的「关闭」= 收起；独立窗口在 PinApi 里覆盖成销毁。"""
+        self._app.hide_mini()
+        return True
+
     def blurred(self, keep=False):
         """页面报告失焦时调用。这里不直接关窗，先分两种情况：
         鼠标还在窗口上 → 是自己 resize 引起的瞬时失焦，把焦点抢回来接着打字；
@@ -3272,6 +3330,65 @@ class MiniApi:
             return False
 
 
+class PinApi(MiniApi):
+    """第 473 项：独立搜索窗口的 API。
+
+    和主快搜窗共用页面，但生命周期完全独立：失焦不收起、打开结果不关窗、
+    Esc/× 只销毁自己。这样用户可以并排开几个窗口对照不同关键词。
+    """
+
+    def __init__(self, app, width=MINI_W):
+        super().__init__(app)
+        self.win = None
+        self._w = int(width or MINI_W)
+
+    def resize(self, h):
+        try:
+            if self.win is None:
+                return False
+            self.win.resize(self._w, max(88, int(h)))
+            return True
+        except Exception:
+            return False
+
+    def hide(self):
+        return self.close_window()
+
+    def close_window(self):
+        win, self.win = self.win, None
+        try:
+            if win is not None:
+                win.destroy()
+        except Exception:
+            pass
+        try:
+            self._app._pins.remove(self)
+        except Exception:
+            pass
+        return True
+
+    def blurred(self, keep=False):
+        return False
+
+    def open_path(self, p):
+        p = str(p or '')
+        ok = False
+        if p and brain.ev_recent(p):
+            try:
+                app_entries.launch(p)
+                ok = True
+            except Exception:
+                ok = False
+        if ok:
+            self._remember(p)
+        # 独立窗口不关：用户常要一次开多个结果
+        return ok
+
+    def detail(self, q):
+        self._app.show_main(q)
+        return True
+
+
 # ------------------------------------------------------------------ 命名事件（跨进程激活第一个实例）
 def _kernel32_event():
     """用 ctypes 直接调 kernel32 建/开命名事件，不依赖 win32event。
@@ -3314,6 +3431,18 @@ class App:
         self.tray = None
         self.mini_visible = False
         self.hotkey = None
+        self.detail_hotkey = None    # 第 458 项：双击 Alt 唤出详细搜索
+        self.action_hotkeys = {}      # 第 456 项：截图动作的独立全局热键
+        # 第 462 项：启动时收集注册失败的热键，托盘起来后一次性提示；
+        # 以及主窗位置/最大化记忆（win_x / win_y / win_max）。
+        self._hotkey_install_errors = []
+        self._saved_geometry = {'pos': None, 'max': False}
+        self._geometry_restored = False
+        self._pending_max = False
+        self._restoring_geometry = False
+        self._keep_saved_pos = False
+        self._pending_max = False
+        self._move_timer = None
         self.floating_ball_mgr = None
         self._hide_hint_given = False
         self._want_main = False      # 用户主动要求显示主窗（silent 守卫据此让路）
@@ -3345,6 +3474,10 @@ class App:
         self._rescale_lock = threading.Lock()
         self._rescale_ts = 0.0
         self._drag_move = False
+        # 第 473 项：独立搜索窗口（PinApi 实例），主热键只操作 self.mini
+        self._pins = []
+        self._pin_lock = threading.Lock()
+        self._pin_seq = 0
 
     # -- 窗口 ---------------------------------------------------------
     def create(self):
@@ -3375,6 +3508,12 @@ class App:
             _st = _b._settings_read()
             if _st.get('win_w') and _st.get('win_h'):
                 saved = (int(_st['win_w']), int(_st['win_h']))
+            # 第 462 项：位置用物理像素存，避免主副屏缩放不同时乘错 DPR；
+            # 宽度/高度仍沿用逻辑像素（main_window_size 和 pywebview 都认这个）。
+            _sx, _sy = _st.get('win_x'), _st.get('win_y')
+            if _sx is not None and _sy is not None:
+                self._saved_geometry['pos'] = (int(_sx), int(_sy))
+            self._saved_geometry['max'] = bool(_st.get('win_max'))
         except Exception:
             saved = None
         # 逻辑屏尺寸取「物理 ÷ 真实缩放」：screen_metrics 的 dpr 来自
@@ -3416,6 +3555,7 @@ class App:
         self.main_api._win = self.main
         self.main.events.closing += self._on_main_closing
         self.main.events.resized += self._on_main_resized
+        self.main.events.moved += self._on_main_moved
 
     def _late_dark_caption(self, tries=6):
         """窗口刚建好时 DWM 还不接受属性；等一会儿再刷，并随每次显示重刷。
@@ -3452,23 +3592,37 @@ class App:
             _log('dark caption gave up')
 
     def _remember_size(self):
-        """把用户拖出来的窗口大小记住，下次按这个开（不会因为换分辨率炸掉）。"""
+        """把用户拖出来的窗口大小/位置记住，下次按这个开；最大化单独记 win_max。"""
         try:
+            if getattr(self, '_restoring_geometry', False):
+                return
             hwnd = self.hwnd_main or find_hwnd(MAIN_TITLE)
             u, wt = _win()
+            zoomed = False
             if hwnd and u:
                 try:
-                    if u.IsZoomed(ctypes.c_void_p(hwnd)) or u.IsIconic(ctypes.c_void_p(hwnd)):
-                        _log('remember_size: 窗口最大化/最小化中，不覆盖保存普通尺寸')
+                    if u.IsIconic(ctypes.c_void_p(hwnd)):
+                        _log('remember_size: 窗口最小化中，不覆盖保存普通尺寸')
                         return
+                    zoomed = bool(u.IsZoomed(ctypes.c_void_p(hwnd)))
+                except Exception:
+                    zoomed = False
+            if zoomed:
+                # 第 462 项：最大化不再「什么都不记」。只记 win_max，
+                # 普通尺寸/位置保留最大化前的那份，恢复后还能回到原处。
+                try:
+                    import brain as _b
+                    _b._settings_mark('win_max', True)
                 except Exception:
                     pass
-            w, h = 0, 0
+                _log('remember_size: 窗口最大化中，只记 win_max，不覆盖普通尺寸')
+                return
+            w, h, x, y = 0, 0, None, None
             if hwnd and u and wt:
                 try:
                     rc = wt.RECT()
                     if u.GetWindowRect(ctypes.c_void_p(hwnd), ctypes.byref(rc)):
-                        # ⚠️ 这里存的必须是**逻辑（CSS）像素**：建窗时 `main_window_size`
+                        # ⚠️ 尺寸存的必须是**逻辑（CSS）像素**：建窗时 `main_window_size`
                         # 拿它和逻辑屏尺寸比。历史上 `window_dpr(hwnd)` 在这条路径上
                         # 会返回 1.0（本机 150% 屏实测），于是把物理 1717×1456 原样写进
                         # settings，下次启动当成 CSS 又乘 1.5 → 窗口一次比一次大
@@ -3483,8 +3637,11 @@ class App:
                             dpr = window_dpr(hwnd) or 1.0
                         w = int(round((rc.right - rc.left) / dpr))
                         h = int(round((rc.bottom - rc.top) / dpr))
-                        _log('remember_size: 物理 %sx%s / dpr %.2f → 存 %sx%s' % (
-                            rc.right - rc.left, rc.bottom - rc.top, dpr, w, h))
+                        # 位置存物理像素：多显示器可能为负数，SetWindowPos 直接用。
+                        x, y = int(rc.left), int(rc.top)
+                        _log('remember_size: 物理 %sx%s @(%s,%s) / dpr %.2f → 存 %sx%s'
+                             % (rc.right - rc.left, rc.bottom - rc.top, rc.left, rc.top,
+                                dpr, w, h))
                 except Exception:
                     pass
             if not (w and h) and self.main:
@@ -3495,11 +3652,92 @@ class App:
             if 700 <= int(w) <= 4000 and 480 <= int(h) <= 3000:
                 self._main_w, self._main_h = int(w), int(h)
                 import brain as _b
-                _b._settings_mark('win_w', int(w))
-                _b._settings_mark('win_h', int(h))
-                _log_always('remember_size: 记住用户窗口尺寸 %dx%d' % (int(w), int(h)))
+                patch = {'win_w': int(w), 'win_h': int(h), 'win_max': False}
+                if x is not None and y is not None:
+                    patch['win_x'] = int(x)
+                    patch['win_y'] = int(y)
+                _b._settings_update(patch)
+                _log_always('remember_size: 记住用户窗口尺寸 %dx%d @(%s,%s)'
+                            % (int(w), int(h), x, y))
         except Exception as e:
             _log('remember_size FAILED: %r' % (e,))
+
+    def _restore_geometry(self):
+        """第 462 项：恢复上次的主窗物理位置与最大化状态。
+
+        位置只认「当前仍连着某块显示器」的坐标；副屏拔掉/换分辨率时
+        自动退回原有居中逻辑，不把窗口开到虚空里。"""
+        if getattr(self, '_geometry_restored', False):
+            return
+        hwnd = self.hwnd_main or find_hwnd(MAIN_TITLE)
+        if not hwnd:
+            return
+        g = getattr(self, '_saved_geometry', {}) or {}
+        pos = g.get('pos')
+        moved = False
+        if pos and point_on_monitor(pos[0], pos[1]):
+            try:
+                self._restoring_geometry = True
+                moved = bool(self._move_hwnd(hwnd, pos[0], pos[1]))
+            finally:
+                self._restoring_geometry = False
+        self._keep_saved_pos = moved
+        if g.get('max'):
+            try:
+                u, _wt = _win()
+                visible = bool(u and u.IsWindowVisible(ctypes.c_void_p(hwnd)))
+                if visible:
+                    self._restoring_geometry = True
+                    ctypes.windll.user32.ShowWindow(ctypes.c_void_p(hwnd), 3)   # SW_MAXIMIZE
+                else:
+                    # silent 启动时窗口还藏着：这里最大化会把窗口亮出来，
+                    # 先记着，等 show_main 真正显示后再补。
+                    self._pending_max = True
+                    _log('restore_geometry: 窗口未显示，最大化延后到 show_main')
+            except Exception as e:
+                _log('restore_geometry maximize failed: %r' % (e,))
+            finally:
+                self._restoring_geometry = False
+        self._geometry_restored = True
+        _log_always('restore_geometry: pos=%r max=%s moved=%s pending_max=%s'
+                    % (pos, bool(g.get('max')), moved, bool(getattr(self, '_pending_max', False))))
+
+    def _apply_pending_max(self):
+        """窗口真正显示后，补上 silent 启动时延后的最大化。"""
+        if not getattr(self, '_pending_max', False):
+            return
+        hwnd = self.hwnd_main or find_hwnd(MAIN_TITLE)
+        if not hwnd:
+            return
+        try:
+            u, _wt = _win()
+            if not (u and u.IsWindowVisible(ctypes.c_void_p(hwnd))):
+                return
+            self._restoring_geometry = True
+            ctypes.windll.user32.ShowWindow(ctypes.c_void_p(hwnd), 3)
+            self._pending_max = False
+            _log_always('apply_pending_max: 已补最大化')
+        except Exception as e:
+            _log('apply_pending_max failed: %r' % (e,))
+        finally:
+            self._restoring_geometry = False
+
+    def _on_main_moved(self, *args, **kwargs):
+        """用户拖动主窗：防抖 350ms 记住位置（最大化/最小化时由 _remember_size 跳过）。"""
+        try:
+            if getattr(self, '_restoring_geometry', False):
+                return
+            t = getattr(self, '_move_timer', None)
+            if t is not None:
+                t.cancel()
+        except Exception:
+            pass
+        try:
+            self._move_timer = threading.Timer(0.35, self._remember_size)
+            self._move_timer.daemon = True
+            self._move_timer.start()
+        except Exception:
+            pass
 
     def _on_main_resized(self, *args, **kwargs):
         """用户拖拽边框调整大小时：防抖 250ms 自动落盘记住尺寸，绝不漏掉。"""
@@ -3696,6 +3934,12 @@ class App:
     def after_start(self):
         self.hwnd_mini = wait_hwnd(MINI_TITLE)
         self.hwnd_main = wait_hwnd(MAIN_TITLE)
+        # 第 462 项：恢复上次位置/最大化。silent 启动时窗口还藏着，
+        # _restore_geometry 只会先记下位置、把最大化延后到 show_main。
+        try:
+            self._restore_geometry()
+        except Exception as e:
+            _log('restore_geometry at startup failed: %r' % (e,))
         # 第 277 项：走到这里说明 WebView2 窗口真的起来了。运行标记推进到 ready，
         # 下次启动若发现停在 boot/ui，报告里就能看出「死在启动的哪一步」。
         try:
@@ -3808,11 +4052,36 @@ class App:
         if self.start_mini:
             self.show_mini()
         self.hotkey = self._install_hotkey()
+        # 第 458 项：详细搜索的独立全局键，默认双击 Alt；跟快搜窗各管各的。
+        try:
+            self.detail_hotkey = self._install_detail_hotkey()
+        except Exception as e:
+            _log('detail hotkey install failed: %r' % (e,))
+        # 第 456 项：截图（纯截图 / 识字 / 翻译）的独立全局热键，默认全空不占键。
+        try:
+            _act_err = self._install_action_hotkeys()
+            for _key, _err in (_act_err or {}).items():
+                self._hotkey_install_errors.append(
+                    (self._action_hotkey_label(_key), self._hotkey_actions().get(_key, ''),
+                     str(_err)))
+        except Exception as e:
+            self._hotkey_install_errors.append(('截图快捷键', '', str(e)))
+            _log('action hotkeys install failed: %r' % (e,))
+        # 第 454 项：把「立刻换热键」的能力交给 brain 的 /api/settings，
+        # 用户在设置里一选就生效，不用等下一拍轮询。
+        try:
+            import brain as _b
+            _b.HOTKEY_APPLIER = self.apply_hotkey_mode
+            _b.DETAIL_HOTKEY_APPLIER = self.apply_detail_hotkey_mode
+            _b.HOTKEY_ACTIONS_APPLIER = self.apply_hotkey_actions
+        except Exception as e:
+            _log('HOTKEY_APPLIER 注入失败: %r' % (e,))
         try:
             self._sync_floating_ball()
         except Exception:
             pass
         self.start_tray()
+        self._notify_hotkey_errors()
         self._start_activate_listener()
         self._start_auto_watch()
 
@@ -3971,16 +4240,16 @@ class App:
     def _place_main_on_cursor(self):
         """第 308 项：主窗口出现在**鼠标所在的那块屏**（多显示器 / 混合 DPI）。
 
-        历史行为：建窗时按主屏算居中，副屏用户点托盘/悬浮球，窗口弹到另一块屏，
-        感觉像「没打开」。这里只在两种情况下动窗口：
-          ① 窗口所在的显示器 ≠ 鼠标所在显示器；
-          ② 窗口明显不在自己那块屏的工作区里（比如 DPI 切换后被放大出界）。
-        用户自己摆好的位置（同屏且在区内）一律不动，避免「每次显示都跳」。
+        第 462 项：如果上次保存的位置仍有效，以用户位置为准，不再每次唤出都
+        跟着鼠标搬到另一块屏；只有没有可用位置时才走原来的「跟鼠标屏」逻辑。
         """
         try:
             u, wt = _win()
             hwnd = self.hwnd_main or find_hwnd(MAIN_TITLE)
             if not u or not hwnd:
+                return
+            if getattr(self, '_keep_saved_pos', False):
+                _log('place_main: 使用上次保存的位置，不跟随鼠标屏')
                 return
             pt = wt.POINT()
             if not u.GetCursorPos(ctypes.byref(pt)):
@@ -4125,6 +4394,39 @@ class App:
              % (dpr, rect, x, y, w, h))
 
     # -- 快搜窗 -------------------------------------------------------
+    def open_pin_window(self):
+        """第 473 项：新开一个独立搜索窗口（Ctrl+N / 标题栏按钮）。
+
+        用同一套 /mini 页面，但换成 PinApi：失焦不收起、各自保留查询词。
+        最多 6 个，避免用户连按 Ctrl+N 把桌面铺满。
+        """
+        try:
+            with self._pin_lock:
+                self._pins = [p for p in self._pins if getattr(p, 'win', None) is not None]
+                if len(self._pins) >= 6:
+                    return False
+                self._pin_seq += 1
+                n = self._pin_seq
+            calibrate_mini_width()
+            x, y = mini_origin()
+            off = 24 * ((n - 1) % 6)
+            api = PinApi(self, MINI_W)
+            win = webview.create_window(
+                f'{MINI_TITLE} {n}', f'{self.url}/mini?pin=1',
+                width=MINI_W, height=MINI_H, x=x + off, y=y + off,
+                frameless=True, on_top=True, resizable=False, easy_drag=False,
+                background_color=ui_bg_hex(), js_api=api, text_select=False,
+                focus=True, min_size=(MINI_W_MIN, 88),
+            )
+            api.win = win
+            with self._pin_lock:
+                self._pins.append(api)
+            _log(f'pin window #{n} created')
+            return True
+        except Exception as e:
+            _log(f'pin window FAILED: {e!r}')
+            return False
+
     def toggle_mini(self):
         if self.mini_visible and foreground_is(self.hwnd_mini):
             _log('hotkey → hide')
@@ -4477,6 +4779,10 @@ class App:
                 notify_resize(hwnd)
                 # 尺寸兜底校正：正常机器这里 dev<=5% 直接返回，不产生任何窗口操作。
                 self._fit_main_size()
+                # 第 462 项：恢复上次位置/最大化（在 fit 之后、place 之前），
+                # 这样不会再被「跟随鼠标屏」覆盖。
+                self._restore_geometry()
+                self._apply_pending_max()
                 # 第 308 项：多显示器 / 混合 DPI 下，把窗口放到鼠标所在那块屏
                 self._place_main_on_cursor()
                 # 外壳 show 起来了，WebView2 的渲染子窗口却可能还藏着（silent 启动
@@ -4552,11 +4858,62 @@ class App:
         pv_hide(self.main)
 
     # -- 钩子 / 托盘 / 悬浮球 -------------------------------------------
+    @staticmethod
+    def _action_hotkey_label(key):
+        return {'snip': '截图快捷键'}.get(str(key), '动作快捷键')
+
+    @staticmethod
+    def _display_hotkey(spec):
+        """把 double_ctrl / chord:Ctrl+Alt+M 变成用户看得懂的写法。"""
+        s = str(spec or '').strip()
+        if s.startswith('chord:'):
+            try:
+                import hotkey
+                return hotkey.pretty_chord(s[6:])
+            except Exception:
+                return s[6:]
+        return {'double_ctrl': '双击 Ctrl', 'double_alt': '双击 Alt',
+                'alt_space': 'Alt + Space', 'ctrl_space': 'Ctrl + Space'}.get(s, s)
+
+    @staticmethod
+    def _hotkey_error_text(err):
+        e = str(err or '')
+        low = e.lower()
+        if '1409' in e or 'conflict' in low or 'already' in low or 'in use' in low:
+            return '已被其他程序占用'
+        if 'need-modifier' in low or 'need-ctrl-alt' in low or 'bad-chord' in low:
+            return '组合键不合法'
+        if 'register-failed' in low or not e:
+            return '系统拒绝注册'
+        return '注册失败'
+
+    def _notify_hotkey_errors(self):
+        """第 462 项：启动时热键注册失败，托盘起来后用系统通知告诉用户。"""
+        errs = list(getattr(self, '_hotkey_install_errors', []) or [])
+        if not errs:
+            return
+        lines = []
+        for label, spec, err in errs[:4]:
+            who = self._display_hotkey(spec) if spec else ''
+            line = label + ('（' + who + '）' if who else '') + '：' + self._hotkey_error_text(err)
+            lines.append(line)
+        if len(errs) > 4:
+            lines.append('另有 %d 条' % (len(errs) - 4))
+        msg = '；'.join(lines)
+        _log_always('hotkey warning: ' + msg)
+        try:
+            if self.tray is not None:
+                self.tray.balloon('快捷键没生效', msg, 12000)
+        except Exception as e:
+            _log('hotkey balloon failed: %r' % (e,))
+        self._hotkey_install_errors = []
+
     def _install_hotkey(self):
         """装热键前先看设置：用户可能在前端关掉了快捷键。
 
         设置存在 settings.json 的 hotkey 与 hotkey_mode 字段，默认开（double_ctrl）。
         关掉后 stop hook，再次开启重新 start。前端 /api/settings 或 /api/hotkey 读写。"""
+
         if not self._hotkey_enabled():
             _log('快捷键已被设置关闭，不安装')
             self._hk_paused = True
@@ -4570,10 +4927,40 @@ class App:
             mode = self._hotkey_mode()
             hk = hotkey.start_hotkey(self._hotkey_fired, mode=mode)
             if hk is None:
+                err = str(getattr(hotkey, 'LAST_ERROR', '') or 'register-failed')
+                self._hotkey_install_errors.append(('快搜窗唤出', mode, err))
                 print('全局快捷键没能装上（不影响其它功能）')
             return hk
         except Exception as e:
+            self._hotkey_install_errors.append(('快搜窗唤出', self._hotkey_mode(), str(e)))
             print('热键安装失败:', e)
+            return None
+
+    def _install_detail_hotkey(self):
+        """第 458 项：装详细搜索的独立全局键。默认双击 Alt。
+
+        它和快搜窗的 hotkey 是两条独立的钩子/注册；用户把两边填成同一个时，
+        后装的那条会直接拒绝，设置页回 409 并退回旧值，避免一次按键同时触发两个窗口。
+        """
+        if not self._hotkey_enabled():
+            self._detail_hk_paused = True
+            return None
+        try:
+            import hotkey
+            mode = self._detail_hotkey_mode()
+            if mode == self._hotkey_mode():
+                _log('详细搜索热键与快搜窗相同，跳过注册: %s' % mode)
+                return None
+            hk = hotkey.start_hotkey(self._detail_hotkey_fired, mode=mode)
+            if hk is None:
+                err = str(getattr(hotkey, 'LAST_ERROR', '') or 'register-failed')
+                self._hotkey_install_errors.append(('详细搜索唤出', mode, err))
+                print('详细搜索快捷键没能装上（不影响其它功能）')
+            return hk
+        except Exception as e:
+            self._hotkey_install_errors.append(
+                ('详细搜索唤出', self._detail_hotkey_mode(), str(e)))
+            print('详细搜索热键安装失败:', e)
             return None
 
     @staticmethod
@@ -4613,7 +5000,7 @@ class App:
 
     @staticmethod
     def _hotkey_mode():
-        """读 settings.json 的 hotkey_mode 字段。'double_ctrl' | 'alt_space' | 'ctrl_space'。"""
+        """读快搜窗唤出方式。'double_ctrl' | 'double_alt' | 'alt_space' | 'ctrl_space' | 'chord:...'。"""
         import json as _j
         try:
             p = App._settings_path()
@@ -4623,6 +5010,19 @@ class App:
         except Exception:
             pass
         return 'double_ctrl'
+
+    @staticmethod
+    def _detail_hotkey_mode():
+        """读详细搜索唤出方式；缺键时默认双击 Alt（第 458 项）。"""
+        import json as _j
+        try:
+            p = App._settings_path()
+            if p.exists():
+                d = _j.loads(p.read_text(encoding='utf-8'))
+                return d.get('detail_hotkey_mode', 'double_alt')
+        except Exception:
+            pass
+        return 'double_alt'
 
     @staticmethod
     def _set_hotkey(on):
@@ -4637,31 +5037,216 @@ class App:
         d['hotkey'] = bool(on)
         p.write_text(_j.dumps(d, ensure_ascii=False, indent=2), encoding='utf-8')
 
+    def apply_hotkey_mode(self, mode):
+        """第 454 项：设置里改了唤出方式 → 立刻换，不等轮询；换不上退回原来那个。
+
+        返回 {'ok': True} 或 {'ok': False, 'k': ..., 'err': ...}。
+        brain 的 /api/settings 拿到这个结果，失败时会把 settings.json 回滚成旧值，
+        前端再提示「这个组合键被占了」，避免出现「保存成功但按不动」。
+        """
+        import hotkey as _hk
+        mode = str(mode or 'double_ctrl')
+        if mode == self._detail_hotkey_mode():
+            return {'ok': False, 'k': 'hotkey_same',
+                    'err': '和详细搜索的唤出键重复，换一个'}
+        old = self.hotkey
+        old_mode = getattr(old, 'mode', '') if old is not None else ''
+        if old is not None:
+            try:
+                old.stop()
+            except Exception:
+                pass
+            self.hotkey = None
+        k, err = 'hotkey_conflict', ''
+        try:
+            hk = _hk.start_hotkey(self._hotkey_fired, mode=mode)
+        except ValueError as e:
+            hk, k, err = None, 'hotkey_bad', str(e)
+        except Exception as e:
+            hk, err = None, str(e)
+        if hk is not None:
+            self.hotkey = hk
+            self._hk_paused = False
+            self._hk_bad_mode = ''
+            _log('hotkey → %s' % mode)
+            return {'ok': True}
+        err = err or getattr(_hk, 'LAST_ERROR', '') or 'register-failed'
+        self._hk_bad_mode = mode
+        # 新的装不上，把旧的热键装回去 —— 不能因为一次改错让用户完全没热键用
+        if old_mode:
+            try:
+                self.hotkey = _hk.start_hotkey(self._hotkey_fired, mode=old_mode)
+            except Exception:
+                self.hotkey = None
+        _log('hotkey apply FAILED mode=%s err=%s' % (mode, err))
+        return {'ok': False, 'k': k, 'err': err}
+
+    def apply_detail_hotkey_mode(self, mode):
+        """第 458 项：详细搜索换热键 → 当场重装；失败恢复旧键并回 409。"""
+        import hotkey as _hk
+        mode = str(mode or 'double_alt')
+        if mode == self._hotkey_mode():
+            return {'ok': False, 'k': 'hotkey_same',
+                    'err': '和快搜窗的唤出键重复，换一个'}
+        old = self.detail_hotkey
+        old_mode = getattr(old, 'mode', '') if old is not None else ''
+        if old is not None:
+            try:
+                old.stop()
+            except Exception:
+                pass
+            self.detail_hotkey = None
+        k, err = 'hotkey_conflict', ''
+        try:
+            hk = _hk.start_hotkey(self._detail_hotkey_fired, mode=mode)
+        except ValueError as e:
+            hk, k, err = None, 'hotkey_bad', str(e)
+        except Exception as e:
+            hk, err = None, str(e)
+        if hk is not None:
+            self.detail_hotkey = hk
+            self._detail_hk_paused = False
+            self._detail_hk_bad_mode = ''
+            _log('detail hotkey → %s' % mode)
+            return {'ok': True}
+        err = err or getattr(_hk, 'LAST_ERROR', '') or 'register-failed'
+        self._detail_hk_bad_mode = mode
+        if old_mode:
+            try:
+                self.detail_hotkey = _hk.start_hotkey(self._detail_hotkey_fired, mode=old_mode)
+            except Exception:
+                self.detail_hotkey = None
+        _log('detail hotkey apply FAILED mode=%s err=%s' % (mode, err))
+        return {'ok': False, 'k': k, 'err': err}
+
+    # -- 第 456 项：截图动作快捷键（只保留屏幕截图）------------------
+    ACTION_HOTKEY_KEYS = ('snip',)
+
+    @staticmethod
+    def _hotkey_actions():
+        """读 settings.json 的 hotkey_actions；只认屏幕截图一个动作，值必须是 chord:..."""
+        import json as _j
+        try:
+            p = App._settings_path()
+            if p.exists():
+                d = _j.loads(p.read_text(encoding='utf-8'))
+                raw = d.get('hotkey_actions')
+                if isinstance(raw, dict):
+                    return {k: str(raw.get(k) or '').strip()
+                            for k in App.ACTION_HOTKEY_KEYS if str(raw.get(k) or '').strip()}
+        except Exception:
+            pass
+        return {}
+
+    def _stop_action_hotkeys(self):
+        for hk in list(self.action_hotkeys.values()):
+            try:
+                hk.stop()
+            except Exception:
+                pass
+        self.action_hotkeys = {}
+
+    def _start_action_hotkeys(self, specs):
+        """按 specs 重建动作热键；返回 {动作: 失败原因}，空表示全成功。"""
+        import hotkey as _hk
+        self._stop_action_hotkeys()
+        errors = {}
+        if not self._hotkey_enabled():
+            return errors
+        for key in self.ACTION_HOTKEY_KEYS:
+            spec = str((specs or {}).get(key) or '').strip()
+            if not spec:
+                continue
+            hid = _hk.HOTKEY_ID_ACTIONS.get(key)
+            try:
+                hk = _hk.start_chord(lambda k=key: self._action_hotkey_fired(k), spec, hid)
+            except ValueError as e:
+                errors[key] = 'bad-chord:%s' % e
+                continue
+            except Exception as e:
+                errors[key] = str(e)
+                continue
+            if hk is None:
+                errors[key] = getattr(_hk, 'LAST_ERROR', '') or 'register-failed'
+                continue
+            self.action_hotkeys[key] = hk
+        return errors
+
+    def _install_action_hotkeys(self):
+        if not self._hotkey_enabled():
+            return {}
+        return self._start_action_hotkeys(self._hotkey_actions())
+
+    def apply_hotkey_actions(self, specs):
+        """第 456 项：设置里改了动作快捷键 → 当场重注册，失败全部退回旧配置。"""
+        if not isinstance(specs, dict):
+            return {'ok': False, 'k': 'hotkey_bad', 'err': 'hotkey_actions must be an object'}
+        clean = {k: str(specs.get(k) or '').strip()
+                 for k in self.ACTION_HOTKEY_KEYS if str(specs.get(k) or '').strip()}
+        old = self._hotkey_actions()
+        errors = self._start_action_hotkeys(clean)
+        if errors:
+            self._start_action_hotkeys(old)
+            key = next(iter(errors))
+            return {'ok': False, 'k': 'hotkey_conflict', 'action': key,
+                    'err': errors[key], 'errors': errors}
+        _log('action hotkeys → %s' % ','.join(sorted(clean)) if clean else 'action hotkeys → off')
+        return {'ok': True}
+
+    def _action_hotkey_fired(self, key):
+        try:
+            import snip_ocr
+            snip_ocr.trigger_snip(do_ocr=False)
+            _log('action hotkey → %s' % key)
+        except Exception as e:
+            _log('action hotkey %s failed: %r' % (key, e))
+
     def set_hotkey(self, on):
         """前端调 /api/hotkey 切换时，通过 js_api 调到这里，实时启停热键。"""
         _log(f'set_hotkey on={on}')
         App._set_hotkey(on)
         mode = self._hotkey_mode()
+        dmode = self._detail_hotkey_mode()
         if on and self.hotkey is None:
             # 重新装
             import hotkey
             try:
                 self.hotkey = hotkey.start_hotkey(self._hotkey_fired, mode=mode)
+                if self.detail_hotkey is None and dmode != mode:
+                    self.detail_hotkey = hotkey.start_hotkey(
+                        self._detail_hotkey_fired, mode=dmode)
                 self._hk_paused = False
+                self._detail_hk_paused = False
             except Exception as e:
                 _log(f'set_hotkey re-install FAILED: {e}')
                 return False
             return self.hotkey is not None
-        if not on and self.hotkey is not None:
+        if not on and (self.hotkey is not None or self.detail_hotkey is not None):
             try:
                 self.hotkey.stop()
             except Exception:
                 pass
             self.hotkey = None
             self._hk_paused = True
+            try:
+                if self.detail_hotkey is not None:
+                    self.detail_hotkey.stop()
+            except Exception:
+                pass
+            self.detail_hotkey = None
+            self._detail_hk_paused = True
             return True
         if on and self.hotkey is not None:
             self.hotkey.set_mode(mode)
+            if self.detail_hotkey is not None:
+                self.detail_hotkey.set_mode(dmode)
+            elif dmode != mode:
+                import hotkey
+                try:
+                    self.detail_hotkey = hotkey.start_hotkey(
+                        self._detail_hotkey_fired, mode=dmode)
+                except Exception as e:
+                    _log(f'set_hotkey detail re-install FAILED: {e}')
         return True
 
     # -- 桌面悬浮球 ----------------------------------------------------
@@ -4887,6 +5472,31 @@ class App:
         with self._lock:
             self.toggle_mini()
 
+    def _detail_hotkey_fired(self):
+        """第 458 项：双击 Alt → 打开详细搜索并聚焦搜索框。
+
+        show_main() 自己是带锁的（托盘/悬浮球/热键可能同时触发），这里不要再套
+        _lock，否则会和 toggle_mini 的锁顺序打架。窗口刚 show 时页面可能还没
+        重新导航，聚焦放到后台线程里重试几拍。
+        """
+        try:
+            self.show_main()
+            _log('detail hotkey → show_main')
+        except Exception as e:
+            _log('detail hotkey show_main failed: %r' % (e,))
+            return
+
+        def _focus():
+            for _ in range(24):
+                try:
+                    if self.main_api and self.main_api.focus_search():
+                        return
+                except Exception:
+                    pass
+                time.sleep(0.15)
+
+        threading.Thread(target=_focus, daemon=True, name='detail-focus').start()
+
     # -- 第 197 项：自动弹出 + 直接打字 -------------------------------
     @staticmethod
     def _auto_prefs():
@@ -4978,14 +5588,11 @@ class App:
 
     @staticmethod
     def _blank_jump_on():
-        """设置 → 文件搜索 → 「点一下对话框跟过去」。读不到就按开（出厂默认开）。"""
-        try:
-            import json as _j
-            p = App._settings_path()
-            if p.exists():
-                return bool(_j.loads(p.read_text(encoding='utf-8')).get('blank_jump', True))
-        except Exception:
-            pass
+        """「点一下文件夹，对话框跟过去」—— 出厂行为，不给关。
+
+        用户原话：「这个功能是默认的，应该不能关闭」。以前读 settings 的
+        blank_jump，关掉后这个手感就没了，还得回头翻设置找原因；现在恒定开启，
+        老配置里的 false 也一律忽略（设置页的开关已撤掉）。"""
         return True
 
     def _on_folder_click(self, hwnd):
@@ -5186,7 +5793,27 @@ class App:
                         self.hotkey = hotkey.start_hotkey(self._hotkey_fired, mode=mode)
                         self._hk_paused = False
                     elif on and self.hotkey is not None and getattr(self.hotkey, 'mode', None) != mode:
-                        self.hotkey.set_mode(mode)
+                        # 第 454 项：换模式要重建（自定义组合键不能就地改）。
+                        # 手改 settings.json 写了个装不上的组合时别每 2.4 秒重试一次。
+                        if mode != getattr(self, '_hk_bad_mode', ''):
+                            self.apply_hotkey_mode(mode)
+                except Exception:
+                    pass
+                try:
+                    dmode = self._detail_hotkey_mode()
+                    if not on and self.detail_hotkey is not None:
+                        self.detail_hotkey.stop()
+                        self.detail_hotkey = None
+                        self._detail_hk_paused = True
+                    elif on and self.detail_hotkey is None and dmode != mode:
+                        import hotkey as _hkd
+                        self.detail_hotkey = _hkd.start_hotkey(
+                            self._detail_hotkey_fired, mode=dmode)
+                        self._detail_hk_paused = False
+                    elif (on and self.detail_hotkey is not None
+                          and getattr(self.detail_hotkey, 'mode', None) != dmode):
+                        if dmode != getattr(self, '_detail_hk_bad_mode', ''):
+                            self.apply_detail_hotkey_mode(dmode)
                 except Exception:
                     pass
             # 第 269 项：悬浮球开关要「点一下就动」。以前和上面的热键同步一起
@@ -5656,6 +6283,18 @@ class App:
         except Exception as e:
             _log('dock_move FAILED: %r' % (e,))
 
+    def set_tray_visible(self, visible):
+        """设置页「显示托盘图标」开关：即时挂上/摘掉，不用重启。"""
+        visible = bool(visible)
+        try:
+            if self.tray is not None:
+                self.tray.set_visible(visible)
+        except Exception as e:
+            _log('set_tray_visible failed: %r' % (e,))
+            return {'ok': False, 'err': str(e)}
+        _log_always('tray visible → %s' % visible)
+        return {'ok': True, 'visible': visible}
+
     def start_tray(self):
         try:
             import tray
@@ -5673,7 +6312,14 @@ class App:
                 on_about=self.tray_about,
                 on_feedback=self.tray_feedback,
                 on_help=self.tray_help,
+                # 第 443 项：托盘右键的「索引状态 / 暂停索引 / 全速完成剩余索引」
+                idx_state=brain.idx_status,
+                on_idx_pause=lambda: brain.set_idx_pause(not brain.IDXMODE.get('pause')),
+                on_idx_fast=lambda: brain.set_idx_fast(not brain.IDXMODE.get('fast')),
                 tip='Memex（双击 Ctrl 唤出快搜）',
+                # 第 462 项 P2：设置里可以隐藏托盘图标。仍然起托盘线程（否则
+                # 设置页再打开开关就没法即时补挂），只是先不挂图标。
+                visible=not bool((brain._settings_read() or {}).get('tray_hidden')),
             )
             if not self.tray.start():
                 self.tray = None

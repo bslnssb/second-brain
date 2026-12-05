@@ -21,6 +21,8 @@ IDI_SETTINGS = 1004
 IDI_ABOUT = 1005
 IDI_FEEDBACK = 1006
 IDI_HELP = 1007
+IDI_IDX_PAUSE = 1008
+IDI_IDX_FAST = 1009
 
 _DEBUG = bool(os.environ.get('SB_DEBUG'))
 
@@ -30,15 +32,40 @@ _DEBUG = bool(os.environ.get('SB_DEBUG'))
 # 这里按 brain.boot_lang() 现取，每次弹菜单时重新算（改语言后下一次右键就变）。
 TRAY_L = {
     'zh': {'main': '打开详细搜索', 'mini': '快搜窗口（双击 Ctrl）', 'settings': '设置…',
-           'about': '关于 Memex', 'help': '使用帮助', 'feedback': '反馈 / 报错', 'quit': '退出'},
+           'about': '关于 Memex', 'help': '使用帮助', 'feedback': '反馈 / 报错', 'quit': '退出',
+           'idx_idle': '索引：空闲', 'idx_paused': '索引：已暂停', 'idx_fast': '索引：全速中',
+           'idx_pending': '索引：{n} 篇待补，空闲时继续',
+           'idx_pause': '暂停索引', 'idx_resume': '继续索引',
+           'idx_go_fast': '全速完成剩余索引', 'idx_normal': '恢复常速',
+           'idx_done': '索引：全部完成', 'idx_go_fast_done': '已全部索引完'},
     'en': {'main': 'Open the search window', 'mini': 'Quick search (double Ctrl)', 'settings': 'Settings…',
-           'about': 'About', 'help': 'Help', 'feedback': 'Feedback / report a bug', 'quit': 'Quit'},
+           'about': 'About', 'help': 'Help', 'feedback': 'Feedback / report a bug', 'quit': 'Quit',
+           'idx_idle': 'Index: idle', 'idx_paused': 'Index: paused', 'idx_fast': 'Index: full speed',
+           'idx_pending': 'Index: {n} pending, continues when idle',
+           'idx_pause': 'Pause indexing', 'idx_resume': 'Resume indexing',
+           'idx_go_fast': 'Finish remaining at full speed', 'idx_normal': 'Back to normal speed',
+           'idx_done': 'Index: all done', 'idx_go_fast_done': 'Everything is indexed'},
     'es': {'main': 'Abrir la ventana de búsqueda', 'mini': 'Búsqueda rápida (doble Ctrl)', 'settings': 'Ajustes…',
-           'about': 'Acerca de', 'help': 'Ayuda', 'feedback': 'Comentarios / informar error', 'quit': 'Salir'},
+           'about': 'Acerca de', 'help': 'Ayuda', 'feedback': 'Comentarios / informar error', 'quit': 'Salir',
+           'idx_idle': 'Índice: inactivo', 'idx_paused': 'Índice: en pausa', 'idx_fast': 'Índice: máxima velocidad',
+           'idx_pending': 'Índice: {n} pendientes, sigue cuando esté libre',
+           'idx_pause': 'Pausar la indexación', 'idx_resume': 'Reanudar la indexación',
+           'idx_go_fast': 'Terminar lo pendiente a máxima velocidad', 'idx_normal': 'Volver a velocidad normal',
+           'idx_done': 'Índice: todo listo', 'idx_go_fast_done': 'Todo está indexado'},
     'pt': {'main': 'Abrir a janela de busca', 'mini': 'Busca rápida (Ctrl duplo)', 'settings': 'Configurações…',
-           'about': 'Sobre', 'help': 'Ajuda', 'feedback': 'Comentários / relatar erro', 'quit': 'Sair'},
+           'about': 'Sobre', 'help': 'Ajuda', 'feedback': 'Comentários / relatar erro', 'quit': 'Sair',
+           'idx_idle': 'Índice: ocioso', 'idx_paused': 'Índice: pausado', 'idx_fast': 'Índice: velocidade máxima',
+           'idx_pending': 'Índice: {n} pendentes, continua quando ocioso',
+           'idx_pause': 'Pausar a indexação', 'idx_resume': 'Retomar a indexação',
+           'idx_go_fast': 'Concluir o restante em velocidade máxima', 'idx_normal': 'Voltar à velocidade normal',
+           'idx_done': 'Índice: tudo pronto', 'idx_go_fast_done': 'Tudo indexado'},
     'hi': {'main': 'खोज विंडो खोलें', 'mini': 'क्विक खोज (डबल Ctrl)', 'settings': 'सेटिंग्स…',
-           'about': 'परिचय', 'help': 'सहायता', 'feedback': 'प्रतिक्रिया / बग रिपोर्ट', 'quit': 'बाहर निकलें'},
+           'about': 'परिचय', 'help': 'सहायता', 'feedback': 'प्रतिक्रिया / बग रिपोर्ट', 'quit': 'बाहर निकलें',
+           'idx_idle': 'इंडेक्स: निष्क्रिय', 'idx_paused': 'इंडेक्स: रुका हुआ', 'idx_fast': 'इंडेक्स: पूरी गति',
+           'idx_pending': 'इंडेक्स: {n} बाकी, खाली समय में जारी',
+           'idx_pause': 'इंडेक्सिंग रोकें', 'idx_resume': 'इंडेक्सिंग जारी रखें',
+           'idx_go_fast': 'बाकी इंडेक्स पूरी गति से पूरा करें', 'idx_normal': 'सामान्य गति पर लौटें',
+           'idx_done': 'इंडेक्स: सब पूरा', 'idx_go_fast_done': 'सब इंडेक्स हो चुका'},
 }
 
 
@@ -100,7 +127,9 @@ class Tray:
     """
 
     def __init__(self, on_main, on_mini=None, on_quit=None, tip='Memex',
-                 on_settings=None, on_about=None, on_feedback=None, on_help=None):
+                 on_settings=None, on_about=None, on_feedback=None, on_help=None,
+                 idx_state=None, on_idx_pause=None, on_idx_fast=None,
+                 visible=True):
         self.on_main = on_main
         self.on_mini = on_mini
         self.on_quit = on_quit
@@ -108,12 +137,54 @@ class Tray:
         self.on_about = on_about
         self.on_feedback = on_feedback
         self.on_help = on_help
+        self.idx_state = idx_state        # 第 443 项：托盘菜单里的索引状态
+        self.on_idx_pause = on_idx_pause
+        self.on_idx_fast = on_idx_fast
         self.tip = tip
         self._tip_now = tip
         self.ok = False
         self._hwnd = None
         self._thread = None
         self._ready = threading.Event()
+        self._want_visible = bool(visible)
+        self._icon_on = False
+
+    def _add_icon(self):
+        """挂托盘图标；用户把「隐藏托盘图标」打开时什么都不做。"""
+        if not self._want_visible or not self._hwnd:
+            return False
+        try:
+            import win32gui
+            nid = (self._hwnd, 0,
+                   win32gui.NIF_ICON | win32gui.NIF_MESSAGE | win32gui.NIF_TIP,
+                   WM_TRAY, self._hicon, self._tip_now or self.tip)
+            win32gui.Shell_NotifyIcon(win32gui.NIM_ADD, nid)
+            self._icon_on = True
+            return True
+        except Exception:
+            return False
+
+    def _del_icon(self):
+        try:
+            import win32gui
+            if self._hwnd:
+                win32gui.Shell_NotifyIcon(
+                    win32gui.NIM_DELETE, (self._hwnd, 0, 0, 0, None, ''))
+            self._icon_on = False
+            return True
+        except Exception:
+            return False
+
+    def set_visible(self, visible):
+        """运行中显示/隐藏托盘图标（设置页开关立即生效）。"""
+        self._want_visible = bool(visible)
+        if not self.ok or not self._hwnd:
+            return self._want_visible
+        if self._want_visible:
+            self._add_icon()
+        else:
+            self._del_icon()
+        return self._want_visible
 
     def start(self, timeout=3.0):
         try:
@@ -156,10 +227,7 @@ class Tray:
             self._hicon = win32gui.LoadIcon(0, win32con.IDI_APPLICATION)
 
         def add_icon():
-            nid = (self._hwnd, 0,
-                   win32gui.NIF_ICON | win32gui.NIF_MESSAGE | win32gui.NIF_TIP,
-                   WM_TRAY, self._hicon, self.tip)
-            win32gui.Shell_NotifyIcon(win32gui.NIM_ADD, nid)
+            return self._add_icon()
 
         def on_menu(cmd):
             try:
@@ -175,6 +243,10 @@ class Tray:
                     self.on_help()
                 elif cmd == IDI_FEEDBACK and self.on_feedback:
                     self.on_feedback()
+                elif cmd == IDI_IDX_PAUSE and self.on_idx_pause:
+                    self.on_idx_pause()
+                elif cmd == IDI_IDX_FAST and self.on_idx_fast:
+                    self.on_idx_fast()
                 elif cmd == IDI_QUIT and self.on_quit:
                     self.on_quit()
             except Exception:
@@ -228,6 +300,40 @@ class Tray:
                         # 顺手在这里看见「双击 Ctrl」，等于把唯一一个隐形用法摆到眼前。
                         win32gui.AppendMenu(menu, win32con.MF_STRING, IDI_MINI, L['mini'])
                         win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, '')
+                        # 第 443 项：索引状态 + 暂停/全速（照 Gety 的顺序：状态在动作上面）
+                        try:
+                            st = self.idx_state() if self.idx_state else {}
+                        except Exception:
+                            st = {}
+                        if st:
+                            pend = int(st.get('pending') or 0)
+                            busy = st.get('state') == 'busy'
+                            if st.get('pause'):
+                                txt = L['idx_paused']
+                            elif st.get('fast'):
+                                txt = L['idx_fast']
+                            elif pend > 0:
+                                txt = L['idx_pending'].replace('{n}', str(pend))
+                            elif busy:
+                                txt = L['idx_pending'].replace('{n}', '…')
+                            else:
+                                txt = L['idx_done']
+                            win32gui.AppendMenu(menu, win32con.MF_STRING | win32con.MF_GRAYED,
+                                                0, txt)
+                            win32gui.AppendMenu(
+                                menu, win32con.MF_STRING, IDI_IDX_PAUSE,
+                                L['idx_resume'] if st.get('pause') else L['idx_pause'])
+                            if not st.get('pause'):
+                                if pend > 0 or busy:
+                                    win32gui.AppendMenu(
+                                        menu, win32con.MF_STRING, IDI_IDX_FAST,
+                                        L['idx_normal'] if st.get('fast') else L['idx_go_fast'])
+                                else:
+                                    # 没欠账就别给一个按了也不动的「全速」——用户会以为在偷偷干活
+                                    win32gui.AppendMenu(
+                                        menu, win32con.MF_STRING | win32con.MF_GRAYED,
+                                        0, L['idx_go_fast_done'])
+                            win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, '')
                         win32gui.AppendMenu(menu, win32con.MF_STRING, IDI_SETTINGS, L['settings'])
                         win32gui.AppendMenu(menu, win32con.MF_STRING, IDI_ABOUT, L['about'])
                         win32gui.AppendMenu(menu, win32con.MF_STRING, IDI_HELP, L['help'])
@@ -285,6 +391,29 @@ class Tray:
                 win32gui.NIM_DELETE, (self._hwnd, 0, 0, 0, None, ''))
         except Exception:
             pass
+
+    def balloon(self, title, msg, timeout=10000):
+        """弹一条系统通知（Shell_NotifyIcon NIF_INFO）。
+
+        第 462 项：启动时热键被别的程序占用，必须让用户看见；
+        没有托盘/通知被系统关闭时静默失败，不影响主流程。
+        """
+        try:
+            if not self.ok or not self._hwnd:
+                return False
+            import win32gui
+            nif_info = getattr(win32gui, 'NIF_INFO', 0x10)
+            niif_info = getattr(win32gui, 'NIIF_INFO', 0x1)
+            flags = (getattr(win32gui, 'NIF_ICON', 0x2)
+                     | getattr(win32gui, 'NIF_MESSAGE', 0x1)
+                     | getattr(win32gui, 'NIF_TIP', 0x4) | nif_info)
+            nid = (self._hwnd, 0, flags, WM_TRAY, self._hicon, self.tip,
+                   str(msg or '')[:255], int(timeout),
+                   str(title or 'Memex')[:63], niif_info)
+            win32gui.Shell_NotifyIcon(win32gui.NIM_MODIFY, nid)
+            return True
+        except Exception:
+            return False
 
     def set_tip(self, text):
         """第 224 项：运行中改托盘悬停提示（NIM_MODIFY）。

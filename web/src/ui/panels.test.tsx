@@ -518,6 +518,19 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     expect(screen.queryByText(t('scope_title'))).toBeNull()
   })
 
+  it('左栏显示：开启项排在关闭项前面（第 464 项）', async () => {
+    mockSettingsFetch()
+    render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('nav_general'))
+    fireEvent.click(screen.getByText(t('nav_sidebar')))
+    await screen.findByText(t('sb_group'))
+    const order = [t('sb_types'), t('sb_time'), t('sb_folders'), t('sb_counts')]
+      .map((k) => screen.getByText(k))
+    for (let i = 0; i < order.length - 1; i += 1) {
+      expect(order[i].compareDocumentPosition(order[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    }
+  })
+
   it('行高设置旁有实时示例，点「宽松」立刻撑到 22px（第 415 项）', async () => {
     mockSettingsFetch()
     const { container } = render(<SettingsDrawer {...drawerProps} />)
@@ -624,10 +637,98 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     // 默认双击 Ctrl：唤起那一行的 kbd 就是它
     expect(screen.getAllByText(t('hotkey_opt_double_ctrl')).length).toBeGreaterThanOrEqual(2)
 
-    // 切到 Alt+Space：键盘提示（第一条 kbd）应该跟着变，而不是仍显示 Ctrl Ctrl
-    fireEvent.click(screen.getByText(t('hotkey_opt_alt_space')))
-    expect(screen.getAllByText(t('hotkey_opt_alt_space')).length).toBeGreaterThanOrEqual(2)
+    // 点按键框进入录制，按 Ctrl+Space：键盘提示（第一条 kbd）应该跟着变
+    fireEvent.click(document.querySelector('[data-hk="summon"]') as HTMLElement)
+    expect(screen.getByText(t('hotkey_capture'))).toBeTruthy()
+    fireEvent.keyDown(window, { key: ' ', ctrlKey: true })
+    await waitFor(() => {
+      expect(screen.getAllByText('Ctrl + Space').length).toBeGreaterThanOrEqual(2)
+    })
     expect(screen.queryByText('Ctrl Ctrl')).toBeNull()
+  })
+
+  /* 第 458 项：详细搜索单独一组唤出键，默认双击 Alt，改完 POST 自己的字段。 */
+  it('详细搜索唤出键默认双击 Alt，改键只 POST detail_hotkey_mode（第 458 项）', async () => {
+    mockSettingsFetch()
+    const fn = fetch as unknown as { mock: { calls: [RequestInfo | URL, RequestInit?][] } }
+    render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('nav_general'))
+    fireEvent.click(screen.getByText(t('nav_hotkey')))
+    await screen.findByText(t('sc_title'))
+
+    expect(screen.getByText(t('hotkey_detail_title'))).toBeTruthy()
+    expect(screen.getAllByText(t('hotkey_opt_double_alt')).length).toBeGreaterThanOrEqual(1)
+
+    fireEvent.click(document.querySelector('[data-hk="detail"]') as HTMLElement)
+    expect(screen.getByText(t('hotkey_capture'))).toBeTruthy()
+    fireEvent.keyDown(window, { key: ' ', ctrlKey: true })
+    await waitFor(() => {
+      const call = fn.mock.calls.find(
+        ([u, i]) =>
+          String(u).includes('/api/settings') &&
+          (i as RequestInit | undefined)?.method === 'POST' &&
+          JSON.parse(String((i as RequestInit).body)).detail_hotkey_mode,
+      )
+      expect(call).toBeTruthy()
+      const body = JSON.parse(String((call![1] as RequestInit).body))
+      expect(body.detail_hotkey_mode).toBe('chord:Ctrl+Space')
+      expect(body.hotkey_mode).toBeUndefined()
+    })
+  })
+
+  /* 第 454 项：用户「设置里自定义快捷键这个弄一下」。
+     真实路径：点「自定义」→ 录制态 → 按下 Ctrl+Shift+K → POST /api/settings
+     带 hotkey_mode=chord:Ctrl+Shift+K，并且界面立刻显示拆分后的组合键。 */
+  it('自定义唤出键：录制组合键并保存（第 454 项）', async () => {
+    mockSettingsFetch()
+    const fn = fetch as unknown as { mock: { calls: [RequestInfo | URL, RequestInit?][] } }
+    render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('nav_general'))
+    fireEvent.click(screen.getByText(t('nav_hotkey')))
+    await screen.findByText(t('sc_title'))
+
+    fireEvent.click(document.querySelector('[data-hk="summon"]') as HTMLElement)
+    expect(screen.getByText(t('hotkey_capture'))).toBeTruthy()
+
+    fireEvent.keyDown(window, { key: 'k', ctrlKey: true, shiftKey: true })
+    await waitFor(() => {
+      const call = fn.mock.calls.find(
+        ([u, i]) => String(u).includes('/api/settings') && (i as RequestInit | undefined)?.method === 'POST',
+      )
+      expect(call).toBeTruthy()
+      expect(JSON.parse(String((call![1] as RequestInit).body)).hotkey_mode).toBe('chord:Ctrl+Shift+K')
+    })
+    expect(screen.getAllByText('Ctrl + Shift + K').length).toBeGreaterThanOrEqual(1)
+  })
+
+  /* 第 465 项：截图快捷键点一下没录制就取消，不能把原来的键弄丢；
+     未设置时按钮要明确写「点击设置」，点一下能重新录。 */
+  it('截图快捷键未设置时提示「点击设置」，点开后 Esc 可退出（第 465 项）', async () => {
+    mockSettingsFetch()
+    render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('nav_general'))
+    fireEvent.click(screen.getByText(t('nav_hotkey')))
+    await screen.findByText(t('sc_title'))
+
+    expect(screen.getByText(t('hk_act_unset'))).toBeTruthy()
+    fireEvent.click(document.querySelector('[data-hk="snip"]') as HTMLElement)
+    expect(screen.getByText(t('hotkey_capture'))).toBeTruthy()
+    fireEvent.keyDown(window, { key: 'Escape' })
+    await waitFor(() => {
+      expect(screen.getByText(t('hk_act_unset'))).toBeTruthy()
+    })
+  })
+
+  /* 第 467 项：悬浮球是常驻开关，用户要求从热键页挪到常规设置。 */
+  it('悬浮球开关只在常规设置，不在热键页（第 467 项）', async () => {
+    mockSettingsFetch()
+    render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('nav_general'))
+    expect(screen.getAllByText(t('floating_ball')).length).toBeGreaterThanOrEqual(1)
+
+    fireEvent.click(screen.getByText(t('nav_hotkey')))
+    await screen.findByText(t('sc_title'))
+    expect(screen.queryByText(t('floating_ball'))).toBeNull()
   })
 
   /* 第 301 项：用户「取消单独的关于页面，把关于弄进设置里面」。
