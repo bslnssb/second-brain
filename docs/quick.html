@@ -100,14 +100,8 @@ a.btn-primary{background:var(--ink);color:#fff;font-weight:500;box-shadow:0 10px
 
 /* ---------- 首屏 ---------- */
 .hero{position:relative;padding:46px 0 34px;overflow:hidden}
-.hero::before{
-  content:"";position:absolute;inset:0;z-index:-1;pointer-events:none;
-  background:
-    radial-gradient(760px 420px at 84% -6%,rgba(11,111,104,.07),transparent 62%),
-    radial-gradient(620px 380px at 4% 10%,rgba(169,85,42,.045),transparent 60%);
-}
-.grid-lines{
-  position:absolute;inset:0;z-index:-1;pointer-events:none;
+.hero::before{display:none}
+.grid-lines{display:none;position:absolute;inset:0;z-index:-1;pointer-events:none;
   background-image:linear-gradient(to right,rgba(20,22,26,.05) 1px,transparent 1px),
                     linear-gradient(to bottom,rgba(20,22,26,.05) 1px,transparent 1px);
   background-size:104px 104px;
