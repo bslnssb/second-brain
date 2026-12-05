@@ -92,6 +92,7 @@ footer{border-top:1px solid var(--line-soft);padding:26px 0 40px}
         <ul>
           <li>AI 接入的 Codex 卡片新增「本地自检（免登录）」：检查 <code>~/.codex/config.toml</code> 里的 <code>[mcp_servers.memex]</code>、命令与环境变量，并真正拉起 <code>--mcp-stdio</code> 桥。</li>
           <li>自检只验证 Memex 这侧的配置和桥，不需要登录 Codex，也不回传密钥。</li>
+          <li>更新检查同时兼容 <code>master</code> / <code>main</code> 分支，修复此前只查 <code>main</code> 时可能查不到新版本的问题。</li>
         </ul>
       </div>
     </section>
