@@ -732,6 +732,10 @@ def check_update(timeout=8):
             continue
         _r = _ver_from_json(_info)
         if _r:
+            # 镜像可能比仓库晚几小时：先缓存到过「没有 assets」的旧 version.json。
+            # 有新版本却没有可下载包时别把它当最终结果，继续试后面的源 / GitHub API。
+            if _r.get('newer') and not _r.get('asset'):
+                continue
             _r['src'] = _u
             return _r
 
@@ -814,8 +818,11 @@ def check_update(timeout=8):
 _VER_SOURCES = (
 
     # 仓库默认分支是 master；同时保留 main，避免以后改默认分支后旧客户端直接失联。
+    # fastly 节点的 version.json 缓存比 cdn 主域更新快；主域保留作兜底。
+    'https://fastly.jsdelivr.net/gh/%s@master/version.json',
+    'https://gcore.jsdelivr.net/gh/%s@master/version.json',
     'https://cdn.jsdelivr.net/gh/%s@master/version.json',
-    'https://cdn.jsdelivr.net/gh/%s@main/version.json',
+    'https://fastly.jsdelivr.net/gh/%s@main/version.json',
 
     'https://raw.gitmirror.com/%s/master/version.json',
     'https://raw.gitmirror.com/%s/main/version.json',
