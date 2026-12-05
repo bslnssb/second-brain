@@ -1,4 +1,4 @@
-﻿/**
+/**
  * 界面文案多语言：按「母语使用人数」前 5 —— 中文、西班牙语、英语、印地语、葡萄牙语。
  *
  * 设计上只有一件事要注意：**语言是全局的、存 localStorage.sb_lang**，
@@ -1219,7 +1219,7 @@ const ZH: Dict = {
   hk_act_snip: '屏幕截图',
   hk_act_unset: '点击设置',
   hk_act_clear: '清除',
-  hk_act_clear_hint: '右键按钮可清除；Esc 取消录制',
+  hk_act_clear_hint: '右键按钮取消绑定；Esc 取消录制',
   titlebar_sub: '文字与正文搜索',
   clip_search_ph: '搜索剪贴板历史...',
   clip_all: '全部',
@@ -2450,7 +2450,7 @@ const EN: Dict = {
   hk_act_snip: 'Screen capture',
   hk_act_unset: 'Click to set',
   hk_act_clear: 'Clear',
-  hk_act_clear_hint: 'Right-click the button to clear; Esc cancels recording',
+  hk_act_clear_hint: 'Right-click the button to unbind; Esc cancels recording',
   titlebar_sub: 'Text & full-text search',
   clip_search_ph: 'Search clipboard history...',
   clip_all: 'All',
@@ -3680,7 +3680,7 @@ const ES: Dict = {
   hk_act_snip: 'Captura de pantalla',
   hk_act_unset: 'Pulsa para configurar',
   hk_act_clear: 'Quitar',
-  hk_act_clear_hint: 'Clic derecho en el botón para quitar; Esc cancela la grabación',
+  hk_act_clear_hint: 'Clic derecho en el botón para desvincular; Esc cancela la grabación',
   titlebar_sub: 'Búsqueda de texto y contenido',
   clip_search_ph: 'Buscar en el historial...',
   clip_all: 'Todo',
@@ -4910,7 +4910,7 @@ const PT: Dict = {
   hk_act_snip: 'Captura de tela',
   hk_act_unset: 'Clique para definir',
   hk_act_clear: 'Limpar',
-  hk_act_clear_hint: 'Clique com o botão direito para limpar; Esc cancela a gravação',
+  hk_act_clear_hint: 'Clique com o botão direito para desvincular; Esc cancela a gravação',
   titlebar_sub: 'Busca de texto e conteúdo',
   clip_search_ph: 'Pesquisar no histórico...',
   clip_all: 'Tudo',
@@ -6141,7 +6141,7 @@ const HI: Dict = {
   hk_act_snip: 'स्क्रीन कैप्चर',
   hk_act_unset: 'सेट करने के लिए दबाएँ',
   hk_act_clear: 'हटाएँ',
-  hk_act_clear_hint: 'साफ़ करने के लिए बटन पर राइट-क्लिक करें; Esc रिकॉर्डिंग रद्द करता है',
+  hk_act_clear_hint: 'अनबाइंड करने के लिए बटन पर राइट-क्लिक करें; Esc रिकॉर्डिंग रद्द करता है',
   titlebar_sub: 'टेक्स्ट और पूर्ण-पाठ खोज',
   clip_search_ph: 'क्लिपबोर्ड इतिहास खोजें...',
   clip_all: 'सभी',
