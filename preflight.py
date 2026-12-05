@@ -843,9 +843,9 @@ def check_landing():
         if not (doc.parent / rel).is_file():
             bad.append('缺文件 %s' % rel)
 
-    # 下载入口指向 latest，别写死 vX.Y.Z
-    if 'releases/latest' not in s:
-        warn.append('下载链接没有指向 releases/latest')
+    # 下载入口指向 latest（或站内 download.html），别写死 vX.Y.Z
+    if 'releases/latest' not in s and 'download.html' not in s:
+        warn.append('下载链接没有指向 releases/latest 或 download.html')
 
     if not re.search(r'<title>[^<]{4,}</title>', s):
         bad.append('缺 <title>')
