@@ -1,16 +1,16 @@
 {
-  "version": "v0.9.76",
+  "version": "v0.9.77",
   "published": "2026-12-05",
   "page": "https://github.com/bslnssb/second-brain/releases",
-  "notes": "v0.9.76：预览命中可逐处跳、AI 接入统一审批与审计、官网新增定价/基准/路线图、搜索区分快速与全文并标注命中来源、微信与 Codex 官方连接器、搜不到时逐项体检、手册支持正文搜索与锚点。",
+  "notes": "v0.9.77：修复 Wikipedia 网搜联想在超时后 120 秒内只剩「原词」一行的问题；维基查询超时从 2.2 秒放宽到 5 秒，空结果不再缓存；标题前缀没命中时用全文搜索补候选。",
   "manual_page": "",
   "assets": [
     {
-      "name": "Memex-v0.9.76-portable.zip",
-      "url": "https://github.com/bslnssb/second-brain/releases/download/v0.9.76/Memex-v0.9.76-portable.zip",
-      "size": 106347122,
-      "sha256": "68401c7f53e0c59c768c4038406fbe1359da098bd1cc819ee1a78d3f03fc94df",
-      "sig": "0fb379994c4c587c4935b8545b5e2ef870c1704470e0e3664cda644681b946964de2fa555bbb2935c0018cdabb1fe2eb75334193b584f7774d09555a520a6209"
+      "name": "Memex-v0.9.77-portable.zip",
+      "url": "https://github.com/bslnssb/second-brain/releases/download/v0.9.77/Memex-v0.9.77-portable.zip",
+      "size": 106349535,
+      "sha256": "d1fec44d50d4b9dda9b731297dcac13e15b930330350ddf2f56a7b7321563c46",
+      "sig": "b47b2f4db4c65d5040fd54a55a08ed1865a7f22f524ad3a40fffc3590ddf5aefa2283967fd6755dffabd8e3551cc89f110a693426f3f1a6aa88f595eec4ac40d"
     }
   ]
 }

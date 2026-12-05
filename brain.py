@@ -126,7 +126,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.76'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.77'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
@@ -22109,6 +22109,34 @@ _WEB_SUG_DS = {
 }
 
 
+def _wiki_search_titles(q, limit=9):
+    """维基标题前缀没有命中时，用全文搜索兜一层标题。
+
+    第 471 项：opensearch 只做标题前缀，像「爱因斯坦相对论」这种描述式输入
+    经常一条都没有；全文搜索至少能给出相关条目，避免只剩「原词」一行。
+    """
+    try:
+        url = ('https://zh.wikipedia.org/w/api.php?action=query&list=search'
+               '&format=json&formatversion=2&srlimit=%d&srsearch=%s'
+               % (max(1, min(9, int(limit))), urllib.parse.quote_plus(q)))
+        req = urllib.request.Request(url, headers={
+            'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Memex/1',
+            'Accept': 'application/json,text/javascript,*/*',
+        })
+        with netproxy.urlopen(req, timeout=5.0) as r:
+            raw = r.read(200000)
+        data = json.loads(raw.decode('utf-8', 'replace'))
+        hits = ((data.get('query') or {}).get('search') or []) if isinstance(data, dict) else []
+        out = []
+        for h in hits:
+            s = str((h or {}).get('title') or '').strip().replace('\n', ' ')
+            if s and s not in out:
+                out.append(s[:80])
+        return out
+    except Exception:
+        return []
+
+
 def _web_sug_fetch(provider, q):
     """真正发请求；返回 str 列表。失败一律空表，绝不抛。"""
     qq = urllib.parse.quote_plus(q)
@@ -22127,16 +22155,20 @@ def _web_sug_fetch(provider, q):
                '&limit=9&search=%s' % qq)
     else:
         return []
+    # 第 471 项：维基百科在部分网络下首次 TLS 要 2s+，2.2s 会超时；
+    # 超时后空结果又被缓存 120s，用户看到的就是「只有原词、没有联想」。
+    # 维基给 5s，且空结果不进缓存（见 web_suggest）。
     try:
         req = urllib.request.Request(url, headers={
             'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) Memex/1',
             'Accept': 'application/json,text/javascript,*/*',
         })
-        with netproxy.urlopen(req, timeout=2.2) as r:
+        with netproxy.urlopen(req, timeout=5.0 if provider == 'wikipedia' else 2.2) as r:
             raw = r.read(200000)
     except Exception:
         return []
     text = ''
+    parsed_ok = False
     for enc in ('utf-8', 'gb18030'):
         try:
             text = raw.decode(enc)
@@ -22155,6 +22187,7 @@ def _web_sug_fetch(provider, q):
         try:
             data = json.loads(text)
             items = data[1] if isinstance(data, list) and len(data) > 1 else []
+            parsed_ok = True
         except Exception:
             return []
     else:
@@ -22170,6 +22203,9 @@ def _web_sug_fetch(provider, q):
             out.append(s[:80])
         if len(out) >= 9:
             break
+    # 第 471 项：维基标题前缀一条都没有时，用全文搜索补标题。
+    if provider == 'wikipedia' and parsed_ok and not out:
+        out = _wiki_search_titles(q, 9)
     return out
 
 
@@ -22187,11 +22223,14 @@ def web_suggest(key, query, limit=9):
         if hit and now - hit[0] < _WEB_SUG_TTL:
             return {'ok': True, 'items': hit[1][:limit], 'src': provider}
     items = _web_sug_fetch(provider, q)
-    with _WEB_SUG_LOCK:
-        if len(_WEB_SUG_CACHE) > _WEB_SUG_MAX:
-            for old in sorted(_WEB_SUG_CACHE, key=lambda x: _WEB_SUG_CACHE[x][0])[:100]:
-                _WEB_SUG_CACHE.pop(old, None)
-        _WEB_SUG_CACHE[ck] = (now, items)
+    # 第 471 项：空结果不缓存。一次超时 / 断网如果缓存 120 秒，
+    # 用户这两分钟内怎么改字都只有「原词」一行；下次输入应重新请求。
+    if items:
+        with _WEB_SUG_LOCK:
+            if len(_WEB_SUG_CACHE) > _WEB_SUG_MAX:
+                for old in sorted(_WEB_SUG_CACHE, key=lambda x: _WEB_SUG_CACHE[x][0])[:100]:
+                    _WEB_SUG_CACHE.pop(old, None)
+            _WEB_SUG_CACHE[ck] = (now, items)
     return {'ok': bool(items), 'items': items[:limit], 'src': provider}
 
 

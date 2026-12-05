@@ -97,6 +97,41 @@ class SuggestTest(unittest.TestCase):
         brain.web_suggest('g', 'CACHE-ME')
         self.assertEqual(len(calls), 1)
 
+    def test_empty_results_are_not_cached(self):
+        # 第 471 项：一次超时返回空表后，下一次必须重新请求，不能锁死 120 秒。
+        calls = []
+
+        def fake(p, q):
+            calls.append(q)
+            return [] if len(calls) == 1 else ['后来才有']
+
+        brain._web_sug_fetch = fake
+        self.assertEqual(brain.web_suggest('wiki', 'xxxx论文')['items'], [])
+        self.assertEqual(brain.web_suggest('wiki', 'xxxx论文')['items'], ['后来才有'])
+        self.assertEqual(len(calls), 2)
+
+    def test_wikipedia_empty_prefix_falls_back_to_fulltext(self):
+        # 第 471 项：前缀没命中时用全文搜索补标题，不再只剩「原词」一行。
+        self._feed(json.dumps(['相对论', []], ensure_ascii=False).encode())
+        old = brain._wiki_search_titles
+        brain._wiki_search_titles = lambda q, limit=9: ['相对论', '广义相对论']
+        try:
+            r = brain.web_suggest('wiki', '爱因斯坦相对论')
+        finally:
+            brain._wiki_search_titles = old
+        self.assertEqual(r['items'], ['相对论', '广义相对论'])
+
+    def test_wikipedia_gets_longer_timeout(self):
+        seen = {}
+
+        def fake(req, timeout=0):
+            seen['timeout'] = timeout
+            return _Resp(json.dumps(['x', ['X']], ensure_ascii=False).encode())
+
+        brain.netproxy.urlopen = fake
+        brain.web_suggest('wiki', '早上好')
+        self.assertGreaterEqual(seen['timeout'], 4.5)
+
     def test_limit_caps_items(self):
         brain._web_sug_fetch = lambda p, q: ['x%d' % i for i in range(30)]
         r = brain.web_suggest('g', 'many', 9)

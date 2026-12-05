@@ -78,7 +78,7 @@ footer{border-top:1px solid var(--line-soft);padding:26px 0 40px}
     <h1>更新日志</h1>
     <p>每个版本改了什么、修了什么，按时间倒序。只写用户能感知的变化，不列内部重构。</p>
     <div class="ver">
-      <span class="chip"><b>当前 v0.9.76</b></span>
+      <span class="chip"><b>当前 v0.9.77</b></span>
       <span class="chip">2026-12</span>
       <span class="chip">Windows 10 / 11 · 64 位</span>
     </div>
@@ -86,9 +86,20 @@ footer{border-top:1px solid var(--line-soft);padding:26px 0 40px}
 
   <div class="list">
     <section class="rel">
+      <div class="no">v0.9.77<span>2026-12-05</span></div>
+      <div>
+        <h2>维基百科联想不再只剩一行 <span class="tag">LATEST</span></h2>
+        <ul>
+          <li>修复 <b>Wikipedia 网搜联想</b>偶尔只显示「原词」一行：一次超时会把空结果缓存 120 秒，现在空结果不再进缓存，下一次输入会重新请求。</li>
+          <li>维基接口超时从 2.2 秒放宽到 5 秒，海外站点首次 TLS 握手慢时不再直接放弃。</li>
+          <li>标题前缀没有命中时，用维基全文搜索补一列条目标题；像「相对论 爱因斯坦」也能直接出 9 条候选，<code>Ctrl+1..9</code> 直选。</li>
+        </ul>
+      </div>
+    </section>
+    <section class="rel">
       <div class="no">v0.9.76<span>2026-12-05</span></div>
       <div>
-        <h2>命中导航、AI 审批与公开路线图 <span class="tag">LATEST</span></h2>
+        <h2>命中导航、AI 审批与公开路线图</h2>
         <ul>
           <li>预览面板新增 <b>命中导航</b>：PDF/Office 页图上方显示「命中 3 / 17」，<code>‹</code> <code>›</code> 逐处跳；没有命中时明确写「正文未命中，仅文件名命中」。</li>
           <li><b>AI 统一审批 + 审计</b>：新建密钥默认「每次确认」，MCP 与 REST 走同一道闸门；访问记录新增「发送了哪几条」，拒绝/超时也记一条，可核对后回原文件。</li>
