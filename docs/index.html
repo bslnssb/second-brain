@@ -1228,6 +1228,45 @@ html.js .rev.in{opacity:1;transform:none}
   .aconn{display:none}
   .hero h1 .hl{white-space:normal}
 }
+
+/* ===== 数据带 ===== */
+.statsbar{padding:38px 0 36px;border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft);background:#fff}
+.statsbar .wrap{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
+.st{padding:0 20px;border-left:1px solid var(--line-soft);text-align:center}
+.st:first-child{border-left:0}
+.st b{display:block;font-family:var(--serif);font-size:40px;line-height:1;letter-spacing:-.02em;color:var(--ink)}
+.st b span{font-family:var(--mono);font-size:14px;font-weight:600;color:var(--dim);margin-left:4px;letter-spacing:0}
+.st p{margin:11px 0 0;font-size:12.5px;line-height:1.65;color:var(--dim)}
+
+/* ===== 常见问题 ===== */
+.faqsec{background:var(--alt);border-top:1px solid var(--line-soft)}
+.faqsec .wrap{display:grid;grid-template-columns:400px minmax(0,1fr);gap:0 52px;align-items:start}
+.faqsec .sec-head{grid-column:1/-1;margin-bottom:38px}
+.faqsec .xh{grid-column:1;margin-bottom:0;position:sticky;top:104px}
+.faqsec .xh h2{font-size:31px;line-height:1.36}
+.faq{grid-column:2;border-top:1px solid var(--line)}
+.faq details{border-bottom:1px solid var(--line)}
+.faq summary{display:flex;align-items:center;gap:14px;padding:21px 4px;list-style:none;cursor:pointer;font-size:15.5px;font-weight:600;color:var(--ink);letter-spacing:.01em;transition:color .18s}
+.faq summary::-webkit-details-marker{display:none}
+.faq summary:hover{color:var(--teal)}
+.faq summary em{flex:none;font-style:normal;font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--teal-2)}
+.faq summary i{position:relative;margin-left:auto;flex:none;width:18px;height:18px}
+.faq summary i::before,.faq summary i::after{content:"";position:absolute;left:3px;top:8.4px;width:12px;height:1.4px;background:var(--dim);transition:transform .22s}
+.faq summary i::after{transform:rotate(90deg)}
+.faq details[open] summary i::after{transform:rotate(0)}
+.faq details[open] summary{color:var(--teal)}
+.faq .fa{padding:0 4px 24px 34px;margin:0;max-width:760px;font-size:14.5px;line-height:1.88;color:var(--muted)}
+.faq .fa b{color:var(--ink);font-weight:600}
+@media (max-width:860px){
+  .statsbar .wrap{grid-template-columns:repeat(2,minmax(0,1fr));gap:28px 0}
+  .st:nth-child(odd){border-left:0}
+  .st b{font-size:30px}
+  .faqsec .wrap{grid-template-columns:minmax(0,1fr);gap:0}
+  .faqsec .xh{position:static;margin-bottom:22px}
+  .faq{grid-column:1}
+  .faq summary{font-size:14.5px;padding:18px 2px}
+  .faq .fa{padding-left:2px}
+}
 </style>
 <script>document.documentElement.classList.add('js');</script>
 </head>
@@ -1308,6 +1347,15 @@ html.js .rev.in{opacity:1;transform:none}
     <span>SCANNED PDF<i></i>IMAGE OCR<i></i>DOCX<i></i>XLSX<i></i>PPTX<i></i>EPUB<i></i>RTF<i></i>HTML<i></i>PINYIN<i></i>PDF PAGE HIT<i></i>QUICK SWITCH<i></i>SAVED SEARCH<i></i>NETWORK FOLDER<i></i>VIDEO THUMBNAIL</span>
   </div>
 </div>
+
+<section class="statsbar" aria-label="一组实测数字">
+  <div class="wrap">
+    <div class="st"><b>0.18<span>秒</span></b><p>敲下第一个字，到结果排好</p></div>
+    <div class="st"><b>10.6<span>万</span></b><p>一台普通台机上的文件名总数</p></div>
+    <div class="st"><b>9,778<span>篇</span></b><p>正文被拆开，逐句进了索引</p></div>
+    <div class="st"><b>0<span>次</span></b><p>联网请求，断网也照样搜</p></div>
+  </div>
+</section>
 
 <section class="sec" id="withai">
   <div class="wrap">
@@ -1501,6 +1549,42 @@ html.js .rev.in{opacity:1;transform:none}
   </div>
 </section>
 
+<section class="sec faqsec" id="faq">
+  <div class="wrap">
+    <div class="sec-head"><span class="idx">05</span><span class="rule"></span><span class="lbl">QUESTIONS</span></div>
+    <div class="xh rev">
+      <h2>装之前，你可能想问的几件事</h2>
+      <p>都在这里说清楚，省得装完才发现哪儿不对。</p>
+    </div>
+    <div class="faq rev">
+      <details>
+        <summary><em>01</em>文件会不会被传到网上？<i></i></summary>
+        <p class="fa">不会。<b>索引、搜索、识字都在本机跑</b>，断网也能用；程序里没有上传通道，也不建账号。</p>
+      </details>
+      <details>
+        <summary><em>02</em>能搜哪些格式？<i></i></summary>
+        <p class="fa">pdf、docx、xlsx、pptx、epub、rtf、html、md、txt，以及大多数代码文件；<b>扫描件和截图走本机内置的识字</b>，不用另装东西。</p>
+      </details>
+      <details>
+        <summary><em>03</em>只记得半句、还记错一个字呢？<i></i></summary>
+        <p class="fa">多词、乱序、模糊都认，中文名还能打拼音首字母。命中的那句会<b>连着前后文一起给你看</b>，不用点开文件再翻。</p>
+      </details>
+      <details>
+        <summary><em>04</em>网盘、局域网、移动硬盘里的算不算？<i></i></summary>
+        <p class="fa">加进索引就算。只索引<b>本机看得见的那一份</b>，云端还没同步下来的文件不会出现在结果里。</p>
+      </details>
+      <details>
+        <summary><em>05</em>哪些搜不到？<i></i></summary>
+        <p class="fa">加密压缩包里的、没加进索引的盘、还没下到本地的云文件。这些不在本机，就不会出现在结果里<b>——不会假装搜到了</b>。</p>
+      </details>
+      <details>
+        <summary><em>06</em>要背快捷键吗？<i></i></summary>
+        <p class="fa">不用。双击 <b>Ctrl</b> 唤出，打几个字，<b>Enter</b> 打开，<b>Ctrl+Enter</b> 直接跳回它所在的文件夹。</p>
+      </details>
+    </div>
+  </div>
+</section>
+
 </main>
 
 <footer>
@@ -1516,6 +1600,7 @@ html.js .rev.in{opacity:1;transform:none}
           <a href="https://github.com/bslnssb/second-brain" target="_blank" rel="noopener">源码仓库 ↗</a>
           <a href="https://github.com/bslnssb/second-brain/releases" target="_blank" rel="noopener">发布页 ↗</a>
           <a href="https://github.com/bslnssb/second-brain/issues" target="_blank" rel="noopener">反馈与问题 ↗</a>
+        <a href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">社区讨论 ↗</a>
         </div>
         <div class="fl">
           <div class="h">PRODUCT</div>
