@@ -105,6 +105,9 @@ a.btn-primary{background:var(--ink);color:#fff;font-weight:500;box-shadow:0 10px
 .hero2 .waveband svg{display:block;width:100%;height:100%}
 .hero2 .wrap{position:relative;z-index:1}
 #showcase{margin-top:-80px;padding-top:126px}
+#showcase .hh-center{max-width:1100px}
+#showcase h1{font-size:clamp(27px,4.1vw,56px);line-height:1.24;letter-spacing:-.012em;white-space:nowrap}
+@media (max-width:700px){#showcase h1{white-space:normal}}
 .hero::before{display:none}
 .grid-lines{display:none;position:absolute;inset:0;z-index:-1;pointer-events:none;
   background-image:linear-gradient(to right,rgba(20,22,26,.05) 1px,transparent 1px),
@@ -1310,8 +1313,7 @@ html.js .rev.in{opacity:1;transform:none}
       <div class="hh-main hh-center">
         <div class="eyebrow">MEMEX · LOCAL FULL-TEXT SEARCH · WINDOWS</div>
         <h1>
-          <span class="soft">整个硬盘，</span>
-          <span class="hl">全文</span>即搜。
+          一个框，搜遍电脑里的<span class="hl">每个字</span>。
         </h1>
         <p class="lead">
           文件名、正文、图片里的字，一起搜。<br>全程本地离线，双击 <b>Ctrl</b> 唤出，选中即在右侧读原文。
