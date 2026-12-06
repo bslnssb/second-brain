@@ -386,7 +386,9 @@ body.imgopen{overflow:hidden}
 .sc3 .sc3vid{display:none;width:100%;height:auto;background:#fff}
 .sc3 .sc3pane.playing .sc3poster,.sc3 .sc3pane.playing .playbtn{display:none}
 .sc3 .sc3pane.playing .sc3vid{display:block}
-.sc3 .playbtn{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;pointer-events:none}
+.sc3 .playbtn{position:absolute;left:50%;top:50%;transform:translate(-50%,-50%);display:grid;place-items:center;pointer-events:none;opacity:0;transition:opacity .16s ease}
+.sc3 .sc3pane:hover .playbtn{opacity:1}
+@media (hover:none){.sc3 .playbtn{opacity:1}}
 .sc3 .playbtn svg{width:52px;height:52px;padding:14px;background:#fff;fill:#14181E;border-radius:50%;box-shadow:0 6px 22px rgba(16,18,22,.26),0 0 0 1px rgba(16,18,22,.06)}
 .more{display:block;width:max-content;margin:36px auto 0;font-size:15px;font-weight:500;color:#0D44E8;text-decoration:none}
 .more:hover{color:#0D44E8}
