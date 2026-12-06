@@ -1470,7 +1470,7 @@ html.js .rev.in{opacity:1;transform:none}
       <div class="annot">
         <div class="duo" id="heroShot">
           <div class="col colMini">
-            <span class="paneLbl"><b>简要搜索栏</b><em>QUICK SEARCH</em><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.2v9.6L17 12z"/></svg><span class="hintTxt">播放演示</span></i></span>
+            <span class="paneLbl"><b>简要搜索栏</b><em>QUICK SEARCH</em><i><span class="hintTxt">播放演示</span></i></span>
             <div class="duoMini pane" id="quickPane" role="button" tabindex="0" aria-label="播放简要搜索栏演示">
               <img class="paneImg" src="assets/zh/quick.png?v=7" width="912" height="597" alt="Memex 简要搜索栏：双击 Ctrl 唤出，输入「杭远」，文件名的命中排在上面，正文的命中排在下面，每行挂一个 Ctrl+N">
               <video class="paneVid" id="quickVid" src="assets/zh/quick.mp4?v=5" playsinline preload="none" muted></video>
@@ -1478,7 +1478,7 @@ html.js .rev.in{opacity:1;transform:none}
             </div>
         </div>
           <div class="col colMain">
-            <span class="paneLbl"><b>详情搜索栏</b><em>DETAIL VIEW</em><i><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 7.2v9.6L17 12z"/></svg><span class="hintTxt">播放演示</span></i></span>
+            <span class="paneLbl"><b>详情搜索栏</b><em>DETAIL VIEW</em><i><span class="hintTxt">播放演示</span></i></span>
             <div class="duoMainWrap pane" id="detailPane" role="button" tabindex="0" aria-label="播放详情搜索栏演示">
               <img class="paneImg duoMain" src="assets/zh/detail.png?v=18" width="1440" height="866" alt="Memex 详情搜索栏：搜「杭远 押金」，押金协议 PDF 排第一，右侧是它的原页">
               <video class="paneVid" id="detailVid" src="assets/zh/detail.mp4?v=8" playsinline preload="none" muted></video>
@@ -1776,10 +1776,10 @@ html.js .rev.in{opacity:1;transform:none}
       <div class="flinks">
         <div class="fl">
           <div class="h">PROJECT</div>
-          <a href="https://github.com/bslnssb/second-brain" target="_blank" rel="noopener">源码仓库 ↗</a>
-          <a href="https://github.com/bslnssb/second-brain/releases" target="_blank" rel="noopener">发布页 ↗</a>
-          <a href="https://github.com/bslnssb/second-brain/issues" target="_blank" rel="noopener">反馈与问题 ↗</a>
-        <a href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">社区讨论 ↗</a>
+          <a href="https://github.com/bslnssb/second-brain" target="_blank" rel="noopener">源码仓库</a>
+          <a href="https://github.com/bslnssb/second-brain/releases" target="_blank" rel="noopener">发布页</a>
+          <a href="https://github.com/bslnssb/second-brain/issues" target="_blank" rel="noopener">反馈与问题</a>
+        <a href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">社区讨论</a>
         </div>
         <div class="fl">
           <div class="h">PRODUCT</div>
@@ -1790,7 +1790,7 @@ html.js .rev.in{opacity:1;transform:none}
           <a href="roadmap.html">公开路线图</a>
           <a href="download.html">下载与安装</a>
           <a href="changelog.html">更新日志</a>
-          <a href="https://4mnm2p4w9zxmh.doubao.link/app/app_17kb5qunjdq" target="_blank" rel="noopener">使用手册 ↗</a>
+          <a href="https://4mnm2p4w9zxmh.doubao.link/app/app_17kb5qunjdq" target="_blank" rel="noopener">使用手册</a>
         </div>
       </div>
     </div>
@@ -2176,14 +2176,7 @@ html.js .rev.in{opacity:1;transform:none}
     panes.forEach(function(o){ if (o.pane.classList.contains('playing')) stop(o); });
   });
 
-  var LBL = { zh: { q: '简要搜索栏', d: '详情搜索栏' }, en: { q: 'Quick search', d: 'Detail view' } };
-   var LBEM = { zh: { q: 'QUICK SEARCH', d: 'DETAIL VIEW' }, en: { q: 'MINI PANEL', d: 'MAIN WINDOW' } };
-  var bq = document.querySelector('.colMini .paneLbl b');
-  var bd = document.querySelector('.colMain .paneLbl b');
-   var eq = document.querySelector('.colMini .paneLbl em');
-   var ed = document.querySelector('.colMain .paneLbl em');
-  var sw = document.getElementById('langSw');
-  function setLang(l){
+  function setSrc(l){
     if (!SRC[l] || l === cur) return;
     cur = l;
     panes.forEach(function(o){
@@ -2193,21 +2186,12 @@ html.js .rev.in{opacity:1;transform:none}
       var img = o.pane.querySelector('.paneImg');
       if (img) img.src = SRC[l][o.img];
     });
-    if (bq) bq.textContent = LBL[l].q;
-    if (bd) bd.textContent = LBL[l].d;
-    if (eq) eq.textContent = LBEM[l].q;
-    if (ed) ed.textContent = LBEM[l].d;
-    [].forEach.call(document.querySelectorAll('.paneLbl .hintTxt'), function(e){ e.textContent = l === 'en' ? 'Play demo' : '播放演示'; });
-    if (sw) { [].forEach.call(sw.querySelectorAll('button'), function(b){ b.className = b.getAttribute('data-lang') === l ? 'on' : ''; }); }
   }
-  if (sw) {
-    sw.addEventListener('click', function(e){
-      var b = e.target.closest('button'); if (!b) return;
-      e.stopPropagation();
-      setLang(b.getAttribute('data-lang'));
-    });
+  /* 由 assets/i18n.js 在切换语言时调用：只有 en 有英文素材，其余语言用中文素材 */
+  window.MXSRC = setSrc;
+  if (!(window.localStorage && localStorage.getItem('mx_lang'))) {
     var nav = (navigator.language || 'zh').toLowerCase();
-    if (nav.indexOf('zh') !== 0) setLang('en');
+    if (nav.indexOf('zh') !== 0) setSrc('en');
   }
 })();
 </script>

@@ -99,17 +99,17 @@
   "文件会不会被传到网上？": ["Are my files uploaded?", "¿Se suben mis archivos?", "क्या मेरी फ़ाइलें अपलोड होती हैं?", "Meus arquivos são enviados?"],
   "不会。": ["No.", "No.", "नहीं।", "Não."],
   "Windows 上的本地全文检索。文件名与正文一起搜，扫描件也能搜。双击 Ctrl 唤快搜窗，双击 Alt 直接开详情窗。": ["Local full-text search on Windows. File names and body text searched together, scans included. Double-tap Ctrl for Quick Search, double-tap Alt for Detail View.", "Búsqueda local de texto completo en Windows. Nombres y texto a la vez, escaneos incluidos. Doble Ctrl para la barra rápida, doble Alt para la vista detallada.", "Windows पर लोकल फ़ुल-टेक्स्ट खोज। फ़ाइल नाम और पाठ साथ, स्कैन भी। Ctrl दो बार — क्विक सर्च, Alt दो बार — विस्तृत दृश्य।", "Busca local de texto completo no Windows. Nomes e texto juntos, digitalizações incluídas. Duplo Ctrl para a busca rápida, duplo Alt para a visão detalhada."],
-  "源码仓库 ↗": ["Source repo ↗", "Repositorio ↗", "सोर्स रेपो ↗", "Repositório ↗"],
-  "发布页 ↗": ["Releases ↗", "Versiones ↗", "रिलीज़ ↗", "Versões ↗"],
-  "反馈与问题 ↗": ["Feedback & issues ↗", "Comentarios y problemas ↗", "फ़ीडबैक और समस्याएँ ↗", "Feedback e problemas ↗"],
-  "社区讨论 ↗": ["Community ↗", "Comunidad ↗", "कम्युनिटी ↗", "Comunidade ↗"],
+  "源码仓库": ["Source repo", "Repositorio", "सोर्स रेपो", "Repositório"],
+  "发布页": ["Releases", "Versiones", "रिलीज़", "Versões"],
+  "反馈与问题": ["Feedback & issues", "Comentarios y problemas", "फ़ीडबैक और समस्याएँ", "Feedback e problemas"],
+  "社区讨论": ["Community", "Comunidad", "कम्युनिटी", "Comunidade"],
   "顺手五件": ["Five handy tools", "Cinco utilidades", "पाँच काम की चीज़ें", "Cinco utilitários"],
   "定价与商用授权": ["Pricing & commercial license", "Precios y licencia comercial", "मूल्य और व्यावसायिक लाइसेंस", "Preços e licença comercial"],
   "性能基准": ["Benchmarks", "Rendimiento", "बेंचमार्क", "Benchmarks"],
   "公开路线图": ["Public roadmap", "Hoja de ruta pública", "सार्वजनिक रोडमैप", "Roteiro público"],
   "下载与安装": ["Download & install", "Descarga e instalación", "डाउनलोड और इंस्टॉल", "Download e instalação"],
   "更新日志": ["Changelog", "Novedades", "चेंजलॉग", "Changelog"],
-  "使用手册 ↗": ["Manual ↗", "Manual ↗", "मैनुअल ↗", "Manual ↗"],
+  "使用手册": ["Manual", "Manual", "मैनुअल", "Manual"],
   "个人免费 · 商用授权": ["Free for personal use · commercial license", "Gratis para uso personal · licencia comercial", "व्यक्तिगत उपयोग मुफ़्त · व्यावसायिक लाइसेंस", "Grátis para uso pessoal · licença comercial"],
   "点击任意处关闭 · ESC": ["Click anywhere to close · ESC", "Clic en cualquier sitio para cerrar · ESC", "कहीं भी क्लिक करके बंद करें · ESC", "Clique em qualquer lugar para fechar · ESC"],
   "能搜哪些格式？": ["Which formats are searchable?", "¿Qué formatos se pueden buscar?", "कौन-से फ़ॉर्मैट खोजे जा सकते हैं?", "Quais formatos são buscáveis?"],
@@ -124,8 +124,8 @@
   "上一张": ["Previous", "Anterior", "पिछली", "Anterior"],
   "下一张": ["Next", "Siguiente", "अगली", "Próxima"],
   "关闭": ["Close", "Cerrar", "बंद करें", "Fechar"],
-  "Memex 简要搜索栏：双击 Ctrl 唤出，输入「杭远」，文件名的命中排在上面，正文的命中排在下面，每行挂一个 Ctrl+N": ["Memex Quick Search: double-tap Ctrl, type Hangyuan, file-name hits on top and body-text hits below, each row with its own Ctrl+N", "Memex barra rápida: doble Ctrl, escribe Hangyuan, los aciertos de nombre arriba y los de texto abajo, cada fila con su Ctrl+N", "Memex क्विक सर्च: Ctrl दो बार, «Hangyuan» लिखें, फ़ाइल नाम के नतीजे ऊपर और पाठ के नीचे, हर पंक्ति पर Ctrl+N", "Memex busca rápida: duplo Ctrl, digite Hangyuan, resultados de nome em cima e de texto embaixo, cada linha com seu Ctrl+N"],
-  "Memex 详情搜索栏：搜「杭远 押金」，押金协议 PDF 排第一，右侧是它的原页": ["Memex Detail View: searching Hangyuan deposit puts the deposit agreement PDF first, with its original page on the right", "Memex vista detallada: al buscar Hangyuan depósito, el PDF del acuerdo queda primero y su página original a la derecha", "Memex विस्तृत दृश्य: «Hangyuan deposit» खोजने पर डिपॉज़िट समझौता PDF पहले, दाईं ओर उसका मूल पेज", "Memex visão detalhada: buscar Hangyuan depósito coloca o PDF do acordo em primeiro, com a página original à direita"],
+  "Memex 简要搜索栏：双击 Ctrl 唤出，输入「杭远」，文件名的命中排在上面，正文的命中排在下面，每行挂一个 Ctrl+N": ["Memex Quick Search (English UI): type harbourline, file-name hits on top and body-text hits below, each row with its own Ctrl+N", "Memex barra rápida: doble Ctrl, escribe Hangyuan, los aciertos de nombre arriba y los de texto abajo, cada fila con su Ctrl+N", "Memex क्विक सर्च: Ctrl दो बार, «Hangyuan» लिखें, फ़ाइल नाम के नतीजे ऊपर और पाठ के नीचे, हर पंक्ति पर Ctrl+N", "Memex busca rápida: duplo Ctrl, digite Hangyuan, resultados de nome em cima e de texto embaixo, cada linha com seu Ctrl+N"],
+  "Memex 详情搜索栏：搜「杭远 押金」，押金协议 PDF 排第一，右侧是它的原页": ["Memex Detail View (English UI): searching harbourline deposit puts the deposit agreement PDF first, with its original page on the right", "Memex vista detallada: al buscar Hangyuan depósito, el PDF del acuerdo queda primero y su página original a la derecha", "Memex विस्तृत दृश्य: «Hangyuan deposit» खोजने पर डिपॉज़िट समझौता PDF पहले, दाईं ओर उसका मूल पेज", "Memex visão detalhada: buscar Hangyuan depósito coloca o PDF do acordo em primeiro, com a página original à direita"],
   "Memex 快搜窗搜「论文」，四条结果：论文数据-异常值处理.md、论文数据-清洗脚本.py、论文终稿-归档版.docx、论文终稿-答辩版.docx": ["Memex Quick Search for 论文 (paper): four results — the outlier-cleaning notes, the cleaning script, the archived final draft and the defense draft", "Memex barra rápida buscando 论文 (tesis): cuatro resultados: notas de valores atípicos, script de limpieza, versión final archivada y versión para la defensa", "Memex क्विक सर्च में «论文» (पेपर): चार नतीजे — आउटलायर नोट्स, क्लीनिंग स्क्रिप्ट, आर्काइव अंतिम ड्राफ़्ट और डिफ़ेंस ड्राफ़्ट", "Memex busca rápida por 论文 (artigo): quatro resultados — notas de outliers, script de limpeza, versão final arquivada e versão para a defesa"],
   "回车后 Google 在浏览器里打开「扩散模型 综述」的搜索结果": ["After Enter, Google opens the results for 扩散模型 综述 (diffusion model survey) in the browser", "Tras pulsar Enter, Google abre en el navegador los resultados de 扩散模型 综述 (estudio de modelos de difusión)", "Enter के बाद Google ब्राउज़र में «扩散模型 综述» (डिफ़्यूज़न मॉडल सर्वे) के नतीजे खोलता है", "Após Enter, o Google abre no navegador os resultados de 扩散模型 综述 (survey de modelos de difusão)"],
   "Memex 快搜窗打 wiki 按空格切到词条模式，搜「机器学习」，四条条目：机器学习、深度学习、支持向量机、神经网络": ["Memex Quick Search: type wiki and space to switch to entries, search 机器学习 (machine learning) and get four entries: machine learning, deep learning, SVM, neural networks", "Memex barra rápida: escribe wiki y espacio para pasar a entradas, busca 机器学习 (aprendizaje automático) y obtiene cuatro: aprendizaje automático, profundo, SVM, redes neuronales", "Memex क्विक सर्च: wiki और स्पेस से प्रविष्टि मोड, «机器学习» (मशीन लर्निंग) खोजें — चार प्रविष्टियाँ: मशीन लर्निंग, डीप लर्निंग, SVM, न्यूरल नेटवर्क", "Memex busca rápida: digite wiki e espaço para entrar em verbetes, busque 机器学习 (aprendizado de máquina) e veja quatro: aprendizado de máquina, profundo, SVM, redes neurais"],
@@ -213,6 +213,8 @@
     if (lab) lab.textContent = NATIVE[lang];
     var sh = document.querySelector('[data-lang-short]');
     if (sh) sh.textContent = SHORT[lang];
+    /* 演示素材：只有英文有对应版本，其他语言沿用中文素材 */
+    if (window.MXSRC) { try { window.MXSRC(lang === 'en' ? 'en' : 'zh'); } catch (e) {} }
     [].forEach.call(document.querySelectorAll('[data-lang]'), function (b) {
       b.classList.toggle('on', b.getAttribute('data-lang') === lang);
     });
