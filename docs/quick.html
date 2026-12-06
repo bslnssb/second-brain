@@ -60,12 +60,12 @@ section[id],main[id]{scroll-margin-top:92px}
   position:sticky;top:14px;z-index:60;
   width:min(1330px,calc(100vw - 44px));margin:14px auto 0;
   background:rgba(255,255,255,.9);
-  backdrop-filter:saturate(180%) blur(16px);-webkit-backdrop-filter:saturate(180%) blur(16px);
+  backdrop-filter:saturate(180%) blur(18px);-webkit-backdrop-filter:saturate(180%) blur(18px);
   border:1px solid rgba(226,227,220,.95);border-radius:999px;
   box-shadow:0 14px 34px -26px rgba(20,22,26,.42),0 1px 2px rgba(20,22,26,.03);
   transition:box-shadow .25s ease,border-color .25s ease,background .25s ease;
 }
-.topbar.float{border-bottom-color:#E1E2E9;background:rgba(255,255,255,.97)}
+.topbar.float{border-bottom-color:rgba(22,22,24,.09);background:rgba(255,255,255,.88);backdrop-filter:saturate(180%) blur(8px);-webkit-backdrop-filter:saturate(180%) blur(8px)}
 .topbar-in{display:flex;align-items:center;gap:26px;height:72px;width:100%;max-width:1440px;margin:0 auto;padding:0 36px}
 .brand{display:flex;align-items:center;gap:11px;flex:none}
 .brand img{width:26px;height:26px;border-radius:50%}
@@ -569,7 +569,7 @@ body.imgopen{overflow:hidden}
   display:flex;align-items:center;gap:10px}
 .vcap b{color:#14161A;font-weight:600;font-size:13px}
 .vclose{position:absolute;top:12px;right:12px;width:34px;height:34px;border-radius:50%;border:0;
-  background:rgba(255,255,255,.94);color:#14161A;font-size:14px;cursor:pointer;
+  background:rgba(255,255,255,.74);color:#14161A;font-size:14px;cursor:pointer;
   box-shadow:0 4px 16px rgba(16,18,22,.28),0 0 0 1px rgba(16,18,22,.08);
   display:grid;place-items:center;transition:transform .18s;z-index:2}
 .vclose:hover{transform:scale(1.06)}
@@ -788,7 +788,7 @@ html.js .rev.in{opacity:1;transform:none}
 @keyframes fmtfade{from{opacity:0}to{opacity:1}}
 .fmtpane img{display:block;width:100%;height:auto}
 #pane-docs .fmtpane figure::after{content:"";position:absolute;left:0;right:0;bottom:0;height:64px;background:linear-gradient(180deg,rgba(255,255,255,0),#fff 88%);pointer-events:none}
-#pane-docs .fmtpane figure::before{content:"点开看原尺寸";position:absolute;right:12px;bottom:12px;z-index:2;padding:5px 10px;border-radius:999px;background:rgba(255,255,255,.94);border:1px solid #D6E2DE;font-family:var(--sans);font-size:11px;line-height:1.4;color:#4A6B65;box-shadow:0 4px 14px rgba(20,22,26,.09);pointer-events:none;opacity:0;transition:opacity .2s}
+#pane-docs .fmtpane figure::before{content:"点开看原尺寸";position:absolute;right:12px;bottom:12px;z-index:2;padding:5px 10px;border-radius:999px;background:rgba(255,255,255,.74);border:1px solid #D6E2DE;font-family:var(--sans);font-size:11px;line-height:1.4;color:#4A6B65;box-shadow:0 4px 14px rgba(20,22,26,.09);pointer-events:none;opacity:0;transition:opacity .2s}
 #pane-docs .fmtpane figure:hover::before{opacity:1}
 .fmtpane .cap-in{position:absolute;left:0;right:0;bottom:0;padding:14px 16px 12px;font-size:11.5px;line-height:1.6;color:#4C5158;background:linear-gradient(180deg,rgba(255,255,255,0),#fff 42%);border-top:1px solid rgba(225,226,221,.6)}
 .fmtlist{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
