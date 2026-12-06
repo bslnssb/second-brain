@@ -1987,10 +1987,10 @@ html.js .rev.in{opacity:1;transform:none}
   function open(pane){
     var src = pane.getAttribute('data-video');
     if (!src) return;
-    var fig = pane.closest('.xrp');
-    var t = fig ? fig.querySelector('figcaption b') : null;
-    var s = fig ? fig.querySelector('figcaption span') : null;
-    var num = fig ? fig.querySelector('figcaption em') : null;
+    var fig = pane.closest('.xrp') || pane.closest('.xb');
+    var t = fig ? fig.querySelector('figcaption b, .xb-txt b') : null;
+    var s = fig ? fig.querySelector('figcaption span, .xb-txt span') : null;
+    var num = fig ? fig.querySelector('figcaption em, .xb-txt em') : null;
     cap.innerHTML = (num ? '<em style="font-style:normal;font-family:var(--mono);font-size:10px;color:#9AA0A8;letter-spacing:.1em">' + num.textContent + '</em>' : '') +
       '<b>' + (t ? t.textContent : '') + '</b><span>' + (s ? s.textContent : '') + '</span>';
     last = pane;
@@ -2008,7 +2008,7 @@ html.js .rev.in{opacity:1;transform:none}
     document.documentElement.style.overflow = '';
     if (last) { last.focus({ preventScroll: true }); last = null; }
   }
-  [].forEach.call(document.querySelectorAll('.xrp .pane'), function(pane){
+  [].forEach.call(document.querySelectorAll('.xrp .pane, .xb .pane'), function(pane){
     pane.addEventListener('click', function(){ open(pane); });
     pane.addEventListener('keydown', function(e){
       if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); open(pane); }
