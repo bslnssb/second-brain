@@ -106,7 +106,7 @@ a.btn-primary{background:var(--ink);color:#fff;font-weight:500;box-shadow:0 10px
 .hero2 .wrap{position:relative;z-index:1}
 #showcase{margin-top:0;padding-top:96px}
 #showcase .hh-center{max-width:1100px}
-#showcase h1{font-family:var(--sans);font-weight:800;font-size:clamp(29px,4.55vw,66px);line-height:1.1;letter-spacing:-.035em;margin:0;color:#0C0D10;white-space:normal}
+#showcase h1{font-family:var(--sans);font-weight:800;font-size:clamp(28px,4.2vw,56px);line-height:1.12;letter-spacing:-.03em;margin:0;color:#0C0D10;white-space:normal;text-wrap:balance}
 #showcase h1 .ln{display:block;white-space:nowrap}
 #showcase h1 .ln.blue{color:#0D44E8}
 @media (max-width:700px){#showcase h1 .ln{white-space:normal}}
@@ -121,6 +121,7 @@ a.btn-primary{background:var(--ink);color:#fff;font-weight:500;box-shadow:0 10px
 .cs-btn.cs-ghost:hover{background:#FAFBFC;border-color:#D3D7DE}
 .cs-btn svg{width:11px;height:11px;fill:currentColor;margin-left:1px}
 .cs-note{margin-top:18px;font-size:12.5px;color:#8B909A;letter-spacing:.02em}
+.cs-extra{color:#8B909A;margin-left:.2em}
 @media (max-width:520px){.cs-extra{display:none}}
 .annot .ac,.annot .acon{display:none}
 #showcase .annot{aspect-ratio:auto;margin:32px 0 0}
@@ -1358,7 +1359,7 @@ html.js .rev.in{opacity:1;transform:none}
 @media (max-height:900px){
   .hero.hero2{padding-top:34px!important;padding-bottom:22px!important}
   .cs-badge{font-size:12px;padding:8px 13px 8px 11px}
-  .hh-center h1{margin-top:6px;margin-bottom:12px;font-size:clamp(30px,3vw,46px);line-height:1.14}
+  #showcase h1{font-size:clamp(28px,3.3vw,44px);line-height:1.14;margin-bottom:10px}
   .hh-center .lead{margin-bottom:16px;font-size:15px;line-height:1.8}
   .cs-btns{margin-top:20px}
   .cs-note{margin-top:12px;font-size:12px}
@@ -1369,7 +1370,7 @@ html.js .rev.in{opacity:1;transform:none}
 }
 @media (max-height:800px){
   .hero.hero2{padding-top:22px!important;padding-bottom:16px!important}
-  .hh-center h1{font-size:clamp(27px,2.5vw,40px);line-height:1.12;margin-bottom:10px}
+  #showcase h1{font-size:clamp(26px,2.9vw,38px);line-height:1.13;margin-bottom:8px}
   .hh-center .lead{margin-bottom:13px;font-size:14px}
   .cs-btns{margin-top:16px}
   .cs-btn{height:42px;padding:0 20px;font-size:14px;border-radius:12px}
@@ -1378,10 +1379,18 @@ html.js .rev.in{opacity:1;transform:none}
   .duocopy{display:none}
 }
 @media (max-height:700px){
-  .cs-badge{display:none}
-  .hh-center h1{font-size:clamp(24px,2.2vw,34px)}
+  .cs-badge{display:inline-flex;font-size:11px;padding:6px 10px 6px 8px;gap:6px}
+  #showcase h1{font-size:clamp(24px,2.6vw,34px)}
   .hero2 .dpl{display:none}
   .cs-note{display:none}
+}
+@media (max-width:600px){
+  #showcase h1{font-size:clamp(23px,6.2vw,27px);line-height:1.34;letter-spacing:-.02em}
+  #showcase h1 .ln{white-space:normal}
+  .hero.hero2{padding-top:26px!important}
+  .hh-center .lead{font-size:14.5px;line-height:1.75;margin-bottom:14px}
+  .cs-btns{gap:10px}
+  .cs-btn{height:44px;padding:0 18px;font-size:14.5px}
 }
 </style>
 <script>document.documentElement.classList.add('js');</script>
