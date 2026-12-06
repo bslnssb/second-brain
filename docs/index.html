@@ -704,6 +704,9 @@ html.js .rev.in{opacity:1;transform:none}
 /* ---------- 响应式 ---------- */
 @media (max-width:1260px){.hb{display:none}}
 @media (max-width:1260px){.hv .q{position:relative;right:auto;top:auto;width:100%;max-width:470px;margin:16px auto 0}}
+.xbclip{overflow:hidden;margin-left:calc(-1 * (50vw - 50%));margin-right:calc(-1 * (50vw - 50%))}
+.xbrail{padding-left:max(0px,calc((100% - 1360px)/2));padding-right:max(0px,calc((100% - 1360px)/2))}
+@media (min-width:1240px){.xbctrls{margin-right:0}}
 @media (max-width:1080px){.srch-body{grid-template-columns:1fr;max-width:620px}.tcards{display:grid;grid-template-columns:1fr 1fr}.xgrid{grid-template-columns:1fr}}
 @media (max-width:1080px){
   .xrow{grid-template-columns:1fr;gap:24px;padding:20px 20px 22px}
@@ -1311,10 +1314,10 @@ html.js .rev.in{opacity:1;transform:none}
   box-shadow:0 10px 24px -14px rgba(13,68,232,.75);transition:transform .18s ease,box-shadow .18s ease}
 .xbmore:hover{transform:translateY(-2px);box-shadow:0 16px 30px -14px rgba(13,68,232,.85)}
 .xbmore svg{width:15px;height:15px}
-.xbrail{display:flex;gap:20px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-behavior:smooth;
-  padding:4px 2px 12px;scrollbar-width:none;-ms-overflow-style:none}
+.xbrail{display:flex;gap:18px;overflow-x:auto;scroll-snap-type:x mandatory;scroll-behavior:smooth;
+  padding:4px max(0px,calc((100% - 1360px)/2)) 12px;scrollbar-width:none;-ms-overflow-style:none}
 .xbrail::-webkit-scrollbar{display:none}
-.xb{flex:0 0 296px;scroll-snap-align:start;position:relative;display:flex;flex-direction:column;margin:0;
+.xb{flex:0 0 256px;scroll-snap-align:start;position:relative;display:flex;flex-direction:column;margin:0;
   border-radius:16px;overflow:hidden;background:#fff;border:1px solid #E9EDF4;
   box-shadow:0 2px 4px rgba(16,24,40,.04),0 18px 36px -28px rgba(16,24,40,.35);
   transition:transform .22s ease,box-shadow .22s ease}
@@ -1325,7 +1328,7 @@ html.js .rev.in{opacity:1;transform:none}
 .xb-txt span{font-size:12px;line-height:1.5;color:#79818F;padding-left:25px}
 .xb-shot{flex:1;display:flex;background:#F3F6FB}
 .xb-shot .pane{width:100%;border-radius:0;border:0;box-shadow:none;background:transparent;overflow:hidden}
-.xb-shot img{display:block;width:100%;height:222px;object-fit:cover;object-position:left top;-webkit-mask-image:linear-gradient(90deg,#000 86%,rgba(0,0,0,.28) 100%);mask-image:linear-gradient(90deg,#000 86%,rgba(0,0,0,.28) 100%)}
+.xb-shot img{display:block;width:100%;height:192px;object-fit:cover;object-position:left top;-webkit-mask-image:linear-gradient(90deg,#000 86%,rgba(0,0,0,.28) 100%);mask-image:linear-gradient(90deg,#000 86%,rgba(0,0,0,.28) 100%)}
 .xb .pane .playbtn{opacity:0;transform:translate(-50%,-50%) scale(.92);transition:opacity .2s ease,transform .2s ease}
 .xb:hover .playbtn,.xb .pane:focus-visible .playbtn{opacity:1;transform:translate(-50%,-50%) scale(1)}
 @media (hover:none){.xb .pane .playbtn{opacity:1;transform:translate(-50%,-50%) scale(1)}}
@@ -1336,14 +1339,14 @@ html.js .rev.in{opacity:1;transform:none}
 .xbctrls button:hover{background:#0D44E8;border-color:#0D44E8;color:#fff}
 .xbctrls button:disabled{opacity:.35;cursor:default;background:#fff;color:#39424F;border-color:#E4E9F2}
 @media (max-width:1080px){
-  .xb{flex-basis:280px}
+  .xb{flex-basis:256px}
   .xbhead{gap:24px}
   .xbmore{height:40px;padding:0 16px;font-size:13.5px}
 }
 @media (max-width:720px){
   .xbhead{flex-direction:column;align-items:flex-start;gap:16px}
-  .xb{flex-basis:78vw}
-  .xb-shot img{height:200px}
+  .xb{flex-basis:76vw}
+  .xb-shot img{height:180px}
 }
 
 @media (max-width:480px){
@@ -1595,6 +1598,7 @@ html.js .rev.in{opacity:1;transform:none}
     </div>
 
     <div class="rev">
+      <div class="xbclip">
       <div class="xbrail" id="xbrail">
         <figure class="xb xb-a" data-k="shot">
           <div class="xb-txt"><b><svg viewBox="0 0 24 24"><rect x="3" y="4.5" width="18" height="15" rx="2.4"/><path d="M8 12h8M12 8v8"/></svg>屏幕截图</b><span>框一块屏，直接粘进聊天框</span></div>
@@ -1641,6 +1645,7 @@ html.js .rev.in{opacity:1;transform:none}
             </div>
           </div>
         </figure>
+      </div>
       </div>
       <div class="xbctrls">
         <button id="xbL" aria-label="上一张">‹</button>
@@ -2305,8 +2310,12 @@ html.js .rev.in{opacity:1;transform:none}
 (function(){
   var rail=document.getElementById('xbrail'); if(!rail) return;
   var L=document.getElementById('xbL'), R=document.getElementById('xbR');
-  function step(){ var c=rail.querySelector('.xb'); return c?c.getBoundingClientRect().width+20:316; }
+  function step(){ var c=rail.querySelector('.xb'); return c?c.getBoundingClientRect().width+18:282; }
+  function canScroll(){ return rail.scrollWidth - rail.clientWidth > 4; }
   function sync(){
+    var K=canScroll();
+    L.style.display=R.style.display=K?'':'none';
+    if(!K) return;
     var max=rail.scrollWidth-rail.clientWidth-1;
     L.disabled = rail.scrollLeft<=1;
     R.disabled = rail.scrollLeft>=max;
