@@ -34,6 +34,8 @@ describe('TitleBar · 品牌胶囊按钮与版本/更新菜单', () => {
     )
     const btn = container.querySelector('button[data-act="brand"]') as HTMLButtonElement
     expect(btn).toBeTruthy()
+    // 第 473 项：弹窗打开时标题栏要跟着暗，CSS 用这个类挂遮罩
+    expect((container.firstElementChild as HTMLElement).className).toContain('sb-titlebar')
     expect(screen.getByText('Memex')).toBeTruthy()
     // 第 281 项：副标题改走 i18n，别再按中文原文断言（切到印地语就该变）
     expect(screen.getByText(t('titlebar_sub'))).toBeTruthy()

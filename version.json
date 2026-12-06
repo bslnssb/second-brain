@@ -1,16 +1,16 @@
 {
-  "version": "v0.9.78",
+  "version": "v0.9.79",
   "published": "2026-12-06",
   "page": "https://github.com/bslnssb/second-brain/releases",
-  "notes": "v0.9.78：网搜模式输入框已空时，按退格或 Delete 会退出当前引擎、回到本地搜索；补上此前空输入不触发 input 事件、状态卡住的问题。",
+  "notes": "v0.9.79：打开 AI 接入等弹窗时，自绘标题栏也同步压暗，遮罩不再从标题栏下沿突然断开；标题栏仍可拖动，窗口按钮仍可点。",
   "manual_page": "",
   "assets": [
     {
-      "name": "Memex-v0.9.78-portable.zip",
-      "url": "https://github.com/bslnssb/second-brain/releases/download/v0.9.78/Memex-v0.9.78-portable.zip",
-      "size": 106349040,
-      "sha256": "c729a9be412c6523eb0859cddade4bf9adc6ceb560dddc09e480490d4ffb8c39",
-      "sig": "654a7d4a7c85ddcfb2b90a5cdf88027f23894d9457bf91f4a073102acdc91794d6d2ce1562de6f63ba71bb0c1741dcce1c72d433efc39a518fb889f8e39d9506"
+      "name": "Memex-v0.9.79-portable.zip",
+      "url": "https://github.com/bslnssb/second-brain/releases/download/v0.9.79/Memex-v0.9.79-portable.zip",
+      "size": 106347852,
+      "sha256": "d2428db588d26785744b0f9ad4c909f6a2d46df1a73796eababc30b0edbd1803",
+      "sig": "0878557eaaa2a31a3766e6992a17cb26166b7011edca88f275cc38de98b91b8eb8498000bf892301d35e90d15d3698ec3af38f0f0021ee4751e5e5813a57dc0d"
     }
   ]
 }

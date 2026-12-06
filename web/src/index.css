@@ -83,6 +83,23 @@ body {
   backdrop-filter: blur(6px);
 }
 
+/* 第 473 项：弹窗只从标题栏下方开始铺遮罩（第 189 项为了让窗口按钮可点），
+   结果标题栏亮着、下面全暗，看着像没盖住。这里给标题栏补一层同色遮罩：
+   视觉上和下面的 bg-black/40 连成一片，但 pointer-events:none，窗口按钮仍可点。 */
+.sb-titlebar::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  background: rgb(0 0 0 / 0.4);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.12s ease;
+}
+body:has([role='dialog'][aria-modal='true']) .sb-titlebar::after {
+  opacity: 1;
+}
+
 /* 正文命中：同一色系的淡底，不做荧光黄——满屏高亮会把「是哪份文件」盖掉 */
 mark.hl {
   background: rgb(var(--sb-accent) / 0.14);

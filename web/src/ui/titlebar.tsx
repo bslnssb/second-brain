@@ -352,7 +352,7 @@ export function TitleBar({
         if ((e.target as HTMLElement).closest('[data-nodrag]')) return
         cmd('max')
       }}
-      className="relative flex h-[36px] shrink-0 select-none items-center border-b border-line bg-bg pl-3"
+      className="sb-titlebar relative flex h-[36px] shrink-0 select-none items-center border-b border-line bg-bg pl-3"
     >
       {/* 第 375 项：窗口顶边那 6px 是缩放热区。它落在客户区里 → 按下去先被 WebView2
           接走，系统缩放循环轮不到（用户描述：标题栏最上面拖不动、拉不了高度）。
