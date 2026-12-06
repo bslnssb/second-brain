@@ -1305,38 +1305,45 @@ html.js .rev.in{opacity:1;transform:none}
 .fchip svg{width:34px;height:34px;display:block}
 @media (max-width:760px){.fchip{width:58px;height:58px}.fchip svg{width:26px;height:26px}.fmtwall{gap:11px}}/* 04 四件事：模块色卡 */
 .xbgrid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;width:100%;margin:6px auto 0}
-.xb{position:relative;display:flex;flex-direction:column;margin:0;border-radius:18px;padding:30px 30px 0;overflow:hidden;min-height:344px;border:1px solid rgba(255,255,255,.75);transition:transform .25s ease,box-shadow .25s ease}
+.xb{position:relative;display:flex;flex-direction:column;margin:0;border-radius:18px;padding:30px 30px 0;overflow:hidden;min-height:368px;border:1px solid rgba(255,255,255,.75);transition:transform .25s ease,box-shadow .25s ease}
 .xb:hover{transform:translateY(-3px);box-shadow:0 36px 60px -42px rgba(10,40,120,.5)}
 .xb-a{grid-column:span 2;background:linear-gradient(158deg,#E7EFFE 0%,#CBDCFB 100%)}
 .xb-b{background:linear-gradient(158deg,#FBF4E7 0%,#F1E2C6 100%)}
 .xb-c{background:linear-gradient(158deg,#F0EDFC 0%,#DAD3F5 100%)}
-.xb-d{grid-column:span 2;background:linear-gradient(155deg,#2A5BF0 0%,#0A34B8 100%);border-color:rgba(255,255,255,.18)}
+.xb-d{grid-column:span 2;background:linear-gradient(158deg,#FFFFFF 0%,#F3F7FE 100%);border-color:#E6EBF5}
+.xb-e{grid-column:span 3;display:grid;grid-template-columns:minmax(0,296px) minmax(0,1fr);column-gap:34px;align-items:center;padding:20px 0 20px 34px;min-height:300px;background:linear-gradient(155deg,#2A5BF0 0%,#0A34B8 100%);border-color:rgba(255,255,255,.18)}
+.xb-e .xb-shot{margin:0;padding-top:0;max-height:none;border-radius:12px 0 0 12px;overflow:hidden;box-shadow:0 20px 44px -28px rgba(4,16,52,.8)}
 .xb-txt{display:flex;flex-direction:column;gap:7px}
 .xb em{font-style:normal;font-family:var(--mono);font-size:10.5px;letter-spacing:.18em;color:rgba(10,52,184,.6)}
 .xb b{font-size:19px;font-weight:700;color:#142320;letter-spacing:.01em;line-height:1.35}
 .xb-txt span{font-size:13.5px;line-height:1.7;color:#4C5C58}
-.xb-d em{color:rgba(255,255,255,.62)}
-.xb-d b{color:#fff}
-.xb-d .xb-txt span{color:rgba(255,255,255,.82)}
-.xb-shot{margin:auto -30px 0;padding-top:24px;max-height:216px;overflow:hidden}
+.xb-e em{color:rgba(255,255,255,.62)}
+.xb-e b{color:#fff}
+.xb-e .xb-txt span{color:rgba(255,255,255,.82)}
+.xb-shot{margin:auto -30px 0;padding-top:22px;overflow:hidden}
 
 .xb-shot .pane{border-radius:0;overflow:hidden;border:0;box-shadow:none;background:transparent}
 
-.xb-shot img{display:block;width:100%;height:auto}
+.xb-e .xb-shot img{-webkit-mask-image:none!important;mask-image:none!important}
+.xb-shot img{display:block;width:100%;height:auto;-webkit-mask-image:linear-gradient(90deg,#000 86%,rgba(0,0,0,.45) 100%);mask-image:linear-gradient(90deg,#000 86%,rgba(0,0,0,.45) 100%)}
 .xb .pane .playbtn{opacity:0;transform:translate(-50%,-50%) scale(.92);transition:opacity .2s ease,transform .2s ease}
 .xb:hover .playbtn,.xb .pane:focus-visible .playbtn{opacity:1;transform:translate(-50%,-50%) scale(1)}
 @media (hover:none){.xb .pane .playbtn{opacity:1;transform:translate(-50%,-50%) scale(1)}}
 @media (max-width:1080px){
   .xbgrid{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .xb-a,.xb-d{grid-column:span 2}
+  .xb-a,.xb-d,.xb-e{grid-column:span 2}
   .xb-shot,.xb-b .xb-shot,.xb-c .xb-shot{max-height:200px}
   .xb-a .xb-shot,.xb-d .xb-shot{max-height:262px}
+  .xb-e{display:flex;flex-direction:column;padding:26px 26px 0;min-height:0}
+  .xb-e .xb-shot{margin:auto -26px 0;max-height:240px;border-radius:0;padding-top:22px}
 }
 @media (max-width:720px){
   .xbgrid{grid-template-columns:minmax(0,1fr);width:calc(100vw - 36px)}
-  .xb-a,.xb-d{grid-column:span 1}
+  .xb-a,.xb-d,.xb-e{grid-column:span 1}
   .xb{padding:24px 24px 0;min-height:300px}
   .xb-shot{margin:auto -24px 0;max-height:190px}
+  .xb-e{padding:24px 24px 0}
+  .xb-e .xb-shot{margin:auto -24px 0;max-height:190px}
 }
 @media (max-width:480px){
   .xh h2{font-size:21px;line-height:1.42}
@@ -1579,40 +1586,48 @@ html.js .rev.in{opacity:1;transform:none}
   <div class="wrap">
     <div class="sec-head"><span class="idx">04</span><span class="rule"></span><span class="lbl">ALSO / HANDY</span></div>
     <div class="xh rev">
-      <h2>除了搜文件，还有四件顺手的事</h2>
-      <p>都在这个快搜窗里：右上角三颗键，管着四件事。用不上就不管，用起来少开四个软件。</p>
+      <h2>除了搜文件，还有五件顺手的事</h2>
+      <p>都在这个快搜窗里：右上角三颗键，管着五件事。用不上就不管，用起来少开五个软件。</p>
     </div>
 
     <div class="xbgrid rev">
-      <figure class="xb xb-a" data-k="ocr">
+      <figure class="xb xb-a" data-k="shot">
+        <div class="xb-txt"><b>屏幕截图</b><span>框一块屏，直接粘进聊天框</span></div>
+        <div class="xb-shot">
+          <div class="pane" data-video="assets/zh/cap-shot.mp4?v=1" role="button" tabindex="0" aria-label="播放">
+            <img class="paneImg" src="assets/zh/cap-shot-c.png?v=3" width="900" height="260" alt="屏幕截图：在合同上框一段，松手就进了剪贴板，切到微信按 Ctrl+V 直接发出去" loading="lazy">
+            <span class="playbtn mid"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 6.4v11.2L18.6 12z"/></svg></span>
+          </div>
+        </div>
+      </figure>      <figure class="xb xb-b" data-k="ocr">
         <div class="xb-txt"><b>截图识字</b><span>框一块屏幕，字当场认出来</span></div>
         <div class="xb-shot">
-          <div class="pane" data-video="assets/zh/ext-ocr.mp4?v=2" role="button" tabindex="0" aria-label="播放">
-            <img class="paneImg" src="assets/zh/ext-ocr-c.png?v=1" width="960" height="600" alt="截图识字：在快搜窗点相机键，卡片当场列出「差异情况」「押金结算」两行文字，下面同步搜到相关文件与原句" loading="lazy">
+          <div class="pane" data-video="assets/zh/cap-ocr.mp4?v=1" role="button" tabindex="0" aria-label="播放">
+            <img class="paneImg" src="assets/zh/cap-ocr-c.png?v=3" width="800" height="474" alt="截图识字：在通知上框住一段，快搜窗里立刻列出同样的两行文字，可一键复制" loading="lazy">
             <span class="playbtn mid"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 6.4v11.2L18.6 12z"/></svg></span>
           </div>
         </div>
-      </figure>      <figure class="xb xb-b" data-k="ocrtr">
+      </figure>      <figure class="xb xb-c" data-k="ocrtr">
         <div class="xb-txt"><b>截图翻译</b><span>框到外文，译文并排出来</span></div>
         <div class="xb-shot">
-          <div class="pane" data-video="assets/zh/ext-ocrtr.mp4?v=5" role="button" tabindex="0" aria-label="播放">
-            <img class="paneImg" src="assets/zh/ext-ocrtr-c.png?v=1" width="960" height="600" alt="截图翻译：长按相机键浮出「截图翻译」，卡片里先给原文，点「翻译」就换成中文" loading="lazy">
+          <div class="pane" data-video="assets/zh/cap-tr.mp4?v=1" role="button" tabindex="0" aria-label="播放">
+            <img class="paneImg" src="assets/zh/cap-tr-c.png?v=3" width="800" height="474" alt="截图翻译：在英文合同上框住一段，右边按段给出中文译文" loading="lazy">
             <span class="playbtn mid"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 6.4v11.2L18.6 12z"/></svg></span>
           </div>
         </div>
-      </figure>      <figure class="xb xb-c" data-k="clip">
+      </figure>      <figure class="xb xb-d" data-k="clip">
         <div class="xb-txt"><b>剪贴板历史</b><span>复制过的东西回头就能找</span></div>
         <div class="xb-shot">
           <div class="pane" data-video="assets/zh/ext-clip2.mp4?v=2" role="button" tabindex="0" aria-label="播放">
-            <img class="paneImg" src="assets/zh/ext-clip-c.png?v=1" width="960" height="600" alt="剪贴板历史：图片、文字、复制走的文件按时间排在一处，顶部有五个筛选" loading="lazy">
+            <img class="paneImg" src="assets/zh/cap-clip-c.png?v=2" width="1200" height="344" alt="剪贴板历史：图片、文字、复制走的文件按时间排在一处，顶部有五个筛选" loading="lazy">
             <span class="playbtn mid"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 6.4v11.2L18.6 12z"/></svg></span>
           </div>
         </div>
-      </figure>      <figure class="xb xb-d" data-k="agg">
+      </figure>      <figure class="xb xb-e" data-k="agg">
         <div class="xb-txt"><b>聚合翻译</b><span>一段话，几家引擎一起翻</span></div>
         <div class="xb-shot">
           <div class="pane" data-video="assets/zh/ext-agg.mp4?v=5" role="button" tabindex="0" aria-label="播放">
-            <img class="paneImg" src="assets/zh/ext-agg-c.png?v=1" width="960" height="600" alt="聚合翻译：把一句英文打进搜索框，两家引擎同时给出中文，各自带一个一键复制" loading="lazy">
+            <img class="paneImg" src="assets/zh/cap-agg-c.png?v=3" width="1200" height="389" alt="聚合翻译：把一句英文打进搜索框，两家引擎同时给出中文，各自带一个一键复制" loading="lazy">
             <span class="playbtn mid"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 6.4v11.2L18.6 12z"/></svg></span>
           </div>
         </div>
@@ -1675,7 +1690,7 @@ html.js .rev.in{opacity:1;transform:none}
         <div class="fl">
           <div class="h">PRODUCT</div>
           <a href="quick.html">快搜窗</a>
-          <a href="index.html#extras">顺手四件</a>
+          <a href="index.html#extras">顺手五件</a>
           <a href="pricing.html">定价与商用授权</a>
           <a href="benchmark.html">性能基准</a>
           <a href="roadmap.html">公开路线图</a>
