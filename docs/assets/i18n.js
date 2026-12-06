@@ -157,6 +157,31 @@
   var snaps = null;
   var cur = 'zh';
 
+  /* 兜底：页面内联脚本没提供 MXSRC 时，直接按稳定选择器换首屏两窗的素材 */
+  var MEDIA = [
+    { vid: '#quickVid', img: '#quickPane .paneImg',
+      z: 'assets/zh/quick.mp4', e: 'assets/en/quick.mp4', zi: 'assets/zh/quick.png', ei: 'assets/en/quick.png' },
+    { vid: '#detailVid', img: '#detailPane .paneImg',
+      z: 'assets/zh/detail.mp4', e: 'assets/en/detail.mp4', zi: 'assets/zh/detail.png', ei: 'assets/en/detail.png' }
+  ];
+  function swapMedia(isEn) {
+    MEDIA.forEach(function (m) {
+      var v = document.querySelector(m.vid), i = document.querySelector(m.img);
+      if (v) {
+        var curv = v.getAttribute('src') || '';
+        var target = isEn ? m.e : m.z;
+        if (curv.split('?')[0] !== target) { try { v.pause(); } catch (e) {} v.setAttribute('src', target); try { v.load(); } catch (e) {} }
+      }
+      if (i) {
+        var curi = (i.getAttribute('src') || '').split('?')[0];
+        var ti = isEn ? m.ei : m.zi;
+        if (curi !== ti) i.setAttribute('src', ti);
+      }
+    });
+    if (isEn) { [].forEach.call(document.querySelectorAll('#quickPane,#detailPane'), function (p) { p.classList.remove('playing'); }); }
+  }
+  window.MXSWAP = swapMedia;
+
   function walk(n, out) {
     if (n.nodeType === 3) {
       var t = norm(n.nodeValue);
@@ -215,6 +240,7 @@
     if (sh) sh.textContent = SHORT[lang];
     /* 演示素材：只有英文有对应版本，其他语言沿用中文素材 */
     if (window.MXSRC) { try { window.MXSRC(lang === 'en' ? 'en' : 'zh'); } catch (e) {} }
+    else { try { swapMedia(lang === 'en'); } catch (e) {} }
     [].forEach.call(document.querySelectorAll('[data-lang]'), function (b) {
       b.classList.toggle('on', b.getAttribute('data-lang') === lang);
     });
