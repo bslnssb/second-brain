@@ -78,7 +78,7 @@ footer{border-top:1px solid var(--line-soft);padding:26px 0 40px}
     <h1>更新日志</h1>
     <p>每个版本改了什么、修了什么，按时间倒序。只写用户能感知的变化，不列内部重构。</p>
     <div class="ver">
-      <span class="chip"><b>当前 v0.9.77</b></span>
+      <span class="chip"><b>当前 v0.9.78</b></span>
       <span class="chip">2026-12</span>
       <span class="chip">Windows 10 / 11 · 64 位</span>
     </div>
@@ -86,9 +86,19 @@ footer{border-top:1px solid var(--line-soft);padding:26px 0 40px}
 
   <div class="list">
     <section class="rel">
+      <div class="no">v0.9.78<span>2026-12-06</span></div>
+      <div>
+        <h2>空输入时按删除键退出网搜 <span class="tag">LATEST</span></h2>
+        <ul>
+          <li>网搜模式下输入框已经为空时，按 <b>退格</b> 或 <b>Delete</b> 会退出当前引擎、隐藏引擎标签，回到普通本地搜索；此前空输入不触发输入事件，状态会卡在「在 Google 中搜索」。</li>
+          <li>有文字时行为不变：正常删字，删到空再按一次才退出，不会误吞用户的退格编辑。</li>
+        </ul>
+      </div>
+    </section>
+    <section class="rel">
       <div class="no">v0.9.77<span>2026-12-05</span></div>
       <div>
-        <h2>维基百科联想不再只剩一行 <span class="tag">LATEST</span></h2>
+        <h2>维基百科联想不再只剩一行</h2>
         <ul>
           <li>修复 <b>Wikipedia 网搜联想</b>偶尔只显示「原词」一行：一次超时会把空结果缓存 120 秒，现在空结果不再进缓存，下一次输入会重新请求。</li>
           <li>维基接口超时从 2.2 秒放宽到 5 秒，海外站点首次 TLS 握手慢时不再直接放弃。</li>

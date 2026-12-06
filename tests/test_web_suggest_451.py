@@ -132,6 +132,12 @@ class SuggestTest(unittest.TestCase):
         brain.web_suggest('wiki', '早上好')
         self.assertGreaterEqual(seen['timeout'], 4.5)
 
+    def test_delete_exits_web_mode_when_input_is_empty(self):
+        # 第 472 项：引擎模式里输入框已空时，删除/退格键要退出网搜状态。
+        src = open(os.path.join(ROOT, 'brain.py'), encoding='utf-8').read()
+        self.assertIn("(k==='Backspace'||k==='Delete') && WEB_MODE && !Q.value", src)
+        self.assertIn('leaveWeb();\n    schedule();', src)
+
     def test_limit_caps_items(self):
         brain._web_sug_fetch = lambda p, q: ['x%d' % i for i in range(30)]
         r = brain.web_suggest('g', 'many', 9)

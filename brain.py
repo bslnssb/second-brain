@@ -126,7 +126,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.77'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.78'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
@@ -25126,6 +25126,15 @@ Q.addEventListener('keydown',function(e){
     }catch(err){}
     e.preventDefault();
     cutSelection();
+  }
+
+  else if((k==='Backspace'||k==='Delete') && WEB_MODE && !Q.value){
+    /* 第 472 项：在引擎模式里（比如输入 g 空格后输入框已空）再按删除键，
+       应当退出网搜状态、回到本地搜索；空输入不会再触发 input 事件。 */
+    e.preventDefault();
+    leaveWeb();
+    schedule();
+    return;
   }
 
   else if(k==='Delete'){

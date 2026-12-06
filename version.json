@@ -1,16 +1,16 @@
 {
-  "version": "v0.9.77",
-  "published": "2026-12-05",
+  "version": "v0.9.78",
+  "published": "2026-12-06",
   "page": "https://github.com/bslnssb/second-brain/releases",
-  "notes": "v0.9.77：修复 Wikipedia 网搜联想在超时后 120 秒内只剩「原词」一行的问题；维基查询超时从 2.2 秒放宽到 5 秒，空结果不再缓存；标题前缀没命中时用全文搜索补候选。",
+  "notes": "v0.9.78：网搜模式输入框已空时，按退格或 Delete 会退出当前引擎、回到本地搜索；补上此前空输入不触发 input 事件、状态卡住的问题。",
   "manual_page": "",
   "assets": [
     {
-      "name": "Memex-v0.9.77-portable.zip",
-      "url": "https://github.com/bslnssb/second-brain/releases/download/v0.9.77/Memex-v0.9.77-portable.zip",
-      "size": 106349535,
-      "sha256": "d1fec44d50d4b9dda9b731297dcac13e15b930330350ddf2f56a7b7321563c46",
-      "sig": "b47b2f4db4c65d5040fd54a55a08ed1865a7f22f524ad3a40fffc3590ddf5aefa2283967fd6755dffabd8e3551cc89f110a693426f3f1a6aa88f595eec4ac40d"
+      "name": "Memex-v0.9.78-portable.zip",
+      "url": "https://github.com/bslnssb/second-brain/releases/download/v0.9.78/Memex-v0.9.78-portable.zip",
+      "size": 106349040,
+      "sha256": "c729a9be412c6523eb0859cddade4bf9adc6ceb560dddc09e480490d4ffb8c39",
+      "sig": "654a7d4a7c85ddcfb2b90a5cdf88027f23894d9457bf91f4a073102acdc91794d6d2ce1562de6f63ba71bb0c1741dcce1c72d433efc39a518fb889f8e39d9506"
     }
   ]
 }
