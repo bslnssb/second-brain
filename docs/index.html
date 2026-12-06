@@ -1351,7 +1351,37 @@ html.js .rev.in{opacity:1;transform:none}
 
 @media (max-width:480px){
   .xh h2{font-size:21px;line-height:1.42}
-}</style>
+}
+/* ---------- 矮屏（笔记本 768/864 高）压缩首屏 ---------- */
+@media (max-height:900px){
+  .hero.hero2{padding-top:34px!important;padding-bottom:22px!important}
+  .cs-badge{font-size:12px;padding:8px 13px 8px 11px}
+  .hh-center h1{margin-top:6px;margin-bottom:12px;font-size:clamp(30px,3vw,46px);line-height:1.14}
+  .hh-center .lead{margin-bottom:16px;font-size:15px;line-height:1.8}
+  .cs-btns{margin-top:20px}
+  .cs-note{margin-top:12px;font-size:12px}
+  .hero2 .annot{margin-top:20px!important}
+  .hero2 .annot .paneLbl{margin-bottom:8px}
+  .duocopy{margin-bottom:18px}
+  .duocopy p{font-size:12.5px;line-height:1.7}
+}
+@media (max-height:800px){
+  .hero.hero2{padding-top:22px!important;padding-bottom:16px!important}
+  .hh-center h1{font-size:clamp(27px,2.5vw,40px);line-height:1.12;margin-bottom:10px}
+  .hh-center .lead{margin-bottom:13px;font-size:14px}
+  .cs-btns{margin-top:16px}
+  .cs-btn{height:42px;padding:0 20px;font-size:14px;border-radius:12px}
+  .cs-note{margin-top:10px;font-size:11.5px}
+  .hero2 .annot{margin-top:16px!important}
+  .duocopy{display:none}
+}
+@media (max-height:700px){
+  .cs-badge{display:none}
+  .hh-center h1{font-size:clamp(24px,2.2vw,34px)}
+  .hero2 .dpl{display:none}
+  .cs-note{display:none}
+}
+</style>
 <script>document.documentElement.classList.add('js');</script>
 </head>
 <body>
