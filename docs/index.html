@@ -69,6 +69,17 @@ section[id],main[id]{scroll-margin-top:92px}
 }
 .topbar.float{background:rgba(255,255,255,.86);border-bottom-color:rgba(22,22,24,.085);backdrop-filter:saturate(180%) blur(14px);-webkit-backdrop-filter:saturate(180%) blur(14px)}
 .topbar-in{display:flex;align-items:center;gap:26px;height:72px;width:100%;max-width:1440px;margin:0 auto;padding:0 36px}
+.langpick{position:relative;margin-left:auto;flex:none}
+.lp-btn{display:flex;align-items:center;gap:7px;height:36px;padding:0 12px;border:1px solid #E4E6EB;border-radius:10px;background:#fff;color:#15181D;font-family:var(--sans);font-size:13px;font-weight:500;line-height:1;cursor:pointer;transition:border-color .15s ease,background .15s ease,box-shadow .15s ease}
+.lp-btn:hover{border-color:#CFD4DC;background:#FAFBFC;box-shadow:0 1px 2px rgba(16,24,40,.05)}
+.lp-btn svg{width:13px;height:13px;stroke:#8A9099;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round;transition:transform .18s ease}
+.langpick.open .lp-btn svg{transform:rotate(180deg)}
+.lp-menu{position:absolute;right:0;top:calc(100% + 8px);min-width:196px;background:#fff;border:1px solid #E7E9EE;border-radius:12px;box-shadow:0 12px 32px -10px rgba(16,24,40,.22),0 2px 6px rgba(16,24,40,.06);padding:6px;display:none;z-index:80}
+.langpick.open .lp-menu{display:block}
+.lp-menu button{display:block;width:100%;text-align:left;padding:9px 12px;border-radius:8px;background:none;border:0;font-family:var(--sans);font-size:13.5px;color:#22252B;cursor:pointer;line-height:1.2}
+.lp-menu button:hover{background:#F3F5F9}
+.lp-menu button.on{background:#EFF3FA;color:#0D44E8;font-weight:600}
+@media (max-width:720px){.lp-btn{height:32px;padding:0 10px;font-size:12px}.lp-menu{min-width:172px}}
 .brand{display:flex;align-items:center;gap:11px;flex:none}
 .brand img{width:28px;height:28px;border-radius:50%}
 .brand-txt{display:flex;flex-direction:column;gap:4px;line-height:1}
@@ -95,7 +106,7 @@ a.btn-primary{background:var(--ink);color:#fff;font-weight:500;box-shadow:0 10px
 .btn-outline:hover{border-color:#C9CBC4;background:var(--alt)}
 .btn-teal{background:var(--teal);color:#fff}
 .btn-sm{padding:8px 14px;font-size:11px}
-.topbar .btn-sm{border-radius:11px;padding:9px 19px;margin-left:auto;font-family:var(--sans);font-size:13.5px;font-weight:600;letter-spacing:0}
+.topbar .btn-sm{border-radius:11px;padding:9px 19px;margin-left:10px;font-family:var(--sans);font-size:13.5px;font-weight:600;letter-spacing:0}
 .topbar a.btn-sm.bt-dl{background:#0D44E8;color:#fff;border-color:#0D44E8;font-weight:600;box-shadow:0 2px 6px -1px rgba(4,24,85,.28),0 8px 18px -8px rgba(13,68,232,.55)}
 .topbar a.btn-sm.bt-dl:hover{background:#0A37C9;border-color:#0A37C9;color:#fff;transform:translateY(-1px);box-shadow:0 3px 8px -1px rgba(4,24,85,.3),0 12px 24px -8px rgba(13,68,232,.6)}
 .bt-short{display:none}
@@ -111,6 +122,11 @@ a.btn-primary{background:var(--ink);color:#fff;font-weight:500;box-shadow:0 10px
 #showcase .hh-center{max-width:1100px}
 #showcase h1{font-family:var(--sans);font-weight:800;font-size:clamp(28px,4.2vw,56px);line-height:1.12;letter-spacing:-.03em;margin:0;color:#0C0D10;white-space:normal;text-wrap:balance}
 #showcase h1 .ln{display:block;white-space:nowrap}
+/* 外语行更长：允许折行并略收字号，中文保持两行节奏 */
+html:not([lang="zh-CN"]) #showcase h1 .ln{white-space:normal}
+html[lang="es"] #showcase h1,html[lang="pt-BR"] #showcase h1{font-size:clamp(24px,3.35vw,46px)}
+html[lang="hi"] #showcase h1{font-size:clamp(22px,3.1vw,43px)}
+html[lang="en"] #showcase h1{font-size:clamp(26px,3.9vw,52px)}
 #showcase h1 .ln.blue{color:#0D44E8}
 @media (max-width:700px){#showcase h1 .ln{white-space:normal}}
 .cs-badge{display:inline-flex;align-items:center;gap:8px;background:#0F1014;color:#fff;font-size:12.5px;font-weight:500;line-height:1;padding:9px 15px 9px 13px;border-radius:999px;margin-bottom:30px;letter-spacing:.01em;box-shadow:0 8px 20px -12px rgba(10,12,20,.6)}
@@ -1414,6 +1430,19 @@ html.js .rev.in{opacity:1;transform:none}
       <a href="roadmap.html"><em>05</em>路线图</a>
     </nav>
     
+    <div class="langpick" id="langPick">
+      <button type="button" class="lp-btn" aria-haspopup="listbox" aria-expanded="false">
+        <span data-lang-label>中文（简体）</span>
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+      </button>
+      <div class="lp-menu" role="listbox">
+        <button type="button" data-lang="zh">中文（简体）</button>
+        <button type="button" data-lang="es">Español</button>
+        <button type="button" data-lang="en">English</button>
+        <button type="button" data-lang="hi">हिन्दी</button>
+        <button type="button" data-lang="pt">Português (Brasil)</button>
+      </div>
+    </div>
     <a class="btn btn-primary btn-sm bt-dl" href="download.html"><span class="bt-full">下载 Windows 版</span><span class="bt-short">下载</span></a>
   </div>
 </header>
@@ -1466,7 +1495,6 @@ html.js .rev.in{opacity:1;transform:none}
       </div>
     </div>
     
-    <div class="cap" style="margin-top:30px;justify-content:flex-end"><span class="langsw" id="langSw"><button type="button" data-lang="zh" class="on">中文</button><button type="button" data-lang="en">EN</button></span></div>
   </div>
 </section>
 
@@ -1526,7 +1554,7 @@ html.js .rev.in{opacity:1;transform:none}
               <div class="srcrow"><span class="dot" style="background:#2A5A9E"></span>对账差异说明-2026Q4.docx<em>本期结论</em></div>
               <div class="srcrow"><span class="dot" style="background:#7C828C"></span>付款条款-2026-11.md<em>押金返还</em></div>
             </div>
-            <div class="aiout"><b>拿这 4 段写出来的一段</b><p>押金按合同金额 <mark>12%</mark> 存入双方认可的托管账户，签署后 10 个工作日内到账；对账一致且验收通过后，托管方在 <mark>3 个工作日</mark>内释放。本期差异 <mark>66,300 元</mark>，其中 48,600 元为付款日期跨月导致的时点差，另有两处待杭远财务确认。</p><i>金额、天数、条号都对得上上面 4 个文件</i></div>
+            <div class="aiout"><b>拿这 4 段写出来的一段</b><p data-i18n-html="aiout">押金按合同金额 <mark>12%</mark> 存入双方认可的托管账户，签署后 10 个工作日内到账；对账一致且验收通过后，托管方在 <mark>3 个工作日</mark>内释放。本期差异 <mark>66,300 元</mark>，其中 48,600 元为付款日期跨月导致的时点差，另有两处待杭远财务确认。</p><i>金额、天数、条号都对得上上面 4 个文件</i></div>
           </div>
           <p class="aistep" style="margin-top:auto"><em>✓</em> 有原文 · 能落到具体条款和金额</p>
         </div>
@@ -1708,27 +1736,27 @@ html.js .rev.in{opacity:1;transform:none}
     <div class="faq rev">
       <details>
         <summary><em>01</em>文件会不会被传到网上？<i></i></summary>
-        <p class="fa">不会。<b>索引、搜索、识字都在本机跑</b>，断网也能用；程序里没有上传通道，也不建账号。</p>
+        <p class="fa" data-i18n-html="fa_offline">不会。<b>索引、搜索、识字都在本机跑</b>，断网也能用；程序里没有上传通道，也不建账号。</p>
       </details>
       <details>
         <summary><em>02</em>能搜哪些格式？<i></i></summary>
-        <p class="fa">pdf、docx、xlsx、pptx、epub、rtf、html、md、txt，以及大多数代码文件；<b>扫描件和截图走本机内置的识字</b>，不用另装东西。</p>
+        <p class="fa" data-i18n-html="fa_formats">pdf、docx、xlsx、pptx、epub、rtf、html、md、txt，以及大多数代码文件；<b>扫描件和截图走本机内置的识字</b>，不用另装东西。</p>
       </details>
       <details>
         <summary><em>03</em>只记得半句、还记错一个字呢？<i></i></summary>
-        <p class="fa">多词、乱序、模糊都认，中文名还能打拼音首字母。命中的那句会<b>连着前后文一起给你看</b>，不用点开文件再翻。</p>
+        <p class="fa" data-i18n-html="fa_fuzzy">多词、乱序、模糊都认，中文名还能打拼音首字母。命中的那句会<b>连着前后文一起给你看</b>，不用点开文件再翻。</p>
       </details>
       <details>
         <summary><em>04</em>网盘、局域网、移动硬盘里的算不算？<i></i></summary>
-        <p class="fa">加进索引就算。只索引<b>本机看得见的那一份</b>，云端还没同步下来的文件不会出现在结果里。</p>
+        <p class="fa" data-i18n-html="fa_cloud">加进索引就算。只索引<b>本机看得见的那一份</b>，云端还没同步下来的文件不会出现在结果里。</p>
       </details>
       <details>
         <summary><em>05</em>哪些搜不到？<i></i></summary>
-        <p class="fa">加密压缩包里的、没加进索引的盘、还没下到本地的云文件。这些不在本机，就不会出现在结果里<b>——不会假装搜到了</b>。</p>
+        <p class="fa" data-i18n-html="fa_miss">加密压缩包里的、没加进索引的盘、还没下到本地的云文件。这些不在本机，就不会出现在结果里<b>——不会假装搜到了</b>。</p>
       </details>
       <details>
         <summary><em>06</em>要背快捷键吗？<i></i></summary>
-        <p class="fa">不用。双击 <b>Ctrl</b> 唤出，打几个字，<b>Enter</b> 打开，<b>Ctrl+Enter</b> 直接跳回它所在的文件夹；想直接看原页，双击 <b>Alt</b> 就行。</p>
+        <p class="fa" data-i18n-html="fa_keys">不用。双击 <b>Ctrl</b> 唤出，打几个字，<b>Enter</b> 打开，<b>Ctrl+Enter</b> 直接跳回它所在的文件夹；想直接看原页，双击 <b>Alt</b> 就行。</p>
       </details>
     </div>
   </div>
@@ -2370,6 +2398,7 @@ html.js .rev.in{opacity:1;transform:none}
   setTimeout(sync,300);
 })();
 </script>
+<script src="assets/i18n.js?v=1"></script>
 </body>
 </html>
 
