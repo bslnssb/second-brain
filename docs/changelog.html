@@ -78,7 +78,7 @@ footer{border-top:1px solid var(--line-soft);padding:26px 0 40px}
     <h1>更新日志</h1>
     <p>每个版本改了什么、修了什么，按时间倒序。只写用户能感知的变化，不列内部重构。</p>
     <div class="ver">
-      <span class="chip"><b>当前 v0.9.78</b></span>
+      <span class="chip"><b>当前 v0.9.79</b></span>
       <span class="chip">2026-12</span>
       <span class="chip">Windows 10 / 11 · 64 位</span>
     </div>
@@ -86,9 +86,19 @@ footer{border-top:1px solid var(--line-soft);padding:26px 0 40px}
 
   <div class="list">
     <section class="rel">
+      <div class="no">v0.9.79<span>2026-12-06</span></div>
+      <div>
+        <h2>弹窗时标题栏一起压暗 <span class="tag">LATEST</span></h2>
+        <ul>
+          <li>打开 AI 接入连接详情等弹窗时，自绘标题栏现在和页面一起压暗，不再出现「下面全暗、最上面一条还是白的」。</li>
+          <li>标题栏只做视觉压暗，拖动和窗口按钮仍可用；弹窗内容与关闭逻辑不变。</li>
+        </ul>
+      </div>
+    </section>
+    <section class="rel">
       <div class="no">v0.9.78<span>2026-12-06</span></div>
       <div>
-        <h2>空输入时按删除键退出网搜 <span class="tag">LATEST</span></h2>
+        <h2>空输入时按删除键退出网搜</h2>
         <ul>
           <li>网搜模式下输入框已经为空时，按 <b>退格</b> 或 <b>Delete</b> 会退出当前引擎、隐藏引擎标签，回到普通本地搜索；此前空输入不触发输入事件，状态会卡在「在 Google 中搜索」。</li>
           <li>有文字时行为不变：正常删字，删到空再按一次才退出，不会误吞用户的退格编辑。</li>
