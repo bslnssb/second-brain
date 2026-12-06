@@ -414,6 +414,10 @@ body.imgopen{overflow:hidden}
 .sc3 .playbtn svg{width:52px;height:52px;padding:14px;background:#fff;fill:#14181E;border-radius:50%;box-shadow:0 6px 22px rgba(16,18,22,.26),0 0 0 1px rgba(16,18,22,.06)}
 .more{display:block;width:max-content;margin:36px auto 0;font-size:15px;font-weight:500;color:#0D44E8;text-decoration:none}
 .more:hover{color:#0D44E8}
+.schips{display:flex;flex-wrap:wrap;gap:9px;justify-content:center;align-items:center;width:min(1200px,calc(100vw - 48px));margin:26px auto 0}
+.schips .lbl{font-size:14px;color:#7A8290;margin-right:2px}
+.schip{display:inline-flex;align-items:center;gap:7px;padding:7px 13px;border-radius:999px;background:#F1F4FB;border:1px solid #E3EAFB;font-size:13.5px;color:#4E5560;line-height:1}
+.schip b{font-weight:600;color:#0D44E8;font-size:13px}
 .more span{display:inline-block;transition:transform .2s ease}
 .more:hover span{transform:translateX(4px)}
 @media (max-width:980px){
@@ -1664,6 +1668,16 @@ html.js .rev.in{opacity:1;transform:none}
           </div>
         </figure>
       </div>
+    </div>
+    <div class="schips rev">
+      <span class="lbl">还能这么打：</span>
+      <span class="schip"><b>b</b> 百度</span>
+      <span class="schip"><b>dy</b> 抖音</span>
+      <span class="schip"><b>xhs</b> 小红书</span>
+      <span class="schip"><b>bi</b> B 站</span>
+      <span class="schip"><b>tt</b> TikTok</span>
+      <span class="schip"><b>bing</b> Bing</span>
+      <span class="schip"><b>gh</b> GitHub</span>
     </div>
   </div>
 </section>
