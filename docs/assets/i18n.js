@@ -11,11 +11,11 @@
   "路线图": ["Roadmap", "Hoja de ruta", "रोडमैप", "Roteiro"],
   "下载 Windows 版": ["Download for Windows", "Descargar para Windows", "Windows के लिए डाउनलोड करें", "Baixar para Windows"],
   "下载": ["Download", "Descargar", "डाउनलोड", "Baixar"],
-  "本地全文索引 · 扫描件与图片也能搜": ["Local full-text index · scans and images too", "Índice local de texto completo · también escaneos e imágenes", "लोकल फ़ुल-टेक्स्ट इंडेक्स · स्कैन और तस्वीरें भी", "Índice local de texto completo · digitalizações e imagens também"],
-  "文件名、正文、图片里的字，": ["File names, body text, words inside images,", "Nombres de archivo, texto del documento y palabras dentro de las imágenes,", "फ़ाइल नाम, दस्तावेज़ का पाठ, तस्वीरों के अंदर लिखा शब्द,", "Nomes de arquivo, texto do documento e palavras dentro das imagens,"],
+  "本地全文索引 · 扫描件与图片也能搜": ["Local full-text index · scans and images too", "Índice local · escaneos incluidos", "लोकल फ़ुल-टेक्स्ट इंडेक्स · स्कैन और तस्वीरें भी", "Índice local · digitalizações incluídas"],
+  "文件名、正文、图片里的字，": ["File names, body text, words inside images,", "Nombres de archivo, texto e imágenes,", "फ़ाइल नाम, दस्तावेज़ का पाठ, तस्वीरों के अंदर लिखा शब्द,", "Nomes de arquivo, texto e imagens,"],
   "一个框全搜到。": ["all found in one box.", "todo en una sola caja.", "सब एक ही बॉक्स में।", "tudo em uma única caixa."],
-  "双击 Ctrl 唤出，选中即读原文。": ["Double-tap Ctrl; pick a hit to read the source.", "Doble pulsación de Ctrl; elige un resultado y lee el original.", "Ctrl दो बार दबाएँ; नतीजा चुनकर मूल पाठ पढ़ें।", "Duplo toque em Ctrl; escolha um resultado e leia o original."],
-  "快、准、全程离线。": ["Fast, precise, fully offline.", "Rápido, preciso y sin conexión.", "तेज़, सटीक, ऑफ़लाइन।", "Rápido, preciso e offline."],
+  "双击 Ctrl 唤出，选中即读原文。": ["Double-tap Ctrl, read the original.", "Doble Ctrl, lee el original.", "Ctrl दो बार, मूल पढ़ें।", "Duplo Ctrl, leia o original."],
+  "快、准、全程离线。": ["Fast, precise, offline.", "Rápido, preciso, offline.", "तेज़, सटीक, ऑफ़लाइन।", "Rápido, preciso, offline."],
   "看它怎么用": ["See how it works", "Ver cómo funciona", "देखें कैसे काम करता है", "Veja como funciona"],
   "免费使用 · 不用注册 · 全部离线": ["Free · no sign-up · fully offline", "Gratis · sin registro · todo sin conexión", "मुफ़्त · रजिस्ट्रेशन नहीं · पूरी तरह ऑफ़लाइन", "Grátis · sem cadastro · tudo offline"],
   "简要搜索栏": ["Quick panel", "Barra rápida", "क्विक सर्च बार", "Barra rápida"],
@@ -150,6 +150,7 @@
   /* ---------------- 运行时 ---------------- */
   var ATTRS = ['placeholder', 'title', 'aria-label', 'alt'];
   var NATIVE = { zh: '中文（简体）', en: 'English', es: 'Español', hi: 'हिन्दी', pt: 'Português (Brasil)' };
+  var SHORT = { zh: '中', en: 'EN', es: 'ES', hi: 'हि', pt: 'PT' };
   var HTML_LANG = { zh: 'zh-CN', en: 'en', es: 'es', hi: 'hi', pt: 'pt-BR' };
 
   var norm = function (s) { return String(s == null ? '' : s).replace(/\s+/g, ' ').trim(); };
@@ -210,6 +211,8 @@
     try { localStorage.setItem('mx_lang', lang); } catch (e) {}
     var lab = document.querySelector('[data-lang-label]');
     if (lab) lab.textContent = NATIVE[lang];
+    var sh = document.querySelector('[data-lang-short]');
+    if (sh) sh.textContent = SHORT[lang];
     [].forEach.call(document.querySelectorAll('[data-lang]'), function (b) {
       b.classList.toggle('on', b.getAttribute('data-lang') === lang);
     });
@@ -254,6 +257,8 @@
     else {
       var lab = document.querySelector('[data-lang-label]');
       if (lab) lab.textContent = NATIVE.zh;
+      var sh = document.querySelector('[data-lang-short]');
+      if (sh) sh.textContent = SHORT.zh;
       [].forEach.call(document.querySelectorAll('[data-lang]'), function (b) {
         b.classList.toggle('on', b.getAttribute('data-lang') === 'zh');
       });

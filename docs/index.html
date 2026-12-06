@@ -79,7 +79,9 @@ section[id],main[id]{scroll-margin-top:92px}
 .lp-menu button{display:block;width:100%;text-align:left;padding:9px 12px;border-radius:8px;background:none;border:0;font-family:var(--sans);font-size:13.5px;color:#22252B;cursor:pointer;line-height:1.2}
 .lp-menu button:hover{background:#F3F5F9}
 .lp-menu button.on{background:#EFF3FA;color:#0D44E8;font-weight:600}
-@media (max-width:720px){.lp-btn{height:32px;padding:0 10px;font-size:12px}.lp-menu{min-width:172px}}
+@media (max-width:720px){.lp-btn{height:32px;padding:0 10px;font-size:12px}.lp-menu{min-width:172px}
+.lp-short{display:none}
+@media (max-width:720px){.lp-btn{gap:5px;padding:0 9px;min-width:0}.lp-btn [data-lang-label]{display:none}.lp-short{display:inline;font-size:12px;font-weight:600;letter-spacing:.02em}}
 .brand{display:flex;align-items:center;gap:11px;flex:none}
 .brand img{width:28px;height:28px;border-radius:50%}
 .brand-txt{display:flex;flex-direction:column;gap:4px;line-height:1}
@@ -125,7 +127,7 @@ a.btn-primary{background:var(--ink);color:#fff;font-weight:500;box-shadow:0 10px
 /* 外语行更长：允许折行并略收字号，中文保持两行节奏 */
 html:not([lang="zh-CN"]) #showcase h1 .ln{white-space:normal}
 html[lang="es"] #showcase h1,html[lang="pt-BR"] #showcase h1{font-size:clamp(24px,3.35vw,46px)}
-html[lang="hi"] #showcase h1{font-size:clamp(22px,3.1vw,43px)}
+html[lang="hi"] #showcase h1{font-size:clamp(22px,3.1vw,43px);line-height:1.26}
 html[lang="en"] #showcase h1{font-size:clamp(26px,3.9vw,52px)}
 #showcase h1 .ln.blue{color:#0D44E8}
 @media (max-width:700px){#showcase h1 .ln{white-space:normal}}
@@ -1432,7 +1434,7 @@ html.js .rev.in{opacity:1;transform:none}
     
     <div class="langpick" id="langPick">
       <button type="button" class="lp-btn" aria-haspopup="listbox" aria-expanded="false">
-        <span data-lang-label>中文（简体）</span>
+        <span data-lang-label>中文（简体）</span><span class="lp-short" data-lang-short>中</span>
         <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
       </button>
       <div class="lp-menu" role="listbox">
