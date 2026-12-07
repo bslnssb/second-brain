@@ -8,6 +8,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { t } from '../lib/i18n'
+import { COMMANDS } from '../lib/commands'
 import { AboutSection, Modal, SupportModal, Timeline, ErrorLogPanel, HealthPanel, WhyNotFoundModal, SettingsDrawer } from './panels'
 
 function reply(body: unknown): Response {
@@ -389,6 +390,39 @@ describe('WhyNotFoundModal（第 187 项：从设置搬到弹窗）', () => {
       expect(posts.length).toBeGreaterThan(0)
     })
   })
+
+  it('第 492 项：文件诊断按路径查，并展示文件名/正文结论', async () => {
+    const fn = vi.fn(async (input: RequestInfo | URL) => {
+      const u = String(input)
+      if (u.includes('/api/file_diag')) {
+        return reply({
+          ok: true,
+          mode: 'path',
+          path: 'D:\\docs\\a.pdf',
+          in_index: true,
+          in_scope: true,
+          body_indexed: false,
+          checks: [
+            { id: 'filename', status: 'ok', title: '文件名已进索引', detail: '这个名字可以被搜索命中。', action: '' },
+            { id: 'body', status: 'fail', title: '正文没进', detail: '不在正文索引范围', action: 'add_folder' },
+          ],
+          summary: { level: 'warn', title: '文件名能搜到，正文搜不到', detail: '看下面「正文」这一项的说明。' },
+        })
+      }
+      if (u.includes('/api/diagnose')) return reply(diag)
+      return reply({})
+    })
+    vi.stubGlobal('fetch', fn)
+    render(<WhyNotFoundModal open onClose={() => {}} />)
+    expect(await screen.findByText(t('fdiag_title'))).toBeTruthy()
+    fireEvent.change(screen.getByPlaceholderText(t('fdiag_path_ph')),
+      { target: { value: 'D:\\docs\\a.pdf' } })
+    fireEvent.click(screen.getByText(t('fdiag_check')))
+    expect(await screen.findByText('文件名能搜到，正文搜不到')).toBeTruthy()
+    expect(screen.getByText('文件名已进索引')).toBeTruthy()
+    const call = fn.mock.calls.find(([u]) => String(u).includes('/api/file_diag'))
+    expect(String(call?.[0])).toContain('path=D%3A')
+  })
 })
 
 describe('HealthPanel（环境体检）', () => {
@@ -497,6 +531,9 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
       if (u.includes('/api/preview_diag')) {
         return reply(diag ?? { ok: true, items: [], count: 0, concurrency: 2, active: 0, peak: 0 })
       }
+      if (u.includes('/api/semantic/status')) {
+        return reply({ ok: true, available: true, enabled: true, status: 'ready', files: 10, chunks: 20 })
+      }
       return reply({})
     }))
   }
@@ -510,12 +547,95 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     mockSettingsFetch()
     render(<SettingsDrawer {...drawerProps} />)
     expect(await screen.findByText(t('nav_general'))).toBeTruthy()
-    for (const k of ['nav_appearance', 'nav_hotkey', 'nav_files', 'nav_mini', 'web_search', 'about']) {
+    for (const k of ['nav_appearance', 'nav_hotkey', 'nav_commands', 'nav_files', 'nav_mini', 'web_search', 'about']) {
       expect(screen.getByText(t(k)), k).toBeTruthy()
     }
     // 默认页是常规设置：界面语言行在；文件搜索页的「索引范围」卡片不在
     expect(screen.getByText(t('lang_label'))).toBeTruthy()
     expect(screen.queryByText(t('scope_title'))).toBeNull()
+  })
+
+  it('匿名使用统计开关可切换并预览（第 494 项）', async () => {
+    let share = false
+    const posts: string[] = []
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const u = String(input)
+      if (u.includes('/api/usage')) {
+        if (init?.method === 'POST') {
+          const body = JSON.parse(String(init.body || '{}'))
+          posts.push(String(body.op))
+          if (body.op === 'set') share = !!body.share
+          if (body.op === 'preview') {
+            return reply({ ok: true, share, text: '{"kind":"usage","features":[]}' })
+          }
+        }
+        return reply({
+          ok: true, share, sent: 0, fail: 0, last_sent: '', last_error: '',
+          endpoint: true, pending: false,
+        })
+      }
+      if (u.includes('/api/stats')) return reply({ files: 10, docs: 3 })
+      if (u.includes('/api/config')) return reply({ exists: true, scope: { include_dirs: [], exclude_dirs: [], drives: [], top: [], files: 0, docs: 0, rules: {} } })
+      return reply({})
+    }))
+    const { container } = render(<SettingsDrawer {...drawerProps} />)
+    expect(await screen.findByText(t('usage_off'))).toBeTruthy()
+    fireEvent.click(screen.getByRole('switch', { name: t('usage_share_short') }))
+    await screen.findByText(t('usage_on_msg'))
+    expect(posts).toContain('set')
+    fireEvent.click(screen.getByText(t('usage_show')))
+    expect(await screen.findByText('{"kind":"usage","features":[]}')).toBeTruthy()
+    expect(container.querySelector('[data-usage-preview]')).not.toBeNull()
+    expect(posts).toContain('preview')
+  })
+
+  it('本地语义检索在文件搜索页，不在 AI 接入页（第 489 项）', async () => {
+    mockSettingsFetch()
+    const { container } = render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('nav_general'))
+    fireEvent.click(screen.getByText(t('nav_files')))
+    expect(await screen.findByText(t('ai_sem_title'))).toBeTruthy()
+    expect(screen.getByText(t('section_search'))).toBeTruthy()
+    expect(container.querySelector('[data-semantic]')).not.toBeNull()
+
+    fireEvent.click(screen.getByText(t('nav_ai')))
+    await waitFor(() => expect(container.querySelector('[data-semantic]')).toBeNull())
+    expect(screen.queryByText(t('ai_sem_title'))).toBeNull()
+  })
+
+  it('文件搜索页有文件诊断卡，点「诊断」打开为什么搜不到（第 492 项）', async () => {
+    mockSettingsFetch()
+    const onOpenWhy = vi.fn()
+    render(<SettingsDrawer {...drawerProps} onOpenWhy={onOpenWhy} />)
+    await screen.findByText(t('nav_general'))
+    fireEvent.click(screen.getByText(t('nav_files')))
+    expect(await screen.findByText(t('fdiag_title'))).toBeTruthy()
+    expect(screen.getByText(t('fdiag_card_hint'))).toBeTruthy()
+    fireEvent.click(screen.getByText(t('fdiag_check')))
+    expect(onOpenWhy).toHaveBeenCalledTimes(1)
+  })
+
+  it('命令页列出 Listary 全部 14 条关键字（第 493 项）', async () => {
+    mockSettingsFetch()
+    const { container } = render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('nav_general'))
+    fireEvent.click(screen.getByText(t('nav_commands')))
+    expect(await screen.findByText(t('cmd_intro'))).toBeTruthy()
+    const rows = container.querySelectorAll('[data-cmd-row]')
+    expect(rows.length).toBe(COMMANDS.length)
+    for (const c of COMMANDS) {
+      expect(container.querySelector(`[data-cmd-row="${c.id}"]`), c.id).not.toBeNull()
+    }
+    expect(screen.getByText(t('cmd_desc_shutdown'))).toBeTruthy()
+    expect(screen.getAllByText(t('cmd_badge_confirm')).length).toBeGreaterThan(0)
+  })
+
+  it('常规设置底部提供恢复默认设置（第 477 项）', async () => {    mockSettingsFetch()
+    render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('nav_general'))
+    expect(screen.getByText(t('reset_settings'))).toBeTruthy()
+    expect(screen.getByText(t('reset_settings_btn'))).toBeTruthy()
+    expect(screen.getByText(t('reset_settings_tip'))).toBeTruthy()
   })
 
   it('左栏显示：开启项排在关闭项前面（第 464 项）', async () => {
@@ -564,8 +684,15 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     })
     render(<SettingsDrawer {...drawerProps} />)
     await screen.findByText(t('nav_general'))
+    // 第 476 项：常规设置里不再出现预览缓存/诊断
+    expect(screen.queryByText(t('preview_cache_title'))).toBeNull()
+    expect(screen.queryByText(t('preview_diag_title'))).toBeNull()
+    // 第 476 项：预览诊断从「常规设置」挪到「文件搜索 → 更多维护」，先切页再展开
+    fireEvent.click(screen.getByText(t('nav_files')))
+    await screen.findByText(t('scope_title'))
+    fireEvent.click(screen.getByText(t('maint_more')))
     // 第 423 项：归属说明改成行内常显，不用悬停问号；失败列表仍按需展开
-    expect(screen.getByText(t('preview_diag_tip'))).toBeTruthy()
+    expect(await screen.findByText(t('preview_diag_tip'))).toBeTruthy()
     expect(screen.queryByText(/坏页\.pdf/)).toBeNull()
     fireEvent.click(screen.getByText(t('preview_diag_show')))
     expect(await screen.findByText(/坏页\.pdf/)).toBeTruthy()

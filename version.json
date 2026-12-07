@@ -1,16 +1,16 @@
 {
-  "version": "v0.9.79",
-  "published": "2026-12-06",
+  "version": "v0.9.85",
+  "published": "2026-12-07",
   "page": "https://github.com/bslnssb/second-brain/releases",
-  "notes": "v0.9.79：打开 AI 接入等弹窗时，自绘标题栏也同步压暗，遮罩不再从标题栏下沿突然断开；标题栏仍可拖动，窗口按钮仍可点。",
+  "notes": "v0.9.85：修复快搜窗闲置几小时后第一次搜索长时间不出来、关掉重开又秒出的问题。语义向量缓存改为启动后台预热，搜索不再等 500 MB 冷读；快搜请求补 8/12 秒超时与取消，收起窗口立即中止旧请求；WebView2 关闭后台定时器节流，隐藏的快搜窗不再被当成后台页压到每分钟一次。另修页面半截加载：响应补 Content-Length 并关闭连接，快搜首屏加 2.5 秒看门狗，脚本没跑完自动重载。",
   "manual_page": "",
   "assets": [
     {
-      "name": "Memex-v0.9.79-portable.zip",
-      "url": "https://github.com/bslnssb/second-brain/releases/download/v0.9.79/Memex-v0.9.79-portable.zip",
-      "size": 106347852,
-      "sha256": "d2428db588d26785744b0f9ad4c909f6a2d46df1a73796eababc30b0edbd1803",
-      "sig": "0878557eaaa2a31a3766e6992a17cb26166b7011edca88f275cc38de98b91b8eb8498000bf892301d35e90d15d3698ec3af38f0f0021ee4751e5e5813a57dc0d"
+      "name": "Memex-v0.9.85-portable.zip",
+      "url": "https://github.com/bslnssb/second-brain/releases/download/v0.9.85/Memex-v0.9.85-portable.zip",
+      "size": 176334132,
+      "sha256": "e81f9d304ace092a842e30009e47fb5eb35ccffa09245bc460d2af460bfba8c2",
+      "sig": "5d8e8bcff56c837503ff412cd253fad6ab04e80758303d31e3438e8118e5993cb20603f27ff997d4ff5a86294edc8c901a003aa24540323d3df78ec30f282804"
     }
   ]
 }

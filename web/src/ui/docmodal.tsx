@@ -2,6 +2,7 @@
  * 版式和 PDF 灯箱一套（黑底、Esc 关、点空白关），只是里面装的是渲染出来的文档。 */
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
+import { t } from '../lib/i18n'
 import { readSheets, renderDocx, type SheetTable } from './docview'
 
 export function DocViewModal({
@@ -57,7 +58,7 @@ export function DocViewModal({
       try {
         if (e === 'docx') {
           const el = host.current
-          if (!el) throw new Error('渲染容器没就绪')
+          if (!el) throw new Error(t('doc_render_not_ready'))
           el.innerHTML = ''
           const n = await renderDocx(path, el)
           if (!alive) return
@@ -86,11 +87,11 @@ export function DocViewModal({
               return
             }
             if (state === 'failed') {
-              throw new Error('这份 PPT 在本机转不出页面（Office/WPS 没起来，或者文件本身加密/损坏）')
+              throw new Error(t('doc_ppt_convert_fail'))
             }
             await new Promise((res) => setTimeout(res, 900))
           }
-          throw new Error('等 PPT 转页图超时了，用「打开」按钮在 PowerPoint 里看吧')
+          throw new Error(t('doc_ppt_timeout'))
         } else {
           const ss = await readSheets(path)
           if (!alive) return
@@ -122,13 +123,13 @@ export function DocViewModal({
       <div className="mx-auto w-fit min-w-[320px]">
         {loading && (
           <div className="rounded-md bg-white px-6 py-10 text-center text-[13px] text-[#444]">
-            正在按原版式渲染…
+            {t('doc_rendering')}
           </div>
         )}
         {!!err && (
           <div className="rounded-md bg-white px-6 py-8 text-center text-[13px] text-[#b32]">
             {err}
-            <div className="mt-2 text-[11px] text-[#666]">用「打开」按钮在 Office 里看吧。</div>
+            <div className="mt-2 text-[11px] text-[#666]">{t('doc_open_in_office')}</div>
           </div>
         )}
         {/* docx：docx-preview 会往这个容器里塞一串 <section>，一页一个 */}
@@ -149,7 +150,7 @@ export function DocViewModal({
             {Array.from({ length: Math.min(pgs, shown) }).map((_, i) => (
               <img
                 key={i}
-                alt={`第 ${i + 1} 页`}
+                alt={t('doc_page_alt').replace('{n}', String(i + 1))}
                 draggable={false}
                 src={
                   `/api/thumb?p=${encodeURIComponent(path)}&xl=1&pg=${i + 1}` +
@@ -166,7 +167,7 @@ export function DocViewModal({
                 }}
                 className="rounded-full bg-white px-4 py-1.5 text-[12px] text-[#333] shadow hover:bg-[#f2f2f2]"
               >
-                再看 8 页（共 {pgs} 页）
+                {t('doc_show_more').replace('{n}', String(pgs))}
               </button>
             )}
           </div>
@@ -207,22 +208,22 @@ export function DocViewModal({
               </table>
             </div>
             {sheet.cut && (
-              <div className="px-3 py-1 text-[10px] text-[#888]">只显示前 300 行 / 40 列</div>
+              <div className="px-3 py-1 text-[10px] text-[#888]">{t('doc_sheet_cut')}</div>
             )}
           </div>
         )}
         {mode === 'xlsx' && !sheet && !loading && !err && (
           <div className="rounded-md bg-white px-6 py-8 text-center text-[13px] text-[#444]">
-            这张表里没有可显示的数据。
+            {t('doc_sheet_empty')}
           </div>
         )}
       </div>
       <div className="pointer-events-none fixed bottom-3 left-0 right-0 text-center text-[11px] text-white/80">
         {name}
-        {mode === 'docx' && pages > 0 ? ` · 共 ${pages} 页` : ''}
-        {mode === 'pptx' && pgs > 0 ? ` · 共 ${pgs} 页` : ''}
+        {mode === 'docx' && pages > 0 ? t('doc_pages_suffix').replace('{n}', String(pages)) : ''}
+        {mode === 'pptx' && pgs > 0 ? t('doc_pages_suffix').replace('{n}', String(pgs)) : ''}
         {mode === 'docx' || mode === 'pptx' ? ` · ${Math.round(zv * 100)}%` : ''}
-        {' · 点空白或 Esc 关闭'}
+        {` · ${t('doc_close_hint')}`}
       </div>
       {(mode === 'docx' || mode === 'pptx') && (
         /* 缩放按钮原来居中吊在底部，正好压在版面上的正文（ppt 第 2 页那几行就被盖住了），

@@ -61,6 +61,11 @@ class SuggestTest(unittest.TestCase):
         self.assertEqual(called, [])
         self.assertEqual(r['items'], [])
 
+    def test_single_char_still_requests_suggestions(self):
+        """第 490 项：中文单字（“大”“猫”）也要出联想，不能只在 >=2 字时请求。"""
+        self.assertIn('if(q) sugFetch(q);', brain.MINI_TPL)
+        self.assertNotIn('if(q.length>=2) sugFetch(q);', brain.MINI_TPL)
+
     def test_google_parse(self):
         self._feed(json.dumps(['listary', ['listary', 'listary pro']]).encode())
         r = brain.web_suggest('g', 'listary')

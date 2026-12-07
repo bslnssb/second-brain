@@ -223,6 +223,24 @@ export const startIndexUpdate = () =>
     headers: { 'Sec-Fetch-Site': 'same-origin' },
     body: '{}',
   })
+
+/** 第 493 项：Listary 命令的统一入口（终端 / 新建 / 系统动作）。 */
+export type RunCmdResult = { ok?: boolean; err?: string; dir?: string; path?: string }
+
+/** 不能用 api()：后端对失败也回 400 + JSON，api() 会直接抛掉具体 err。 */
+export async function runCmd(kind: string, dir = '', name = ''): Promise<RunCmdResult> {
+  try {
+    const r = await fetch('/api/run_cmd', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
+      body: JSON.stringify({ kind, dir, name }),
+    })
+    return (await r.json()) as RunCmdResult
+  } catch (e) {
+    return { ok: false, err: String(e).slice(0, 120) }
+  }
+}
+
 export const getConfig = () => api<ConfigInfo>('/api/config')
 export const getPing = () => api<Ping>('/api/ping')
 
@@ -417,6 +435,11 @@ export const getTimeline = (days = 14, kind = 'all') => {
 export const getSettings = () => api<Settings>('/api/settings')
 export const saveSettings = (patch: Settings) =>
   api<{ ok: boolean }>('/api/settings', { method: 'POST', body: JSON.stringify(patch) })
+
+/** 第 477 项：恢复默认设置。后端只重置界面/行为/热键/搜索/代理，
+ *  保留 AI 密钥、数据来源 Token、语言和窗口位置。 */
+export const resetSettings = () =>
+  api<{ ok: boolean; warn?: boolean }>('/api/settings/reset', { method: 'POST', body: '{}' })
 
 /** 第 454 项：换热键要当场知道成没成 —— 被别的程序占了要提示并退回。
  *  后端 409/400 会带 k / err，所以这里不用 api()，把错误体也读出来。 */
@@ -653,6 +676,42 @@ export const retryDiagnose = (paths: string[] = []) =>
     body: JSON.stringify({ op: 'retry', paths }),
   })
 
+/* --------- 第 492 项：单个文件诊断（拖拽 / 选文件） --------- */
+export type FileDiagCheck = {
+  id: string
+  status: 'ok' | 'warn' | 'fail' | 'info'
+  title: string
+  detail: string
+  action?: string
+}
+export type FileDiagCandidate = { path: string; name: string; size?: number; mtime?: number }
+export type FileDiagResult = {
+  ok: boolean
+  err?: string
+  mode?: 'path' | 'lookup'
+  path?: string
+  name?: string
+  in_index?: boolean
+  in_scope?: boolean
+  body_indexed?: boolean
+  checks: FileDiagCheck[]
+  summary?: { level: 'ok' | 'warn' | 'fail'; title: string; detail: string }
+  candidates?: FileDiagCandidate[]
+}
+export function diagnoseFile(p: {
+  path?: string
+  name?: string
+  size?: number
+  mtime?: number
+}): Promise<FileDiagResult> {
+  const qs = new URLSearchParams()
+  if (p.path) qs.set('path', p.path)
+  if (p.name) qs.set('name', p.name)
+  if (p.size != null) qs.set('size', String(p.size))
+  if (p.mtime != null) qs.set('mtime', String(p.mtime))
+  return api<FileDiagResult>(`/api/file_diag?${qs.toString()}`)
+}
+
 export const getPage = (p: string, q: string) =>
   api<{ ok: boolean; page: number | null }>(`/api/page?p=${encodeURIComponent(p)}&q=${encodeURIComponent(q)}`)
 export const openPage = (p: string, n: number) =>
@@ -688,6 +747,28 @@ export type ErrOpResult = ErrState & {
 export const getErrlog = () => api<ErrState>('/api/errlog')
 export const errOp = (op: string, extra: Record<string, unknown> = {}) =>
   api<ErrOpResult>('/api/errlog', {
+    method: 'POST',
+    headers: { 'Sec-Fetch-Site': 'same-origin' },
+    body: JSON.stringify({ op, ...extra }),
+  })
+
+/* -------- 常规设置：匿名使用统计（默认关闭） -------- */
+export type UsageStatus = {
+  ok: boolean
+  share: boolean
+  sent: number
+  fail: number
+  /** 本地时间字符串；从没发过是空串 */
+  last_sent: string
+  last_error: string
+  /** 开发者侧是否配置了接收端；地址本身不回传 */
+  endpoint: boolean
+  pending: boolean
+}
+export type UsageResult = UsageStatus & { text?: string; err?: string }
+export const getUsage = () => api<UsageStatus>('/api/usage')
+export const usageOp = (op: string, extra: Record<string, unknown> = {}) =>
+  api<UsageResult>('/api/usage', {
     method: 'POST',
     headers: { 'Sec-Fetch-Site': 'same-origin' },
     body: JSON.stringify({ op, ...extra }),

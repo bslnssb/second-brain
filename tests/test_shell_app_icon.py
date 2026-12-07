@@ -107,7 +107,7 @@ class ShellAppIconTest(unittest.TestCase):
         tpl = max((v for v in vars(brain).values()
                    if isinstance(v, str) and '<script>' in v and 'function ico(' in v),
                   key=len)
-        js = tpl[tpl.index('<script>') + len('<script>'):tpl.rindex('</script>')]
+        js = tpl[tpl.rindex('<script>') + len('<script>'):tpl.rindex('</script>')]
         with tempfile.TemporaryDirectory() as td:
             f = Path(td) / 'mini.js'
             f.write_text(js, encoding='utf-8')

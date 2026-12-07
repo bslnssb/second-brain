@@ -7,8 +7,11 @@
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, waitFor } from '@testing-library/react'
-import { t } from '../lib/i18n'
+import { setLang, t } from '../lib/i18n'
 import { Preview } from './panels'
+
+/** 第 474 项：文案改成 i18n 后，这些断言仍按中文措辞核对，先把语言钉在中文。 */
+setLang('zh')
 
 const noop = () => {}
 

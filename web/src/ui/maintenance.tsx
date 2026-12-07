@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useRef, useState, type ReactNode } from 'react'
 import { IconRefresh, IconCheck, IconSearch, IconStop, IconZip } from './icons'
 import { t } from '../lib/i18n'
 
@@ -98,7 +98,7 @@ const START_PATH: Record<Job, string> = {
   compact: '/api/compact',
 }
 
-export function Maintenance({ onDone }: { onDone?: () => void }) {
+export function Maintenance({ onDone, extra }: { onDone?: () => void; extra?: ReactNode }) {
   const [job, setJob] = useState<Job | null>(null)
   // 用户 12-04：「这些维护工具还有存在的必要吗？」—— 常用只剩「更新索引」，
   // 扫描全盘 / 重建 / 整理都是低频排障，收进「更多维护」，默认不占视线。
@@ -182,24 +182,29 @@ export function Maintenance({ onDone }: { onDone?: () => void }) {
       </div>
 
       {more && (
-        <div className="mt-1.5 flex flex-wrap gap-1.5">
-          <button
-            disabled={!!job}
-            onClick={() => start('scan')}
-            className="flex items-center gap-1.5 rounded border border-line px-3 py-2 text-[13px] hover:border-accent disabled:opacity-50"
-          >
-            <IconSearch size={13} /> {t('maint_scan')}
-          </button>
-          {/* 第 366 项：老库迁移以前只在「空闲 10 分钟」后台偷偷跑，5 秒心跳让它永远不成立；
-              这里给一个手动入口，迁移 + FTS 合并 + VACUUM 一次跑完（先自动备份）。 */}
-          <button
-            disabled={!!job}
-            onClick={() => start('compact')}
-            className="flex items-center gap-1.5 rounded border border-line px-3 py-2 text-[13px] hover:border-accent disabled:opacity-50"
-          >
-            <IconZip size={13} /> {t('maint_compact')}
-          </button>
-        </div>
+        <>
+          <div className="mt-1.5 flex flex-wrap gap-1.5">
+            <button
+              disabled={!!job}
+              onClick={() => start('scan')}
+              className="flex items-center gap-1.5 rounded border border-line px-3 py-2 text-[13px] hover:border-accent disabled:opacity-50"
+            >
+              <IconSearch size={13} /> {t('maint_scan')}
+            </button>
+            {/* 第 366 项：老库迁移以前只在「空闲 10 分钟」后台偷偷跑，5 秒心跳让它永远不成立；
+                这里给一个手动入口，迁移 + FTS 合并 + VACUUM 一次跑完（先自动备份）。 */}
+            <button
+              disabled={!!job}
+              onClick={() => start('compact')}
+              className="flex items-center gap-1.5 rounded border border-line px-3 py-2 text-[13px] hover:border-accent disabled:opacity-50"
+            >
+              <IconZip size={13} /> {t('maint_compact')}
+            </button>
+          </div>
+          {/* 第 476 项：详情栏预览缓存/诊断原先在「常规设置」，属于低频排障，
+              跟着其它维护工具一起收进「更多维护」。 */}
+          {extra ? <div className="mt-2 border-t border-line/60 pt-2">{extra}</div> : null}
+        </>
       )}
 
       {job && (

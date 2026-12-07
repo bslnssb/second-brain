@@ -78,7 +78,7 @@ footer{border-top:1px solid var(--line-soft);padding:26px 0 40px}
     <h1>更新日志</h1>
     <p>每个版本改了什么、修了什么，按时间倒序。只写用户能感知的变化，不列内部重构。</p>
     <div class="ver">
-      <span class="chip"><b>当前 v0.9.79</b></span>
+      <span class="chip"><b>当前 v0.9.85</b></span>
       <span class="chip">2026-12</span>
       <span class="chip">Windows 10 / 11 · 64 位</span>
     </div>
@@ -86,9 +86,20 @@ footer{border-top:1px solid var(--line-soft);padding:26px 0 40px}
 
   <div class="list">
     <section class="rel">
+      <div class="no">v0.9.85<span>2026-12-07</span></div>
+      <div>
+        <h2>快搜窗闲置后第一次搜索不再卡住 <span class="tag">LATEST</span></h2>
+        <ul>
+          <li>快搜窗闲置几小时后，第一次搜索不再长时间空白或转圈；语义向量改为启动后后台预热，搜索请求补上超时与取消，收起窗口立即中止旧请求。</li>
+          <li>修复快搜页偶尔只加载半截、只剩一个输入框：响应补上内容长度并关闭连接，首屏脚本没跑完会自动重载。</li>
+          <li>隐藏的快搜窗不再被 WebView2 当后台页限速；冷启动首次搜索实测约 0.5 秒，热态几十毫秒。</li>
+        </ul>
+      </div>
+    </section>
+    <section class="rel">
       <div class="no">v0.9.79<span>2026-12-06</span></div>
       <div>
-        <h2>弹窗时标题栏一起压暗 <span class="tag">LATEST</span></h2>
+        <h2>弹窗时标题栏一起压暗</h2>
         <ul>
           <li>打开 AI 接入连接详情等弹窗时，自绘标题栏现在和页面一起压暗，不再出现「下面全暗、最上面一条还是白的」。</li>
           <li>标题栏只做视觉压暗，拖动和窗口按钮仍可用；弹窗内容与关闭逻辑不变。</li>

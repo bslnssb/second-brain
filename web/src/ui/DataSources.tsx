@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 import { t } from '../lib/i18n'
 
-/** 第 459 项：设置 → AI 接入 → 数据来源。 */
+/** 第 459 项：设置 → 数据来源（第 481 项从 AI 接入挪出，单开一页）。 */
 type Conn = {
   id: string
   name: string
@@ -102,7 +102,9 @@ export function DataSources() {
     fetch('/api/connector_presets')
       .then((r) => r.json())
       .then((d: { ok?: boolean; presets?: Preset[] }) => {
-        if (d?.ok) setPresets(Array.isArray(d.presets) ? d.presets : [])
+        // 第 481 项：微信目录已自动纳入，不再作为连接器卡片；旧版后端仍可能回
+        // wechat，这里直接滤掉，避免前端升级后还冒出一张「微信文件」卡片。
+        if (d?.ok) setPresets((Array.isArray(d.presets) ? d.presets : []).filter((p) => p.id !== 'wechat'))
       })
       .catch(() => {})
   }
@@ -204,11 +206,13 @@ export function DataSources() {
       })
       const d = (await r.json()) as { ok?: boolean; err?: string; added?: string[] }
       if (!d?.ok) {
-        setMsg({ ok: false, text: d?.err || '添加失败' })
+        setMsg({ ok: false, text: d?.err || t('ds_preset_add_fail') })
       } else {
         setMsg({
           ok: true,
-          text: d.added?.length ? `已加入索引：${d.added.length} 个目录，正在后台扫描` : '已经在索引范围里了',
+          text: d.added?.length
+            ? t('ds_preset_add_ok').replace('{n}', String(d.added.length))
+            : t('ds_preset_add_none'),
         })
         load()
       }
@@ -217,6 +221,13 @@ export function DataSources() {
     } finally {
       setAdding('')
     }
+  }
+
+  // 第 474 项：后端预设只给中文名/说明，界面按 id 取五语言文案；缺键时回落到后端中文。
+  const presetText = (p: Preset, field: 'name' | 'desc') => {
+    const key = `ds_preset_${p.id}_${field}`
+    const val = t(key)
+    return val === key ? p[field] : val
   }
 
   const browsers = Array.from(new Set(info.browsers.map((b) => b.browser)))
@@ -264,32 +275,34 @@ export function DataSources() {
 
       {presets.length > 0 && (
         <div className="mt-4">
-          <div className="text-[13px] font-medium">官方连接器</div>
-          <div className="mt-1 text-[11.5px] leading-5 text-sub">
-            本地只读：自动发现本机目录，一键加入索引范围；不会上传，也不会改原文件。
-          </div>
+          <div className="text-[13px] font-medium">{t('ds_preset_section')}</div>
+          <div className="mt-1 text-[11.5px] leading-5 text-sub">{t('ds_preset_note')}</div>
           <div className="mt-2 grid gap-2 md:grid-cols-2">
             {presets.map((p) => (
               <div key={p.id} className="rounded-lg border border-line bg-bg/50 p-3">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="text-[12.5px] font-medium">{p.name}</span>
+                  <span className="text-[12.5px] font-medium">{presetText(p, 'name')}</span>
                   <span className={`text-[10.5px] ${p.indexed ? 'text-emerald-600' : p.exists ? 'text-accent' : 'text-sub'}`}>
-                    {p.indexed ? '已加入索引' : p.exists ? '已发现' : '未发现'}
+                    {p.indexed ? t('ds_preset_indexed') : p.exists ? t('ds_preset_found') : t('ds_preset_missing')}
                   </span>
                 </div>
-                <div className="mt-1 text-[11px] leading-4 text-sub">{p.desc}</div>
+                <div className="mt-1 text-[11px] leading-4 text-sub">{presetText(p, 'desc')}</div>
                 <div className="mt-1 truncate text-[10.5px] text-sub/80" title={p.found.join('\n')}>
-                  {p.found.length ? p.found.join(' · ') : '本机没有找到默认目录'}
+                  {p.found.length ? p.found.join(' · ') : t('ds_preset_nodir')}
                 </div>
                 <div className="mt-2 flex items-center justify-between gap-2">
-                  <span className="text-[10.5px] text-sub/80">只读 · {p.exts}</span>
+                  <span className="text-[10.5px] text-sub/80">{t('ds_preset_readonly')} · {p.exts}</span>
                   <button
                     type="button"
                     disabled={!p.exists || p.indexed || adding === p.id}
                     onClick={() => void addPreset(p)}
                     className="rounded border border-line px-2 py-0.5 text-[11px] text-accent hover:border-accent disabled:opacity-40"
                   >
-                    {adding === p.id ? '添加中…' : p.indexed ? '已加入' : '加入索引'}
+                    {adding === p.id
+                      ? t('ds_preset_adding')
+                      : p.indexed
+                        ? t('ds_preset_added')
+                        : t('ds_preset_add')}
                   </button>
                 </div>
               </div>

@@ -23,6 +23,7 @@ for pkg in ('rapidocr',              # 第 380 项：离线 OCR 引擎（3.x，�
             'webview',               # 桌面窗口
             'pythonnet',             # pywebview 的 Windows 后端
             'clr_loader',
+            'onnxruntime',           # 第 487 项：本地语义 embedding
             'tts'):                # 第 346 项：朗读（本机 SAPI，handler 里是延迟 import）
     d, b, h = collect_all(pkg)
     datas += d
@@ -35,6 +36,10 @@ hiddenimports.append('tts')
 # 第 352 项：pdf_engine 是根目录单文件模块（brain/pro_api 里延迟 import），
 # 与 tts 同一个坑，必须显式声明。
 hiddenimports.append('pdf_engine')
+# 第 487 项：本地语义检索模块与模型；模型文件 24MB，跟安装包一起走。
+hiddenimports.append('semantic')
+if Path('assets', 'semantic').is_dir():
+    datas += [(str(Path('assets', 'semantic')), 'assets/semantic')]
 # 体积评估 #3：正文 zstd 压缩，brain 里是延迟 import（老库 v1 不需要它），
 # 不显式列出来装机版会在 doc_rec 一读就 ModuleNotFoundError。
 hiddenimports += ['zstandard', 'zstandard.backend_c']

@@ -2,6 +2,8 @@
 pypdf>=3.9          # 解析 PDF 正文
 pymupdf>=1.23       # 把扫描版 PDF 渲染成图片，供 OCR 使用
 rapidocr-onnxruntime>=1.2   # 离线中文 OCR（模型内置，装好后零联网）
+onnxruntime>=1.16          # 第 487 项：本地语义 embedding（与 OCR 共用运行时）
+numpy>=1.24               # 语义向量余弦计算
 
 # 桌面窗口版依赖（可选；不装则用浏览器界面）
 pywebview>=4.4

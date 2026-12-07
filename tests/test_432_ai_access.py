@@ -51,7 +51,7 @@ class TestAiAccess(unittest.TestCase):
 
         tl = brain.ai_mcp_handle({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'})
         self.assertEqual([x['name'] for x in tl['result']['tools']],
-                         ['SearchLocalFiles', 'GetDoc', 'ListConnectors'])
+                         ['SearchLocalFiles', 'GetDoc', 'SearchSources', 'ListConnectors'])
         search = tl['result']['tools'][0]
         self.assertEqual(search['inputSchema']['required'], ['query'])
         self.assertTrue(search['annotations']['readOnlyHint'])
@@ -105,6 +105,35 @@ class TestAiAccess(unittest.TestCase):
             self.assertGreaterEqual(got[0]['count'], 1)
         finally:
             brain._ai_call_add = old
+
+    def test_search_sources_flattens_and_filters(self):
+        old = brain.search_data_sources
+        try:
+            brain.search_data_sources = lambda q, limit=8: {
+                'ok': True, 'q': q, 'total': 3, 'errors': [],
+                'groups': [
+                    {'kind': 'browser', 'name': '', 'items': [
+                        {'title': '报销制度 - 内网', 'url': 'http://intra/baoxiao',
+                         'snippet': '费用审批流程', 'last_visit': 1700000000}]},
+                    {'kind': 'custom', 'name': '合同库', 'items': [
+                        {'title': '解除协议模板', 'url': 'http://c/1',
+                         'snippet': '合同终止条款', 'mtime': 1700000001}]},
+                ],
+            }
+            out = brain.ai_search_sources({'query': '报销', 'sources': ['browser'], 'limit': 5})
+            self.assertTrue(out['ok'])
+            self.assertEqual(out['total'], 1)
+            self.assertEqual(out['results'][0]['source'], 'browser')
+            self.assertIn('url', out['results'][0])
+            out2 = brain.ai_search_sources({'query': '合同'})
+            self.assertEqual(out2['total'], 2)
+            # 新工具必须在 MCP tools/list 里，并且只读
+            tl = brain.ai_mcp_handle({'jsonrpc': '2.0', 'id': 2, 'method': 'tools/list'})
+            tool = [x for x in tl['result']['tools'] if x['name'] == 'SearchSources'][0]
+            self.assertTrue(tool['annotations']['readOnlyHint'])
+            self.assertIn('sources', tool['inputSchema']['properties'])
+        finally:
+            brain.search_data_sources = old
 
     def test_mcp_notification_and_unknown(self):
         self.assertIsNone(brain.ai_mcp_handle(

@@ -85,7 +85,7 @@ class TestConnectorPresets(unittest.TestCase):
         out = brain.connector_presets()
         self.assertTrue(out['ok'])
         ids = {p['id'] for p in out['presets']}
-        self.assertEqual(ids, {'wechat', 'codex'})
+        self.assertEqual(ids, {'codex'})
         for p in out['presets']:
             self.assertTrue(p['readonly'])
             self.assertIn('found', p)

@@ -37,12 +37,18 @@ class TestPerfSnapshot(unittest.TestCase):
         src = io.open(os.path.join(ROOT, 'brain.py'), encoding='utf-8').read()
         self.assertIn("startswith('/api/perf')", src)
 
-    def test_frontend_wired(self):
+    def test_frontend_wired_into_diagnostics(self):
+        """第 491 项：性能监控不再是详情栏独立按钮，已并入「体检与报错」。"""
         app = io.open(os.path.join(ROOT, 'web/src/App.tsx'), encoding='utf-8').read()
-        self.assertIn('data-act="perf"', app)
+        self.assertNotIn('data-act="perf"', app)
+        self.assertNotIn('PerfPopover', app)
         panel = io.open(os.path.join(ROOT, 'web/src/ui/perf.tsx'), encoding='utf-8').read()
         self.assertIn('/api/perf', panel)
+        self.assertIn('data-perf-panel', panel)
         self.assertIn("t('perf_title')", panel)
+        diag = io.open(os.path.join(ROOT, 'web/src/ui/panels.tsx'), encoding='utf-8').read()
+        self.assertIn('import { PerfPanel }', diag)
+        self.assertIn('<PerfPanel />', diag)
 
 
 if __name__ == '__main__':

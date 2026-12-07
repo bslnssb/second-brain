@@ -5,7 +5,7 @@
  * 500/403 不许被当成「空配置」悄悄吞掉。
  */
 import { afterEach, describe, expect, it, vi } from 'vitest'
-import { checkUpdate, clearPreviewCache, dialogJump, getOpenDirs, getPreviewDiagList, getSettings, openUrl, saveConfig, saveSettings } from './api'
+import { checkUpdate, clearPreviewCache, dialogJump, getOpenDirs, getPreviewDiagList, getSettings, openUrl, resetSettings, saveConfig, saveSettings } from './api'
 
 function reply(body: unknown, ok = true, status = 200): Response {
   return { ok, status, json: async () => body } as unknown as Response
@@ -59,6 +59,15 @@ describe('api.ts', () => {
     await clearPreviewCache()
     const [url, init] = fn.mock.calls[1] as unknown as [string, RequestInit]
     expect(url).toContain('/api/preview_cache')
+    expect(init.method).toBe('POST')
+  })
+
+  it('resetSettings 走 /api/settings/reset 的 POST（第 477 项）', async () => {
+    const fn = vi.fn(async () => reply({ ok: true, warn: false }))
+    vi.stubGlobal('fetch', fn)
+    await expect(resetSettings()).resolves.toEqual({ ok: true, warn: false })
+    const [url, init] = fn.mock.calls[0] as unknown as [string, RequestInit]
+    expect(url).toBe('/api/settings/reset')
     expect(init.method).toBe('POST')
   })
 

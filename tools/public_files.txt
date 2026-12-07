@@ -48,6 +48,7 @@ sync  follow_click.py
 sync  libsets.py
 sync  error_report.py
 sync  feature_metrics.py
+sync  usage_report.py
 sync  breadcrumb.py
 sync  settings_backup.py
 # 离线授权（第 137 项）：纯标准库 Ed25519，只有公钥进 exe；
@@ -148,6 +149,8 @@ sync  assets/donate.png
 sync  assets/icon.ico
 sync  assets/icon_preview.png
 sync  assets/ball.png
+sync  assets/semantic/
+sync  semantic.py
 # 下面这些截图只在这个仓库里维护（README 用，2× DPR，760/1280 宽）
 local assets/screenshot-quick.png
 local assets/screenshot-quick-empty.png

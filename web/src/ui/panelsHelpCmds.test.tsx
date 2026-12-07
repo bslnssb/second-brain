@@ -26,10 +26,10 @@ vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
 }))
 
 describe('使用帮助并进设置', () => {
-  it('帮助页有命令分区、四条命令，且不再重复快捷键表', async () => {
+  it('帮助页有命令分区（第 493 项起列全部命令），且不再重复快捷键表', async () => {
     render(<SettingsDrawer {...props} startSec="help" />)
     expect(await screen.findByText(t('help_cmd'))).toBeTruthy()
-    for (const k of ['shot', 'verify', 'cmd', 'psh']) {
+    for (const k of ['shot', 'verify', 'cmd', 'psh', 'shutdown', 'hosts']) {
       expect(screen.getByText(k)).toBeTruthy()
     }
     // 搜索语法与「其它好用的」两段也在

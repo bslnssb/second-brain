@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useRef, useState, type ChangeEvent, type MouseEvent as ReactMouseEvent } from 'react'
+import { useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type MouseEvent as ReactMouseEvent } from 'react'
 import { createPortal } from 'react-dom'
 import {
   getAutostart,
   getErrlog,
   errOp,
+  getUsage,
+  usageOp,
+  type UsageStatus,
   downloadSettingsBackup,
   restoreSettingsBackup,
   type ErrState,
@@ -21,6 +24,7 @@ import {
   saveHotkeyMode,
   saveDetailHotkeyMode,
   saveHotkeyActions,
+  resetSettings,
   setAutostart,
   getDiagnose,
   getHealth,
@@ -30,10 +34,13 @@ import {
   getSaved,
   libsetOp,
   retryDiagnose,
+  diagnoseFile,
+  pickFile,
   savedOp,
   searchAllLibs,
   type AllHit,
   type Diagnose,
+  type FileDiagResult,
   type Health,
   type HealthItem,
   type VerifyState,
@@ -59,9 +66,13 @@ import {
 import { baseName, dayLabel, dirName, fmtSize, fmtTime, midName, shortPath } from '../lib/hits'
 // 第 332 项：详情灯箱 ← → 先翻页、翻到头才换文件
 import { resolveStep } from '../lib/paging'
-import { IconCheck, IconClose, IconCoffee, IconDoc, IconFile, IconFolder, IconFolderSearch, IconGear, IconGlobe, IconHelp, IconImage, IconInfo, IconKeyboard, IconList, IconMini, IconPlug, IconTranslate, IconZip } from './icons'
+import { IconCheck, IconClose, IconCoffee, IconDoc, IconFile, IconFolder, IconFolderSearch, IconGear, IconGlobe, IconHelp, IconImage, IconInfo, IconKeyboard, IconList, IconMini, IconPlug, IconRobot, IconTerminal, IconTranslate, IconZip } from './icons'
+import { CMD_GROUP_LABEL, COMMANDS, type CmdGroup } from '../lib/commands'
 import { AiSection } from './AiSection'
+import { DataSources } from './DataSources'
 import { FileTypesSection } from './fileTypes'
+import { SemanticSettings } from './SemanticSettings'
+import { PerfPanel } from './perf'
 import { Maintenance } from './maintenance'
 import { AppearanceSection, Wallpaper } from './appearance'
 import { useTitlebarDrag } from './titlebar'
@@ -248,7 +259,7 @@ export function ProxySection({
 
       <div className="mt-4 rounded-lg border border-line bg-card p-4">
         <div className="text-[14px] font-medium text-ink">{t('proxy_mode')}</div>
-        <div className="mt-3 space-y-2">
+        <div className="mt-3 grid gap-2 xl:grid-cols-2">
           {modes.map((x) => {
             const on = m === x.id
             return (
@@ -371,12 +382,14 @@ export type SecId =
   | 'general'
   | 'appearance'
   | 'hotkey'
+  | 'commands'
   | 'files'
   | 'sidebar'
   | 'mini'
   | 'web'
   | 'network'
   | 'ai'
+  | 'sources'
   | 'translate'
   | 'help'
   | 'about'
@@ -1131,6 +1144,13 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   const [hkMsg, setHkMsg] = useState<{ ok: boolean; text: string } | null>(null)
   const [stats, setStats] = useState<Stats>({ files: 0, docs: 0 })
   const [cfg, setCfg] = useState<ConfigInfo | null>(null)
+  /* 第 494 项：匿名使用统计（默认关闭）。状态在打开设置时拉一次，
+     开关立刻写后端；预览按需拉，避免把将要发送的 JSON 一直放在内存里。 */
+  const [usage, setUsage] = useState<UsageStatus | null>(null)
+  const [usageBusy, setUsageBusy] = useState(false)
+  const [usageShow, setUsageShow] = useState(false)
+  const [usageText, setUsageText] = useState('')
+  const [usageMsg, setUsageMsg] = useState('')
   const [scopeOpen, setScopeOpen] = useState(false)
   /** 范围编辑态：以前这块只读，用户发现范围不对只能去旧界面改 */
   const [editing, setEditing] = useState(false)
@@ -1149,6 +1169,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   const [diagBusy, setDiagBusy] = useState(false)
   const [diagItems, setDiagItems] = useState<PreviewDiag[]>([])
   const [diagMeta, setDiagMeta] = useState({ count: 0, concurrency: 2, active: 0, peak: 0 })
+  const [resetBusy, setResetBusy] = useState(false)
   const [scopeMsg, setScopeMsg] = useState<{ ok: boolean; text: string } | null>(null)
   // 第 294 项（E）：保存只写 scope.json，索引本身不会动；这里做「保存后一键按新范围更新」，
   // 免得用户看到「已保存」却不知道要再去维护区点一次，也免得以为加进去就能搜到。
@@ -1210,6 +1231,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
       .catch(() => {})
     getAutostart().then((r) => setAuto(!!r.on)).catch(() => {})
     getStats().then(setStats).catch(() => {})
+    getUsage().then(setUsage).catch(() => {})
     // 索引范围：用户在设置里最想知道「到底扫了我哪些文件夹」，别只给一个总数
     getConfig().then(setCfg).catch(() => {})
     // 每次打开设置都退回只读 + 回到第一页，避免上次没保存的草稿/页面留在界面上
@@ -1382,6 +1404,39 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     }
     // 第 327 项：主界面（左栏三块）要跟着改，不能等用户重开窗口
     onSettings?.(p)
+  }
+
+  /* 第 477 项：恢复默认设置。先确认，成功后清掉本机 localStorage 里的外观/布局，
+     再整页刷新，让主题、字号、语言外的一切都按默认值重新挂载。 */
+  const doResetSettings = async () => {
+    if (resetBusy) return
+    if (!window.confirm(t('reset_settings_ask'))) return
+    setResetBusy(true)
+    try {
+      const r = await resetSettings()
+      if (!r.ok) {
+        window.alert(t('reset_settings_fail'))
+        return
+      }
+      /* 只保留语言和「欢迎页已看过」；其余 sb_* 都是外观/布局/搜索偏好，全部清掉。 */
+      const keepLs = new Set(['sb_lang', 'sb_lang_user', 'sb_welcome_seen'])
+      for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+        const k = localStorage.key(i)
+        if (k && k.startsWith('sb_') && !keepLs.has(k)) {
+          try { localStorage.removeItem(k) } catch { /* 隐私模式下忽略 */ }
+        }
+      }
+      if (r.warn) window.alert(t('reset_settings_hotkey_warn'))
+      const bridge = (window as unknown as {
+        pywebview?: { api?: { set_tray_visible?: (v: boolean) => Promise<unknown> } }
+      }).pywebview?.api
+      void bridge?.set_tray_visible?.(true)?.catch?.(() => {})
+      window.location.reload()
+    } catch {
+      window.alert(t('reset_settings_fail'))
+    } finally {
+      setResetBusy(false)
+    }
   }
 
   const beginEdit = (focusNet = false) => {
@@ -1562,18 +1617,77 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     { id: 'general', label: t('nav_general'), icon: <IconGear size={22} /> },
     { id: 'appearance', label: t('nav_appearance'), icon: <IconImage size={22} /> },
     { id: 'hotkey', label: t('nav_hotkey'), icon: <IconKeyboard size={22} /> },
+    /* 第 493 项：Listary「命令」页的全部关键字，单开一页让用户知道能用。 */
+    { id: 'commands', label: t('nav_commands'), icon: <IconTerminal size={22} /> },
     { id: 'files', label: t('nav_files'), icon: <IconFolderSearch size={22} /> },
     /* 第 327 项：左栏（类型 / 文件夹 / 时间）也能自己配，所以单开一页 */
     { id: 'sidebar', label: t('nav_sidebar'), icon: <IconList size={22} /> },
     { id: 'mini', label: t('nav_mini'), icon: <IconMini size={22} /> },
     { id: 'web', label: t('web_search'), icon: <IconGlobe size={22} /> },
     { id: 'network', label: t('nav_network'), icon: <IconPlug size={22} /> },
-    { id: 'ai', label: t('nav_ai'), icon: <IconPlug size={22} /> },
+    { id: 'ai', label: t('nav_ai'), icon: <IconRobot size={22} /> },
+    /* 第 481 项：数据来源从「AI 接入」里挪出来，单开一页；AI 接不接、接哪个
+       模型，和「要不要把浏览器历史/NAS 一起搜」是两件事。 */
+    { id: 'sources', label: t('nav_sources'), icon: <IconGlobe size={22} /> },
     { id: 'translate', label: t('nav_translate'), icon: <IconTranslate size={22} /> },
     /* 第 358 项：原「使用帮助」弹窗并进设置 —— 弹窗里的语法/命令/其它操作全搬过来，
        只把和「热键」页重复的快捷键列删掉，一处维护一份。 */
     { id: 'help', label: t('help_title'), icon: <IconHelp size={22} /> },
   ]
+
+  // 第 494 项：匿名使用统计。开关只写一个布尔；发送在后端线程里做，
+  // 界面立刻返回，不因为网络慢把设置页卡住。
+  const usageToggle = async () => {
+    if (usageBusy) return
+    const next = !usage?.share
+    setUsageBusy(true)
+    setUsageMsg('')
+    try {
+      const r = await usageOp('set', { share: next })
+      setUsage(r)
+      setUsageMsg(next ? t('usage_on_msg') : t('usage_off_msg'))
+      if (!next) {
+        setUsageShow(false)
+        setUsageText('')
+      }
+    } catch {
+      setUsageMsg(t('usage_save_fail'))
+    } finally {
+      setUsageBusy(false)
+    }
+  }
+
+  const usagePreview = async () => {
+    if (usageBusy) return
+    if (usageShow) {
+      setUsageShow(false)
+      return
+    }
+    setUsageBusy(true)
+    try {
+      const r = await usageOp('preview')
+      setUsageText(r.text || '')
+      setUsageShow(true)
+    } catch {
+      setUsageMsg(t('usage_preview_fail'))
+    } finally {
+      setUsageBusy(false)
+    }
+  }
+
+  const usageStateText = !usage
+    ? t('usage_loading')
+    : !usage.share
+      ? t('usage_off')
+      : usage.pending
+        ? t('usage_sending')
+        : !usage.endpoint
+          ? t('usage_no_endpoint')
+          : usage.last_error
+            ? t('usage_last_fail').replace('{e}', usage.last_error)
+            : usage.last_sent
+              ? t('usage_last').replace('{t}', usage.last_sent)
+              : t('usage_never')
 
   // 兼容模式 / 自绘标题栏 / 设置备份整块归入「常规设置」页（原来折叠在「更多设置」里）
   const careBlock = (
@@ -1592,6 +1706,101 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   // 22px 到底差多少；示例行随点击立刻变，并在下面标出整行高度。
   const rowPad = Number(s.row_h ?? 14) || 14
   const rowSampleTotal = rowPad * 2 + 36
+
+  /* 第 476 项：详情栏预览缓存/诊断从「常规设置」挪到「文件搜索 → 更多维护」，低频排障不占常规页。 */
+  const previewCare = (
+    <>
+      {/* 第 413 项：失败记录/预览图一键清。以前只能靠重启或等 5 分钟冷却，
+          用户遇到一次空白就以为「永远坏了」。 */}
+      <Row title={t('preview_cache_title')} desc={t('preview_cache_tip')}>
+        <div className="flex shrink-0 flex-col items-end gap-1.5">
+          <button
+            type="button"
+            disabled={cacheBusy}
+            onClick={() => {
+              setCacheBusy(true)
+              clearPreviewCache()
+                .then((r) => setCacheMsg(t('preview_cache_ok').replace('{n}', String(r.files))))
+                .catch(() => setCacheMsg(t('preview_cache_fail')))
+                .finally(() => setCacheBusy(false))
+            }}
+            className="rounded-md border border-line bg-card px-3 py-1.5 text-[12.5px] text-ink hover:border-accent/60 disabled:opacity-50"
+          >
+            {cacheBusy ? t('preview_cache_clearing') : t('preview_cache_btn')}
+          </button>
+          {cacheMsg && <span className="text-[11px] text-sub">{cacheMsg}</span>}
+        </div>
+      </Row>
+      {/* 第 414 项：最近 20 条预览失败，带错误码/耗时/重试结果。
+          只显示文件名，完整路径留在日志里。 */}
+      <Row title={t('preview_diag_title')} desc={t('preview_diag_tip')}>
+        <button
+          type="button"
+          onClick={() => {
+            const next = !diagShow
+            setDiagShow(next)
+            if (next) loadDiagList()
+          }}
+          className="shrink-0 rounded-md border border-line bg-card px-3 py-1.5 text-[12.5px] text-ink hover:border-accent/60"
+        >
+          {diagShow ? t('preview_diag_hide') : t('preview_diag_show')}
+        </button>
+      </Row>
+      {diagShow && (
+        <div className="mb-2 rounded-md border border-line bg-card p-2">
+          <div className="flex items-center justify-between gap-2 text-[10px] text-sub">
+            <span>
+              {t('preview_diag_concurrency')
+                .replace('{n}', String(diagMeta.concurrency))
+                .replace('{a}', String(diagMeta.active))
+                .replace('{p}', String(diagMeta.peak))}
+            </span>
+            <button
+              type="button"
+              onClick={loadDiagList}
+              disabled={diagBusy}
+              className="shrink-0 rounded border border-line px-2 py-0.5 hover:text-ink disabled:opacity-50"
+            >
+              {t('preview_diag_refresh')}
+            </button>
+          </div>
+          <div className="mt-1 max-h-[220px] overflow-auto">
+            {diagBusy && !diagItems.length ? (
+              <div className="py-3 text-center text-[11px] text-sub">…</div>
+            ) : !diagItems.length ? (
+              <div className="py-3 text-center text-[11px] text-sub">{t('preview_diag_empty')}</div>
+            ) : (
+              diagItems.map((it) => (
+                <div key={`${it.pid}-${it.at}-${it.attempts}`} className="flex gap-2 border-t border-line/60 py-1.5 first:border-t-0">
+                  <div className="min-w-0 flex-1">
+                    <div className="truncate text-[12px] text-ink">
+                      {it.name || '-'} <span className="text-sub">p.{it.page}</span>
+                    </div>
+                    <div className="truncate font-mono text-[10px] text-sub">
+                      {it.code} · {it.dur_ms}ms · {it.pid} · {t('preview_diag_attempts').replace('{n}', String(it.attempts || 1))}
+                    </div>
+                    {it.reason && (
+                      <div className="truncate text-[10px] text-sub/80" title={it.reason}>{it.reason}</div>
+                    )}
+                  </div>
+                  <span
+                    className={`shrink-0 self-start rounded px-1.5 py-0.5 text-[10px] ${
+                      it.retry_status === 'ok'
+                        ? 'bg-emerald-500/10 text-emerald-600'
+                        : 'bg-red-500/10 text-red-600'
+                    }`}
+                  >
+                    {it.retry_status === 'ok' ? t('preview_diag_retry_ok') : t('preview_diag_retry_bad')}
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        </div>
+      )}
+      <PerfStats />
+    </>
+  )
 
   return (
     <aside
@@ -1663,7 +1872,9 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
         </nav>
 
         <div className="sb-veil min-w-0 flex-1 overflow-auto px-6 py-4">
-          <div className="max-w-[920px]">
+          {/* 第 484 项：设置页铺满窗口后，内容还锁在 920 宽、贴左放，最大化时右边
+              一大片空白。改成随窗口分档加宽并居中：普通窗口仍窄，宽屏才吃满。 */}
+          <div className="mx-auto w-full max-w-[980px] pb-6 xl:max-w-[1120px] 2xl:max-w-[1240px]">
           {sec === 'general' && (
             <>
               <Row title={t('lang_label')}>
@@ -1693,6 +1904,41 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   }}
                 />
               </Row>
+              {/* 第 494 项：对齐 Listary 的「分享匿名信息以帮助改善」。
+                  默认关闭；打开后 24 小时最多发一次聚合计数，可先预览。 */}
+              <Row title={t('usage_share')} desc={t('usage_share_tip')}>
+                <div className="flex max-w-[430px] flex-col items-end gap-1.5" data-usage-share>
+                  <Toggle
+                    label={t('usage_share_short')}
+                    on={!!usage?.share}
+                    onClick={() => void usageToggle()}
+                  />
+                  <div className={`text-right text-[10.5px] leading-4 ${usage?.last_error && usage?.share ? 'text-amber-600' : 'text-sub'}`}>
+                    {usageStateText}
+                  </div>
+                  {usageMsg && <div className="text-right text-[10.5px] leading-4 text-accent">{usageMsg}</div>}
+                </div>
+              </Row>
+              {usage?.share && (
+                <Row title={t('usage_preview')} desc={t('usage_preview_tip')}>
+                  <button
+                    type="button"
+                    disabled={usageBusy}
+                    onClick={() => void usagePreview()}
+                    className="shrink-0 rounded-md border border-line bg-card px-3 py-1.5 text-[12.5px] text-ink transition-colors hover:border-accent/60 disabled:opacity-50"
+                  >
+                    {usageShow ? t('usage_hide') : t('usage_show')}
+                  </button>
+                </Row>
+              )}
+              {usageShow && (
+                <pre
+                  data-usage-preview
+                  className="mb-2 max-h-56 overflow-auto rounded-md border border-line bg-card/50 p-2.5 text-[10.5px] leading-4 text-sub whitespace-pre-wrap"
+                >
+                  {usageText || t('usage_empty')}
+                </pre>
+              )}
               {/* 第 467 项：悬浮球是常驻显示开关，不属于快捷键；从热键页挪到常规设置。 */}
               <Row
                 title={t('floating_ball')}
@@ -1791,95 +2037,17 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   </div>
                 </div>
               </Row>
-              {/* 第 413 项：失败记录/预览图一键清。以前只能靠重启或等 5 分钟冷却，
-                  用户遇到一次空白就以为「永远坏了」。 */}
-              <Row title={t('preview_cache_title')} desc={t('preview_cache_tip')}>
-                <div className="flex shrink-0 flex-col items-end gap-1.5">
-                  <button
-                    type="button"
-                    disabled={cacheBusy}
-                    onClick={() => {
-                      setCacheBusy(true)
-                      clearPreviewCache()
-                        .then((r) => setCacheMsg(t('preview_cache_ok').replace('{n}', String(r.files))))
-                        .catch(() => setCacheMsg(t('preview_cache_fail')))
-                        .finally(() => setCacheBusy(false))
-                    }}
-                    className="rounded-md border border-line bg-card px-3 py-1.5 text-[12.5px] text-ink hover:border-accent/60 disabled:opacity-50"
-                  >
-                    {cacheBusy ? t('preview_cache_clearing') : t('preview_cache_btn')}
-                  </button>
-                  {cacheMsg && <span className="text-[11px] text-sub">{cacheMsg}</span>}
-                </div>
-              </Row>
-              {/* 第 414 项：最近 20 条预览失败，带错误码/耗时/重试结果。
-                  只显示文件名，完整路径留在日志里。 */}
-              <Row title={t('preview_diag_title')} desc={t('preview_diag_tip')}>
+              {careBlock}
+              <Row title={t('reset_settings')} desc={t('reset_settings_tip')}>
                 <button
                   type="button"
-                  onClick={() => {
-                    const next = !diagShow
-                    setDiagShow(next)
-                    if (next) loadDiagList()
-                  }}
-                  className="shrink-0 rounded-md border border-line bg-card px-3 py-1.5 text-[12.5px] text-ink hover:border-accent/60"
+                  disabled={resetBusy}
+                  onClick={doResetSettings}
+                  className="shrink-0 rounded-md border border-red-300 px-3 py-1.5 text-[12.5px] text-red-600 transition-colors hover:bg-red-50 disabled:opacity-50"
                 >
-                  {diagShow ? t('preview_diag_hide') : t('preview_diag_show')}
+                  {resetBusy ? t('reset_settings_doing') : t('reset_settings_btn')}
                 </button>
               </Row>
-              {diagShow && (
-                <div className="mb-2 rounded-md border border-line bg-card p-2">
-                  <div className="flex items-center justify-between gap-2 text-[10px] text-sub">
-                    <span>
-                      {t('preview_diag_concurrency')
-                        .replace('{n}', String(diagMeta.concurrency))
-                        .replace('{a}', String(diagMeta.active))
-                        .replace('{p}', String(diagMeta.peak))}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={loadDiagList}
-                      disabled={diagBusy}
-                      className="shrink-0 rounded border border-line px-2 py-0.5 hover:text-ink disabled:opacity-50"
-                    >
-                      {t('preview_diag_refresh')}
-                    </button>
-                  </div>
-                  <div className="mt-1 max-h-[220px] overflow-auto">
-                    {diagBusy && !diagItems.length ? (
-                      <div className="py-3 text-center text-[11px] text-sub">…</div>
-                    ) : !diagItems.length ? (
-                      <div className="py-3 text-center text-[11px] text-sub">{t('preview_diag_empty')}</div>
-                    ) : (
-                      diagItems.map((it) => (
-                        <div key={`${it.pid}-${it.at}-${it.attempts}`} className="flex gap-2 border-t border-line/60 py-1.5 first:border-t-0">
-                          <div className="min-w-0 flex-1">
-                            <div className="truncate text-[12px] text-ink">
-                              {it.name || '-'} <span className="text-sub">p.{it.page}</span>
-                            </div>
-                            <div className="truncate font-mono text-[10px] text-sub">
-                              {it.code} · {it.dur_ms}ms · {it.pid} · {t('preview_diag_attempts').replace('{n}', String(it.attempts || 1))}
-                            </div>
-                            {it.reason && (
-                              <div className="truncate text-[10px] text-sub/80" title={it.reason}>{it.reason}</div>
-                            )}
-                          </div>
-                          <span
-                            className={`shrink-0 self-start rounded px-1.5 py-0.5 text-[10px] ${
-                              it.retry_status === 'ok'
-                                ? 'bg-emerald-500/10 text-emerald-600'
-                                : 'bg-red-500/10 text-red-600'
-                            }`}
-                          >
-                            {it.retry_status === 'ok' ? t('preview_diag_retry_ok') : t('preview_diag_retry_bad')}
-                          </span>
-                        </div>
-                      ))
-                    )}
-                  </div>
-                </div>
-              )}
-              {careBlock}
               </>
           )}
           {sec === 'hotkey' && (
@@ -2163,6 +2331,9 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
           {sec === 'ai' && (
             <AiSection />
           )}
+          {sec === 'sources' && (
+            <DataSources />
+          )}
           {sec === 'translate' && (
             <TranslateSection
               targetLang={s.trans_target_lang || 'auto'}
@@ -2180,6 +2351,46 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
           {/* 第 358 项：「使用帮助」并进设置。这里只放「没法在设置项里表达」的东西：
               搜索语法、第一个词命令、其它操作入口；快捷键那张表留在「热键」页，
               两边不再各写一份（用户看截图后说「看起来有很多重复」）。 */}
+          {/* 第 493 项：Listary「命令」页的全部关键字集中在这里。
+              之前只有帮助页 4 条，用户根本不知道还有 mkdir / shutdown 这些。 */}
+          {sec === 'commands' && (
+            <>
+              <div className="pb-1">
+                <div className="text-[13px] font-medium uppercase tracking-wide text-accent">{t('nav_commands')}</div>
+                <div className="mt-1 text-[12.5px] leading-5 text-sub">{t('cmd_intro')}</div>
+              </div>
+              <div className="mt-2 flex flex-col gap-5">
+                {(['file', 'shell', 'system'] as CmdGroup[]).map((g) => (
+                  <div key={g}>
+                    <div className="text-[12px] font-medium uppercase tracking-wide text-sub">
+                      {t(CMD_GROUP_LABEL[g])}
+                    </div>
+                    <div className="mt-2 divide-y divide-line rounded-xl border border-line bg-card">
+                      {COMMANDS.filter((c) => c.group === g).map((c) => (
+                        <div key={c.id} data-cmd-row={c.id} className="flex items-center gap-3 px-3 py-2.5">
+                          <code className="w-[88px] shrink-0 rounded bg-accent/10 px-1.5 py-0.5 text-[12px] font-semibold text-accent">
+                            {c.id}
+                          </code>
+                          <div className="min-w-0 flex-1">
+                            <div className="text-[13px] leading-5 text-ink">{t(c.desc)}</div>
+                            <div className="mt-0.5 truncate text-[11.5px] text-sub/80">{c.usage}</div>
+                          </div>
+                          {c.confirm && (
+                            <span className="shrink-0 rounded border border-amber-500/40 px-1.5 py-0.5 text-[10.5px] text-amber-600 dark:text-amber-400">
+                              {t('cmd_badge_confirm')}
+                            </span>
+                          )}
+                          <span className="shrink-0 text-[11.5px] text-sub">{t('cmd_enabled')}</span>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+              <div className="pt-4 text-[11.5px] leading-5 text-sub/70">{t('cmd_foot')}</div>
+            </>
+          )}
+
           {sec === 'help' && (
             <>
               <div className="flex flex-wrap items-start justify-between gap-3 pb-1">
@@ -2301,6 +2512,24 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
       {/* 第 435 项（用户 12-04）：第 307 项的「点一下文件夹，对话框跟过去」
           是出厂行为，不再给开关（用户原话「应该不能关闭」），卡片整块撤掉；
           行为在 app_window._blank_jump_on 恒为 True。 */}
+
+      {/* 第 492 项：Gety 式文件诊断卡。设置里给一个明确入口，
+          点「诊断」打开「为什么搜不到」，里面可以拖文件或选文件。 */}
+      {onOpenWhy && (
+        <div data-filediag-card="1" className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-line/70 bg-card/50 p-4">
+          <div className="min-w-0">
+            <div className="text-[14px] font-semibold">{t('fdiag_title')}</div>
+            <div className="mt-0.5 text-[12px] leading-5 text-sub">{t('fdiag_card_hint')}</div>
+          </div>
+          <button
+            type="button"
+            onClick={() => onOpenWhy()}
+            className="shrink-0 rounded-md bg-accent px-3 py-1.5 text-[12.5px] font-medium text-white hover:opacity-90"
+          >
+            {t('fdiag_check')}
+          </button>
+        </div>
+      )}
 
       {/* 索引范围：文件名层扫了哪些盘、正文层收了哪些文件夹、哪些被排除。
           v0.9.46 起可以直接改 —— 之前只有「看」，用户发现范围不对根本改不了。
@@ -2687,8 +2916,16 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
         </div>
       )}
 
+      {/* 第 489 项：本地语义检索从「AI 接入」挪到这里。
+          它不只给 AI 用 —— 主窗口、快搜窗和 SearchLocalFiles 都会补语义结果，
+          放在 AI 接入里会被误认为 AI 专属。 */}
+      <div className="mt-6 text-[13px] uppercase tracking-wide text-sub">{t('section_search')}</div>
+      <div className="mt-2">
+        <SemanticSettings />
+      </div>
+
       {/* 维护工具是常用操作，紧跟「索引范围」：看完扫了哪些盘，下一步就是重扫/体检 */}
-      <Maintenance onDone={onRefreshed} />
+      <Maintenance onDone={onRefreshed} extra={previewCare} />
 
       {/* 第 294 项（G）：整本 OCR 的入口从独立大按钮搬进「高级」折叠里
           （普通索引只啃扫描件前 6 页，整本识别是低频操作）。 */}
@@ -3034,7 +3271,8 @@ export function ErrorLogPanel() {
  * 再展开更多、再往下翻，等于藏起来。现在点一下直接开这个弹窗。
  *
  * 两块内容都是现成组件（HealthPanel / ErrorLogPanel），这里只负责排版：
- * 体检在上（先看有没有硬故障），错误日志在下（再看要不要上报）。
+ * 体检在上（先看有没有硬故障），性能在中（再看是不是机器/进程吃紧），
+ * 错误日志在下（最后看要不要上报）。性能监控第 491 项从详情栏并入。
  */
 export function DiagnosticsModal({ open, onClose }: { open: boolean; onClose: () => void }) {
   // GitHub 议题入口从「关于」搬到这里（第 184 项）：报错的人不会先去关于页翻链接。
@@ -3053,6 +3291,9 @@ export function DiagnosticsModal({ open, onClose }: { open: boolean; onClose: ()
       <div className="text-[11px] leading-4 text-sub">{t('diag_hint')}</div>
       <div className="mt-3">
         <HealthPanel />
+      </div>
+      <div className="mt-4">
+        <PerfPanel />
       </div>
       <div className="mt-4 border-t border-line pt-3">
         <ErrorLogPanel />
@@ -3087,6 +3328,176 @@ export function DiagnosticsModal({ open, onClose }: { open: boolean; onClose: ()
  *
  * 自包含 state：自己拉 /api/diagnose、自己重试，不依赖设置那边的任何状态。
  */
+/** 第 492 项：文件诊断工具（参考 Gety 的拖文件体检）。
+ *
+ * 和上面的「为什么搜不到」按关键词体检不同：这里只看一个具体文件，
+ * 先查文件名索引有没有它，再查正文为什么没进，最后把挡路的规则逐条列出来。
+ */
+function FileDiagTool({ onAction }: { onAction?: (a: string) => void }) {
+  const [path, setPath] = useState('')
+  const [res, setRes] = useState<FileDiagResult | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [drag, setDrag] = useState(false)
+  const [msg, setMsg] = useState('')
+
+  const run = async (payload: { path?: string; name?: string; size?: number; mtime?: number }) => {
+    if (busy) return
+    setBusy(true)
+    setMsg('')
+    try {
+      const r = await diagnoseFile(payload)
+      setRes(r)
+      if (!r.ok) setMsg(r.err || t('ex_fail'))
+      else if (r.path) setPath(r.path)
+    } catch {
+      setMsg(t('ex_fail'))
+    }
+    setBusy(false)
+  }
+
+  const choose = async () => {
+    const p = await pickFile()
+    if (p) {
+      setPath(p)
+      void run({ path: p })
+    } else {
+      setMsg(t('fdiag_need_path'))
+    }
+  }
+
+  const onDrop = (e: DragEvent<HTMLDivElement>) => {
+    e.preventDefault()
+    setDrag(false)
+    const f = e.dataTransfer.files?.[0]
+    if (!f) return
+    const full = (f as File & { path?: string }).path
+    if (full) {
+      setPath(full)
+      void run({ path: full })
+    } else {
+      // WebView2 里拖入的 File 没有绝对路径，用文件名+大小+修改时间反查索引。
+      void run({ name: f.name, size: f.size, mtime: f.lastModified / 1000 })
+    }
+  }
+
+  const color = (s: string) =>
+    s === 'ok' ? 'text-green-600' : s === 'warn' ? 'text-amber-600' : s === 'fail' ? 'text-red-500' : 'text-sub'
+
+  return (
+    <div data-file-diag="1" className="rounded-lg border border-line/70 p-3">
+      <div className="flex items-start justify-between gap-3">
+        <div className="min-w-0">
+          <div className="text-[13px] font-medium">{t('fdiag_title')}</div>
+          <div className="mt-0.5 text-[11px] leading-4 text-sub">{t('fdiag_hint')}</div>
+        </div>
+        <button
+          type="button"
+          disabled={busy}
+          onClick={() => void choose()}
+          className="shrink-0 rounded-md bg-accent px-3 py-1.5 text-[12px] font-medium text-white hover:opacity-90 disabled:opacity-60"
+        >
+          {t('fdiag_pick')}
+        </button>
+      </div>
+
+      <div
+        onDragOver={(e) => {
+          e.preventDefault()
+          setDrag(true)
+        }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={onDrop}
+        onClick={() => void choose()}
+        className={`mt-3 grid min-h-[112px] cursor-pointer place-items-center rounded-lg border-2 border-dashed px-4 py-5 text-center transition-colors ${
+          drag ? 'border-accent bg-accent/5' : 'border-line hover:border-accent/60'
+        }`}
+      >
+        <div>
+          <IconFile size={22} />
+          <div className="mt-1 text-[12px] leading-5 text-sub">
+            {busy ? t('checking') : t('fdiag_drop')}
+          </div>
+        </div>
+      </div>
+
+      <div className="mt-2 flex items-center gap-2">
+        <input
+          value={path}
+          onChange={(e) => setPath(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && path.trim()) void run({ path: path.trim() })
+          }}
+          placeholder={t('fdiag_path_ph')}
+          className="min-w-0 flex-1 rounded-md border border-line bg-bg px-2 py-1 text-[12px] outline-none focus:border-accent"
+        />
+        <button
+          type="button"
+          disabled={busy || !path.trim()}
+          onClick={() => void run({ path: path.trim() })}
+          className="shrink-0 rounded-md border border-line px-2.5 py-1 text-[12px] hover:bg-card disabled:opacity-50"
+        >
+          {t('fdiag_check')}
+        </button>
+      </div>
+
+      {msg && <div className="mt-2 text-[11px] leading-4 text-sub">{msg}</div>}
+
+      {res?.candidates && res.candidates.length > 0 && (
+        <div className="mt-2 rounded-md border border-line/60 p-2">
+          <div className="text-[11px] text-sub">{t('fdiag_candidates')}</div>
+          <div className="mt-1 max-h-28 overflow-auto">
+            {res.candidates.map((c) => (
+              <button
+                key={c.path}
+                type="button"
+                onClick={() => {
+                  setPath(c.path)
+                  void run({ path: c.path })
+                }}
+                className="block w-full truncate rounded px-1 py-0.5 text-left text-[11px] hover:bg-card"
+                title={c.path}
+              >
+                {c.path}
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {res?.checks && res.checks.length > 0 && (
+        <div className="mt-2 rounded-md border border-line/60">
+          {res.summary && (
+            <div className={`border-b border-line/60 px-2.5 py-2 text-[12px] font-medium ${color(res.summary.level)}`}>
+              {res.summary.title}
+              <div className="mt-0.5 text-[11px] font-normal leading-4 text-sub">{res.summary.detail}</div>
+            </div>
+          )}
+          {res.checks.map((c) => (
+            <div key={c.id} className="flex items-start gap-2 border-b border-line/50 px-2.5 py-1.5 last:border-b-0">
+              <span className={color(c.status)}>
+                {c.status === 'ok' ? '✓' : c.status === 'warn' ? '!' : c.status === 'fail' ? '×' : '·'}
+              </span>
+              <div className="min-w-0 flex-1">
+                <div className="text-[12px] font-medium">{c.title}</div>
+                <div className="text-[11px] leading-4 text-sub">{c.detail}</div>
+              </div>
+              {c.action && onAction && (
+                <button
+                  type="button"
+                  onClick={() => onAction(c.action || '')}
+                  className="shrink-0 rounded border border-line px-1.5 py-0.5 text-[11px] hover:bg-card"
+                >
+                  {c.action === 'ocr' ? t('why_act_ocr') : c.action === 'edit_query' ? t('why_act_query') : t('why_act_go')}
+                </button>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function WhyNotFoundModal({ open, onClose, q = '', onAction }: {
   open: boolean
   onClose: () => void
@@ -3137,10 +3548,14 @@ export function WhyNotFoundModal({ open, onClose, q = '', onAction }: {
         </button>
       </div>
 
+      <div className="mb-3">
+        <FileDiagTool onAction={onAction} />
+      </div>
+
       {checks.length > 0 && (
         <div className="mb-3 rounded-lg border border-line/70">
           <div className="border-b border-line/60 px-3 py-1.5 text-[11px] font-medium text-sub">
-            {q ? `本次查询「${q}」逐项体检` : '索引逐项体检'}
+            {q ? t('why_checks_title_q').replace('{q}', q) : t('why_checks_title')}
           </div>
           {checks.map((c) => (
             <div key={c.id} className="flex items-start gap-2 border-b border-line/50 px-3 py-1.5 text-[12px] last:border-b-0">
@@ -3159,7 +3574,7 @@ export function WhyNotFoundModal({ open, onClose, q = '', onAction }: {
                   }}
                   className="shrink-0 rounded border border-line px-1.5 py-0.5 text-[11px] hover:bg-card"
                 >
-                  {c.action === 'ocr' ? '批量 OCR' : c.action === 'edit_query' ? '改关键词' : '去处理'}
+                  {c.action === 'ocr' ? t('why_act_ocr') : c.action === 'edit_query' ? t('why_act_query') : t('why_act_go')}
                 </button>
               )}
             </div>
@@ -3700,13 +4115,13 @@ const KB = (): [string, string][] => [
   // 与第 310 项的网络搜索前缀，以前只在快搜窗里能用、设置页一个字都没写。
   ['Ctrl+C', t('kb10')],
   ['Ctrl+Shift+C', t('kb11')],
-  ['Ctrl/Shift+点击', t('kb12')],
+  [t('kb12_key'), t('kb12')],
   ['Ctrl+G', t('kb9')],
   ['Ctrl+S', t('kb5')],
   ['Ctrl+F', t('kb6')],
   ['Esc', t('kb7')],
   ['Ctrl Ctrl', t('kb8')],
-  ['dy / xhs / g + 空格', t('kb13')],
+  [t('kb13_key'), t('kb13')],
 ]
 
 /** 搜索框语法速览（帮助弹窗与侧栏「可用的语法」共用同一份，别写两份） */
@@ -3724,37 +4139,38 @@ export const QS = (): [string, string][] => [
 const CMDS = (): [string, string][] => [
   ['shot', t('cd1')],
   ['verify', t('cd2')],
-  ['cmd', t('cd3')],
-  ['psh', t('cd4')],
+  // 第 493 项：帮助页不再只列 cmd/psh 四条，和设置「命令」页共用同一份表。
+  ...COMMANDS.map((c) => [c.id, t(c.desc)] as [string, string]),
 ]
 
 const MORE = (): [string, string][] => [
   ['Empty', t('more1')],
-  ['右键', t('more2')],
+  [t('more2_key'), t('more2')],
   ['drop', t('more3')],
   ['▦', t('more4')],
-  ['托盘', t('more5')],
+  [t('more5_key'), t('more5')],
 ]
 
 /* ---------------------------------- 关于 ---------------------------------- */
 
 /** 档位话术：金额只是「心意的大小」，说法要轻松，不能像催付款 */
-const DONATE_NOTE: Record<number, string> = {
-  1: '随喜，一分也是心意',
-  2: '一瓶水，谢谢',
-  5: '支持一下',
-  6: '支持一下，谢谢你的时间',
-  10: '请我喝杯奶茶',
-  16: '请我喝杯奶茶，加个珍珠',
-  20: '一顿午饭，够我接着写了',
-  30: '一箱方便面，今晚不睡',
-  50: '请我吃顿饭',
-  66: '一顿好的，谢谢老板',
-  100: '你是真的觉得它好用',
+const DONATE_KEYS: Record<number, string> = {
+  1: 'donate_1',
+  2: 'donate_2',
+  5: 'donate_5',
+  6: 'donate_6',
+  10: 'donate_10',
+  16: 'donate_16',
+  20: 'donate_20',
+  30: 'donate_30',
+  50: 'donate_50',
+  66: 'donate_66',
+  100: 'donate_100',
 }
 function donateNote(amount: number): string {
-  if (!amount) return '请我喝杯奶茶，祝你天天开心'
-  return DONATE_NOTE[amount] || '谢谢你的支持'
+  if (!amount) return t('donate_default')
+  const key = DONATE_KEYS[amount]
+  return key ? t(key) : t('donate_thanks')
 }
 
 /** 收款码：图片放在 assets/donate*.png，一张或多张（文件名里的数字就是档位）。
@@ -4177,6 +4593,93 @@ function LicenseBox({ open, pushedRight }: { open: boolean; pushedRight?: boolea
   )
 }
 
+/** 第 482 项：性能与使用统计从「关于」挪到「文件搜索 → 更多维护」。它测的是
+ *  搜索通道和本机调用量，不是软件身份/版本信息；放在关于里会让人误以为
+ *  是产品介绍。组件只在展开「更多维护」时挂载，不会每次进设置都打 /api/metrics。 */
+function PerfStats() {
+  const [bench, setBench] = useState<{ state: 'idle' | 'busy' | 'done' | 'err'; text?: string }>({ state: 'idle' })
+  const [metrics, setMetrics] = useState<{ name: string; calls: number; p50?: number; p95?: number; h24?: { calls: number; bad: number; bad_rate: number } }[]>([])
+
+  useEffect(() => {
+    // 只读本机聚合数（调用次数/耗时），不含搜索词与路径
+    fetch('/api/metrics')
+      .then((r) => r.json())
+      .then((m) => {
+        const rows = Array.isArray(m?.features) ? m.features : []
+        rows.sort((a: { calls?: number }, b: { calls?: number }) => Number(b.calls || 0) - Number(a.calls || 0))
+        setMetrics(rows.slice(0, 6))
+      })
+      .catch(() => {})
+  }, [])
+
+  /* 固定查询跑 1 次预热 + 3 次计时，取中位数；走主界面同一条 /api/files 通道。 */
+  const doBench = async () => {
+    setBench({ state: 'busy', text: t('about_bench_running') })
+    const one = async () => {
+      const t0 = performance.now()
+      const r = await fetch('/api/files?q=e&s=rel')
+      const d = await r.json()
+      return { ms: performance.now() - t0, n: Array.isArray(d?.items) ? d.items.length : 0 }
+    }
+    try {
+      await one()
+      const runs = [await one(), await one(), await one()].sort((a, b) => a.ms - b.ms)
+      const med = runs[1]
+      setBench({
+        state: 'done',
+        text: t('about_bench_done')
+          .replace('{ms}', String(Math.round(med.ms)))
+          .replace('{n}', String(med.n)),
+      })
+    } catch {
+      setBench({ state: 'err', text: t('about_bench_fail') })
+    }
+  }
+
+  return (
+    <div className="mt-3 border-t border-line/60 pt-3">
+      <div className="mb-1.5 text-[12px] text-sub">{t('about_perf')}</div>
+      <div className="flex flex-wrap items-center gap-2">
+        <button
+          onClick={doBench}
+          disabled={bench.state === 'busy'}
+          data-act="bench-search"
+          className="rounded-md border border-line px-2.5 py-1 text-[12px] hover:bg-card disabled:opacity-60"
+        >
+          {bench.state === 'busy' ? t('about_bench_running') : t('about_bench')}
+        </button>
+        <span className={`text-[12px] ${bench.state === 'err' ? 'text-red-500' : 'text-sub'}`}>
+          {bench.text || ''}
+        </span>
+      </div>
+      {metrics.length > 0 && (
+        <div className="mt-2 overflow-hidden rounded-md border border-line">
+          <div className="flex items-center justify-between bg-card px-2 py-1 text-[11px] text-sub">
+            <span>{t('about_usage')}</span>
+            <span className="tabular-nums">{t('about_usage_hint')}</span>
+          </div>
+          {metrics.map((m) => (
+            <div key={m.name} className="flex items-center gap-2 border-t border-line px-2 py-1 text-[11px]">
+              <span className="min-w-0 flex-1 truncate font-mono">{m.name}</span>
+              <span className="shrink-0 tabular-nums text-sub">
+                {Number(m.calls || 0).toLocaleString()} {t('about_usage_calls')}
+              </span>
+              {m.p95 != null && (
+                <span className="shrink-0 tabular-nums text-sub">p95 {Math.round(Number(m.p95))} ms</span>
+              )}
+              {m.h24 && m.h24.bad > 0 && (
+                <span className="shrink-0 tabular-nums text-red-500">
+                  {m.h24.bad}/{m.h24.calls}
+                </span>
+              )}
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}
+
 /** 第 301 项：原来是独立的 AboutModal（设置和侧栏各自弹一个窗）。
  *  现在整块内容搬进设置的「关于」分区，不再有单独的关于页 —— 但里面
  *  查更新 / 授权胶囊 / 官方链接 / 赞助入口的逻辑一行没动。 */
@@ -4191,9 +4694,6 @@ export function AboutSection({ onSupport }: {
     state: 'idle',
   })
   const [installing, setInstalling] = useState(false)
-  /** 第 469 项 P3：关于页搜索速度测试 + 本机使用统计 */
-  const [bench, setBench] = useState<{ state: 'idle' | 'busy' | 'done' | 'err'; text?: string }>({ state: 'idle' })
-  const [metrics, setMetrics] = useState<{ name: string; calls: number; p50?: number; p95?: number; h24?: { calls: number; bad: number; bad_rate: number } }[]>([])
   /** 第 380 项：开源组件弹窗（许可清单 + 模型工件指纹） */
   const [ossOpen, setOssOpen] = useState(false)
   /** 一键升级的下载进度（-1 = 还没拿到第一拍）；后端异步下载，前端轮询 */
@@ -4203,15 +4703,6 @@ export function AboutSection({ onSupport }: {
     // 分区是按需挂载的（切到别的分区就卸载），所以这里不用再判 open
     getStats().then(setStats).catch(() => {})
     getPing().then(setPing).catch(() => {})
-    // 使用统计只读本机聚合数（调用次数/耗时），不含搜索词与路径
-    fetch('/api/metrics')
-      .then((r) => r.json())
-      .then((m) => {
-        const rows = Array.isArray(m?.features) ? m.features : []
-        rows.sort((a: { calls?: number }, b: { calls?: number }) => Number(b.calls || 0) - Number(a.calls || 0))
-        setMetrics(rows.slice(0, 6))
-      })
-      .catch(() => {})
     setUp({ state: 'idle' })
     return () => {
       if (dlTimer.current) window.clearInterval(dlTimer.current)
@@ -4272,31 +4763,6 @@ export function AboutSection({ onSupport }: {
       }
     }, 700)
     dlTimer.current = id
-  }
-
-  /* 第 469 项：搜索速度测试。固定查询跑 1 次预热 + 3 次计时，取中位数；
-     走的就是主界面同一条 /api/files 通道，测出来不是「假接口」的数字。 */
-  const doBench = async () => {
-    setBench({ state: 'busy', text: t('about_bench_running') })
-    const one = async () => {
-      const t0 = performance.now()
-      const r = await fetch('/api/files?q=e&s=rel')
-      const d = await r.json()
-      return { ms: performance.now() - t0, n: Array.isArray(d?.items) ? d.items.length : 0 }
-    }
-    try {
-      await one()
-      const runs = [await one(), await one(), await one()].sort((a, b) => a.ms - b.ms)
-      const med = runs[1]
-      setBench({
-        state: 'done',
-        text: t('about_bench_done')
-          .replace('{ms}', String(Math.round(med.ms)))
-          .replace('{n}', String(med.n)),
-      })
-    } catch {
-      setBench({ state: 'err', text: t('about_bench_fail') })
-    }
   }
 
   return (
@@ -4374,48 +4840,6 @@ export function AboutSection({ onSupport }: {
             <div className="pt-1 text-[11px] leading-4 text-sub">
               {dlPct >= 100 ? t('about_dl_hint') : t('about_downloading')}
             </div>
-          </div>
-        )}
-      </div>
-
-      {/* 第 469 项 P3：本机性能与使用统计。都只读本机数据，不上传。 */}
-      <div className="mt-3 border-t border-line pt-3">
-        <div className="mb-1.5 text-[12px] text-sub">{t('about_perf')}</div>
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            onClick={doBench}
-            disabled={bench.state === 'busy'}
-            data-act="bench-search"
-            className="rounded-md border border-line px-2.5 py-1 text-[12px] hover:bg-card disabled:opacity-60"
-          >
-            {bench.state === 'busy' ? t('about_bench_running') : t('about_bench')}
-          </button>
-          <span className={`text-[12px] ${bench.state === 'err' ? 'text-red-500' : 'text-sub'}`}>
-            {bench.text || ''}
-          </span>
-        </div>
-        {metrics.length > 0 && (
-          <div className="mt-2 overflow-hidden rounded-md border border-line">
-            <div className="flex items-center justify-between bg-card px-2 py-1 text-[11px] text-sub">
-              <span>{t('about_usage')}</span>
-              <span className="tabular-nums">{t('about_usage_hint')}</span>
-            </div>
-            {metrics.map((m) => (
-              <div key={m.name} className="flex items-center gap-2 border-t border-line px-2 py-1 text-[11px]">
-                <span className="min-w-0 flex-1 truncate font-mono">{m.name}</span>
-                <span className="shrink-0 tabular-nums text-sub">
-                  {Number(m.calls || 0).toLocaleString()} {t('about_usage_calls')}
-                </span>
-                {m.p95 != null && (
-                  <span className="shrink-0 tabular-nums text-sub">p95 {Math.round(Number(m.p95))} ms</span>
-                )}
-                {m.h24 && m.h24.bad > 0 && (
-                  <span className="shrink-0 tabular-nums text-red-500">
-                    {m.h24.bad}/{m.h24.calls}
-                  </span>
-                )}
-              </div>
-            ))}
           </div>
         )}
       </div>
@@ -5347,7 +5771,7 @@ export function Preview({
           if (alive) setInline({ st: 'ok', sheets })
         } else if (inlineExt === 'pptx') {
           const slides = await readPptxSlides(row.p, 8, INLINE_MAX_BYTES)
-          if (alive) setInline(slides.length ? { st: 'ok', slides } : { st: 'fail', why: '幻灯片里没有可读文字' })
+          if (alive) setInline(slides.length ? { st: 'ok', slides } : { st: 'fail', why: t('pv_no_text') })
         } else {
           if (alive) setInline({ st: 'idle' })
         }
@@ -5487,8 +5911,8 @@ export function Preview({
       {canThumb && isOfficePage && !thmbOk && !inlinePrimary && !thumbBad && (
         <div className="-mt-0.5 mb-2 text-center text-[10px] text-sub">
           {thumbBad
-            ? '这份文档没能生成页图预览（文件太大或排版引擎卡住了），点「打开」直接看原件即可'
-            : '首次预览正在排版转换，大文件要十几秒（转好会缓存，下次秒开）'}
+            ? t('pv_thumb_fail')
+            : t('pv_thumb_first')}
         </div>
       )}
       {isPdf && pages > 1 && (
@@ -5512,13 +5936,15 @@ export function Preview({
                   setPage(hitPages[Math.max(0, i - 1)])
                 }}
                 disabled={hitPages.indexOf(page) <= 0}
-                title="上一处命中"
+                title={t('pv_hit_prev')}
                 className="px-0.5 hover:text-ink disabled:opacity-30"
               >
                 ‹
               </button>
               <span className="tabular-nums">
-                命中 {Math.max(1, hitPages.indexOf(page) + 1)} / {hitPages.length}
+                {t('pv_hit_count')
+                  .replace('{i}', String(Math.max(1, hitPages.indexOf(page) + 1)))
+                  .replace('{n}', String(hitPages.length))}
               </span>
               <button
                 onClick={() => {
@@ -5526,27 +5952,27 @@ export function Preview({
                   setPage(hitPages[Math.min(hitPages.length - 1, (i < 0 ? 0 : i) + 1)])
                 }}
                 disabled={hitPages.indexOf(page) >= hitPages.length - 1}
-                title="下一处命中"
+                title={t('pv_hit_next')}
                 className="px-0.5 hover:text-ink disabled:opacity-30"
               >
                 ›
               </button>
             </span>
           ) : hitPages && hitPages.length === 1 ? (
-            <span className="text-[10px] opacity-70">命中 1 / 1</span>
+            <span className="text-[10px] opacity-70">{t('pv_hit_one')}</span>
           ) : (
             <>
               {hitPg > 0 && page !== hitPg && (
                 <button
                   onClick={() => setPage(hitPg)}
-                  title={`关键词命中第 ${hitPg} 页`}
+                  title={t('pv_hit_jump_title').replace('{n}', String(hitPg))}
                   className="rounded border border-line px-1.5 py-0.5 text-[10px] hover:text-ink"
                 >
-                  命中 {hitPg}
+                  {t('pv_hit_jump').replace('{n}', String(hitPg))}
                 </button>
               )}
               {hitPg > 0 && page === hitPg && (
-                <span className="text-[10px] opacity-70">命中页</span>
+                <span className="text-[10px] opacity-70">{t('pv_hit_page')}</span>
               )}
             </>
           )}
@@ -5567,14 +5993,16 @@ export function Preview({
         <div className="mb-1 text-center text-[10px] text-sub">
           {ocrProg
             ? (ocrProg[1] > 0
-              ? `图片型页面：正在识别第 ${ocrProg[0]} / ${ocrProg[1]} 页，找到命中词就跳过去…`
-              : `图片型页面：正在识别第 ${ocrProg[0]} 页，找到命中词就跳过去…`)
-            : '这份文件里是图片，OCR 已识别完，页面上没找到这个词；文字内容见下面「命中的正文」'}
+              ? t('pv_ocr_progress')
+                .replace('{i}', String(ocrProg[0]))
+                .replace('{n}', String(ocrProg[1]))
+              : t('pv_ocr_progress_one').replace('{i}', String(ocrProg[0])))
+            : t('pv_ocr_done')}
         </div>
       )}
       {q && isPdf && hitPages && hitPages.length === 0 && !ocrProg && !ocrDone && (
         <div className="mb-1 text-center text-[10px] text-sub">
-          正文未命中，仅文件名命中；下面「命中的正文」为空时说明这份文档里没有这个词。
+          {t('pv_body_miss')}
         </div>
       )}
       {zoom && !thumbBad && (
@@ -5606,7 +6034,7 @@ export function Preview({
                   e.stopPropagation()
                   stepBy(-1)
                 }}
-                aria-label={isPdf && pages > 1 ? t('prev') : '上一张'}
+                aria-label={isPdf && pages > 1 ? t('prev') : t('pv_prev_image')}
                 className="fixed left-2 top-1/2 z-[71] grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full bg-black/50 text-[18px] text-white hover:bg-black/70"
               >
                 ‹
@@ -5616,7 +6044,7 @@ export function Preview({
                   e.stopPropagation()
                   stepBy(1)
                 }}
-                aria-label={isPdf && pages > 1 ? t('next') : '下一张'}
+                aria-label={isPdf && pages > 1 ? t('next') : t('pv_next_image')}
                 className="fixed right-2 top-1/2 z-[71] grid h-10 w-10 -translate-y-1/2 place-items-center rounded-full bg-black/50 text-[18px] text-white hover:bg-black/70"
               >
                 ›
@@ -5625,8 +6053,8 @@ export function Preview({
           )}
           <div className="pointer-events-none fixed bottom-4 left-0 right-0 text-center text-[11px] text-white/80">
             {name}
-            {isPdf && pages > 1 ? ` · ${page} / ${pages}` : ''} · {Math.round(scale * 100)}% · 滚轮缩放 · ← →{' '}
-            {isPdf && pages > 1 ? '翻页' : '翻图'} · {t('close')}（Esc / 点空白）
+            {isPdf && pages > 1 ? ` · ${page} / ${pages}` : ''} · {Math.round(scale * 100)}% · {t('pv_zoom_hint')} · ← →{' '}
+            {isPdf && pages > 1 ? t('pv_page_word') : t('pv_image_word')} · {t('close')}{t('pv_close_esc')}
           </div>
         </div>
       )}
@@ -5656,11 +6084,11 @@ export function Preview({
         <div className="mt-3">
           <div className="mb-1 flex items-center justify-between text-[10px] text-sub">
             <span>
-              {inlineExt === 'docx' ? '版面预览' : SHEET_EXT.includes(inlineExt) ? '表格预览' : '幻灯片预览'}
-              {inline.st === 'ok' && inline.pages ? ` · ${inline.pages} 页` : ''}
+              {inlineExt === 'docx' ? t('pv_layout') : SHEET_EXT.includes(inlineExt) ? t('pv_sheet') : t('pv_slides')}
+              {inline.st === 'ok' && inline.pages ? t('pv_pages_suffix').replace('{n}', String(inline.pages)) : ''}
             </span>
             {inline.st === 'loading' && <span>{t('dtl_reading')}</span>}
-            {inlineOversize && <span>大于 48MB，不自动渲染</span>}
+            {inlineOversize && <span>{t('pv_oversize')}</span>}
           </div>
           {canInlineView && !inlinePrimary && (
             <div
@@ -5756,7 +6184,7 @@ export function Preview({
             <div className="max-h-[46vh] space-y-1 overflow-auto">
               {inline.slides.map((sl) => (
                 <div key={sl.n} className="rounded-md border border-line bg-card px-2 py-1.5">
-                  <div className="mb-0.5 text-[10px] text-sub">第 {sl.n} 页</div>
+                  <div className="mb-0.5 text-[10px] text-sub">{t('pv_slide_page').replace('{n}', String(sl.n))}</div>
                   <div className="text-[11px] font-medium leading-4">
                     <HiText text={String(sl.title || '')} q={q} strong />
                   </div>
@@ -5775,7 +6203,7 @@ export function Preview({
           )}
           {inline.st === 'fail' && !thumbBad && (
             <div className="rounded-md bg-card px-2 py-1.5 text-[10px] leading-4 text-sub">
-              这份文档的版面试不出来（可能是受保护或加密的文件），点「打开」看原件即可
+              {t('pv_fail')}
             </div>
           )}
         </div>
@@ -5852,9 +6280,9 @@ export function Preview({
           <button
             onClick={() => setDocOpen(true)}
             className="rounded-md border border-accent px-2.5 py-1 text-[11px] text-accent hover:bg-card"
-            title="按原版式渲染这份文档（不打开 Office）"
+            title={t('dtl_layout_tip')}
           >
-            预览版面
+            {t('dtl_layout_btn')}
           </button>
         )}
         <button onClick={onReveal} className="rounded-md border border-line px-2.5 py-1 text-[11px] hover:bg-card">

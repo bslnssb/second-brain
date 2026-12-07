@@ -281,7 +281,7 @@ export function TitleBar({
       const r = await checkUpdate()
       if (!r.ok) {
         setUpState('err')
-        setUpText('检查失败')
+        setUpText(t('up_check_fail'))
         resetTimer.current = window.setTimeout(() => {
           setUpState('idle')
           setUpText(null)
@@ -303,7 +303,7 @@ export function TitleBar({
       }
     } catch {
       setUpState('err')
-      setUpText('检查失败')
+      setUpText(t('up_check_fail'))
       resetTimer.current = window.setTimeout(() => {
         setUpState('idle')
         setUpText(null)
@@ -352,7 +352,7 @@ export function TitleBar({
         if ((e.target as HTMLElement).closest('[data-nodrag]')) return
         cmd('max')
       }}
-      className="sb-titlebar relative flex h-[36px] shrink-0 select-none items-center border-b border-line bg-bg pl-3"
+      className="sb-titlebar relative flex h-[36px] shrink-0 select-none items-center bg-bg pl-3"
     >
       {/* 第 375 项：窗口顶边那 6px 是缩放热区。它落在客户区里 → 按下去先被 WebView2
           接走，系统缩放循环轮不到（用户描述：标题栏最上面拖不动、拉不了高度）。
@@ -480,7 +480,7 @@ export function TitleBar({
               e.preventDefault()
               snipMenuOpen()
             }}
-            title={`${t('snip_btn')} · ${t('snip_trans_btn')}（右键 / 长按）`}
+            title={`${t('snip_btn')} · ${t('snip_trans_btn')}${t('snip_more_suffix')}`}
             aria-label={`${t('snip_btn')} / ${t('snip_trans_btn')}`}
             data-act="snip"
           >

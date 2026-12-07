@@ -1,13 +1,13 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { baseName, dirName, fmtSize, fmtTime, mergeHits, midName, nextSortCol, setTimeFormat, SORT_KEYS, type Hit, type SortCol, type SortColState, type SortKey } from './lib/hits'
 import { parseQSyn } from './lib/qsyn'
+import { cleanArg, parseCommand, type ParsedCmd } from './lib/commands'
 import { previewOpenOnStart } from './lib/previewState'
 import { DiagnosticsModal, Preview, SettingsDrawer, SupportModal, WhyNotFoundModal } from './ui/panels'
 import type { SecId } from './ui/panels'
 import { useColResize } from './ui/useColResize'
 import { TitleBar } from './ui/titlebar'
 import { OcrBatchModal } from './ui/ocrbatch'
-import { PerfPopover } from './ui/perf'
 import { SnipModal, type SnipResultData } from './ui/snipmodal'
 import { ClipboardModal } from './ui/ClipboardModal'
 import { TranslateModal } from './ui/TranslateModal'
@@ -18,7 +18,7 @@ import { crumb } from './lib/errhook'
 import { nextKind } from './lib/sidebar'
 import { ContextMenu, ReverseModal, ZipToast, type MenuItem } from './ui/context'
 import { Onboarding } from './ui/onboarding'
-import { dialogJump, exportResults, getCompact, getIndexHealth, getLocaleInfo, getOcrBatch, getPage, getSettings, getWall, openPage, savedOp, startIndexUpdate, type IndexHealth, type OcrBatchStatus, type WallState } from './api'
+import { dialogJump, exportResults, getCompact, getIndexHealth, getLocaleInfo, getOcrBatch, getPage, getSettings, getWall, openPage, runCmd, savedOp, startIndexUpdate, type IndexHealth, type OcrBatchStatus, type WallState } from './api'
 import { applyPalette, hasOwnVars, paletteBgHex, paletteDark, paletteVarsOf, readPalette } from './lib/palette'
 import { Wallpaper } from './ui/appearance'
 import {
@@ -43,7 +43,6 @@ import {
   IconTranslate,
   IconVideo,
   IconAudio,
-  IconGauge,
   IconRefresh,
 } from './ui/icons'
 
@@ -51,7 +50,7 @@ type Stats = { files: number; docs: number }
 const THUMB_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'pdf', 'docx', 'xlsx', 'pptx']
 const APP_EXTS = ['.exe', '.lnk', '.bat', '.cmd', '.msi', '.appref-ms', '.url', '.ps1']
 
-type Row = Hit & { dn?: string; z?: number; d?: string; e?: string; b?: string; alts?: number; pin?: number; off?: boolean }
+type Row = Hit & { dn?: string; z?: number; d?: string; e?: string; b?: string; alts?: number; pin?: number; off?: boolean; sem?: number }
 
 const sortLabel = (k: SortKey) => t('sort_' + k)
 
@@ -515,7 +514,7 @@ export default function App() {
     const q = new URLSearchParams(location.search)
     if (q.get('panel') === 'help') return 'help'
     const sec = q.get('sec')
-    const all: SecId[] = ['general', 'appearance', 'hotkey', 'files', 'sidebar', 'mini', 'web', 'network', 'ai', 'translate', 'help', 'about']
+    const all: SecId[] = ['general', 'appearance', 'hotkey', 'commands', 'files', 'sidebar', 'mini', 'web', 'network', 'ai', 'translate', 'help', 'about']
     return all.includes(sec as SecId) ? (sec as SecId) : undefined
   })
   /** 任何入口要「看使用帮助」都走这里：开设置 + 直接切到 help 分区 */
@@ -530,14 +529,27 @@ export default function App() {
   useEffect(() => {
     crumb('panel', panel || 'main')
   }, [panel])
-  /** 自绘标题栏（第 180 项）：和 Python 摘系统标题栏读的是同一个开关 */
-  const [customTitle, setCustomTitle] = useState(false)
+  /** 自绘标题栏（第 180 项）：和 Python 摘系统标题栏读的是同一个开关。
+   *  第 485 项：不能从 false 起步等 /api/ping —— 安装版 Python 已经把系统标题栏
+   *  摘掉了，ping 只要慢一拍/失败一次，页面就会先画成「没有标题栏」的死窗口
+   *  （截图里那排动作按钮全掉到搜索框下面，就是 !customTitle 的兜底分支）。
+   *  Python 在 index.html 里先注入 __SB_TITLEBAR__；WebView2 里再保底为 true，
+   *  只有 ping 明确回 false（系统标题栏还在）才关。 */
+  const bootTitle = (() => {
+    try {
+      const v = (window as any).__SB_TITLEBAR__
+      if (typeof v === 'boolean') return v
+      return !!(window as any).chrome?.webview
+    } catch {
+      return false
+    }
+  })()
+  const [customTitle, setCustomTitle] = useState(bootTitle)
   /** 体检与报错弹窗（第 181 项）：独立显示，不再跳设置 */
   const [diagOpen, setDiagOpen] = useState(false)
   /** 赞助弹窗（第 185 项）：打赏从「关于」里独立出来，标题栏/顶栏一个键直达 */
   const [supportOpen, setSupportOpen] = useState(false)
-  /** 第 404 项：性能监控小浮层（只在打开时轮询，关掉就一点不占） */
-  const [perfOpen, setPerfOpen] = useState(false)
+  /** 第 491 项：性能监控不再单独开浮层，已并入「体检与报错」弹窗 */
   /** 屏幕截图识字结果弹层与数据 */
   const [snipOpen, setSnipOpen] = useState(false)
   const [snipResult, setSnipResult] = useState<SnipResultData | null>(null)
@@ -772,11 +784,28 @@ export default function App() {
   // 自绘标题栏（第 180 项）：/api/ping 的 titlebar 来自 settings.json，和 Python
   // 启动时摘不摘系统标题栏是同一个值。这里必须**无条件**问一次，不能挂在语言那一支上
   // （用户在本机选过语言时那一支会提前 return）。
+  // 第 485 项：启动瞬间后端可能还没把真实状态写进 ping，失败/慢一拍都不能把标题栏
+  // 留在「没有」的状态；保留 index.html 注入的初值，只有拿到明确的布尔值才覆盖。
   useEffect(() => {
-    fetch('/api/ping')
-      .then((r) => r.json())
-      .then((v) => setCustomTitle(!!(v && v.titlebar)))
-      .catch(() => {})
+    let dead = false
+    let timer = 0
+    const ask = (n: number) => {
+      fetch('/api/ping')
+        .then((r) => r.json())
+        .then((v) => {
+          if (dead || !v || typeof v.titlebar !== 'boolean') return
+          setCustomTitle(!!v.titlebar)
+        })
+        .catch(() => {
+          if (dead || n >= 4) return
+          timer = window.setTimeout(() => ask(n + 1), 400)
+        })
+    }
+    ask(0)
+    return () => {
+      dead = true
+      window.clearTimeout(timer)
+    }
   }, [])
 
   // 第 327 项：左栏那三块显不显示，是设置里存的（默认都显示）。
@@ -891,6 +920,105 @@ export default function App() {
   const qEl = useRef<HTMLInputElement>(null)
 
   const syn = useMemo(() => parseQSyn(q), [q])
+
+  /* 第 493 项：关键字命令。只认完整关键字（或「关键字 + 参数」），
+     不做前缀匹配 —— 输入 s 不会突然冒出 shutdown。 */
+  const cmdNow = useMemo(() => parseCommand(q), [q])
+
+  const cmdErr = useCallback((err?: string) => {
+    const map: Record<string, string> = {
+      uac: 'cmd_err_uac',
+      exists: 'cmd_err_exists',
+      name: 'cmd_err_name',
+      dir: 'cmd_err_dir',
+      uninstaller: 'cmd_err_uninstaller',
+      hosts: 'cmd_err_hosts',
+      kind: 'cmd_err_kind',
+    }
+    setToast(t(map[String(err || '')] || 'cmd_err_generic'))
+  }, [])
+
+  /** 执行一条关键字命令；危险动作先 confirm，用户点取消就什么也不做。 */
+  const runListaryCmd = useCallback(
+    async (parsed: ParsedCmd) => {
+      const { def, arg } = parsed
+      if (def.arg === 'name' && !arg) {
+        setToast(t('cmd_need_name'))
+        return
+      }
+      if (def.confirm) {
+        const key = 'cmd_confirm_' + def.confirm
+        if (!window.confirm(t(key))) return
+      }
+      try {
+        if (def.id === 'opt') {
+          setPanel('settings')
+          setSettingsSec('general')
+          setQ('')
+          return
+        }
+        if (def.id === 'rebuild') {
+          const r = await api<{ ok?: boolean }>('/api/discover', { method: 'POST', body: '{}' })
+          setToast(t(r.ok ? 'cmd_done_rebuild' : 'cmd_err_busy'))
+          if (r.ok) setQ('')
+          return
+        }
+        if (def.id === '..') {
+          const base = folder || (pickP ? dirName(pickP) : '')
+          if (!base) {
+            setToast(t('cmd_err_dir'))
+            return
+          }
+          const parent = dirName(base)
+          if (!parent || parent === base) {
+            setToast(t('cmd_err_root'))
+            return
+          }
+          if (!(await openRow(parent))) {
+            setToast(t('cmd_err_open'))
+            return
+          }
+          setFolder('')
+          setQ('')
+          setToast(t('cmd_done_up'))
+          return
+        }
+        if (def.id === 'mkdir' || def.id === 'touch') {
+          const dir = folder || (pickP ? dirName(pickP) : '')
+          const r = await runCmd(def.id, dir, cleanArg(arg))
+          if (!r.ok) {
+            cmdErr(r.err)
+            return
+          }
+          setToast(t(def.id === 'mkdir' ? 'cmd_done_mkdir' : 'cmd_done_touch'))
+          setQ('')
+          setReload((x) => x + 1)
+          return
+        }
+        const r = await runCmd(def.id, cleanArg(arg))
+        if (!r.ok) {
+          cmdErr(r.err)
+          return
+        }
+        const done: Record<string, string> = {
+          cmd: 'cmd_done_cmd',
+          cmda: 'cmd_done_cmda',
+          psh: 'cmd_done_psh',
+          psha: 'cmd_done_psha',
+          shutdown: 'cmd_done_shutdown',
+          reboot: 'cmd_done_reboot',
+          uninstall: 'cmd_done_uninstall',
+          connections: 'cmd_done_connections',
+          hosts: 'cmd_done_hosts',
+        }
+        setToast(t(done[def.id] || 'cmd_done_generic'))
+        setQ('')
+      } catch {
+        setToast(t('cmd_err_generic'))
+      }
+    },
+    [folder, pickP, cmdErr],
+  )
 
   /** 导出当前结果（Pro，第 140 项）。后端自己写文件并定位，这里只提示。 */
   const doExport = async () => {
@@ -1154,6 +1282,15 @@ export default function App() {
   // 搜索：两种来源并行——文件名索引（/api/files，快、量大）与正文命中（/api，带相关度）
   useEffect(() => {
     const my = ++seq.current
+    /* 第 493 项：整串就是一条关键字命令时不查文件 —— 输入 cmd 不是为了找
+       名叫 cmd 的文件；结果区只留一条「按 Enter 执行」的提示。 */
+    if (parseCommand(q)) {
+      setBusy(false)
+      setRows([])
+      setPicked(0)
+      setPickP('')
+      return
+    }
     // 第 229 项四轮：空着打字框点「全部/文件名/正文」也要有反应 —— 走同一管道：
     // /api/files 空关键词=最近文件、/api 空=最近文档（后端配合），scope 照旧
     // 决定请求哪几路。以前直接清空返回，点了筛选没任何反应（用户实测反馈）。
@@ -1203,7 +1340,8 @@ export default function App() {
                 : Promise.resolve({ items: [] as Row[], st: '', busy: false }))
             : api<{ items: Row[]; st: string; busy?: boolean }>(
                 `/api/files?q=${encodeURIComponent(filesQ)}&n=200&s=${sort}` +
-                  (folder ? `&pf=${encodeURIComponent(folder)}` : ''),
+                  (folder ? `&pf=${encodeURIComponent(folder)}` : '') +
+                  (scope === 'name' ? '&sem=0' : ''),
               ),
           // 第 335 项：**空关键词不搜正文**。后端 /api?q= 会当「最近文档」回 60 条正文命中，
           // 于是首页凭空多出一句「以下 60 条命中在文档正文里」，用户压根没搜索。
@@ -1763,7 +1901,12 @@ export default function App() {
             }}
             onKeyDown={(e) => {
               if (atKey(e)) return
-              if (e.key === 'Enter' && pastedImg) {
+              /* 第 493 项：关键字命令优先于普通搜索。完整关键字才会走到这里，
+                 `cmd` 不会再当成文件名去查库。 */
+              if (e.key === 'Enter' && cmdNow && !pastedImg && !atOpen) {
+                e.preventDefault()
+                void runListaryCmd(cmdNow)
+              } else if (e.key === 'Enter' && pastedImg) {
                 e.preventDefault()
                 setPreviewImgOpen(false)
                 void doOcrPastedImg()
@@ -1875,6 +2018,37 @@ export default function App() {
             </div>
           )}
         </div>
+          {/* 第 493 项：关键字命令的确认条。列在搜索框下方，告诉用户
+              「这不是文件名，按 Enter 会执行什么」；设置「命令」页有全表。 */}
+          {cmdNow && !atOpen && (
+            <div
+              data-cmd-hint={cmdNow.def.id}
+              className="rounded-xl border border-line bg-card px-3 py-2.5 shadow-xl"
+            >
+              <div className="flex items-center gap-2">
+                <code className="rounded bg-accent/10 px-1.5 py-0.5 text-[12px] font-semibold text-accent">
+                  {cmdNow.def.id}
+                </code>
+                <span className="min-w-0 flex-1 truncate text-[13px] text-ink">
+                  {t(cmdNow.def.desc)}
+                </span>
+                <button
+                  type="button"
+                  className="shrink-0 rounded-lg bg-accent px-2.5 py-1 text-[12px] font-medium text-white hover:opacity-90"
+                  onClick={() => void runListaryCmd(cmdNow)}
+                >
+                  {t('cmd_run')}
+                </button>
+              </div>
+              <div className="mt-1.5 text-[11.5px] text-sub">
+                {cmdNow.def.arg === 'name' && !cmdNow.arg
+                  ? t('cmd_need_name')
+                  : t(cmdNow.def.confirm ? 'cmd_hint_confirm' : 'cmd_hint_enter')}
+                {' · '}
+                <span className="text-sub/80">{cmdNow.def.usage}</span>
+              </div>
+            </div>
+          )}
         {/* flex-wrap：顶栏右侧现在有 5 个图标按钮，窄窗口下必须能换行，
             否则会被裁掉（第 178 项加体检/报错时实测 640px 宽会溢出） */}
         <div className="flex flex-wrap items-center gap-2">
@@ -1895,10 +2069,10 @@ export default function App() {
             </button>
           ))}
           <span
-            title="本地语义搜索：不默认上传，后续版本可开关"
+            title={t('scope_semantic_tip')}
             className="cursor-not-allowed rounded px-2 py-1 text-sub/50"
           >
-            语义
+            {t('scope_semantic')}
           </span>
         </div>
         {/* 第 315 项：原来这里是一段「时间轴：最近 14 天 · N 个」+ 7/30 天快捷按钮，
@@ -2033,18 +2207,6 @@ export default function App() {
         >
           <IconGear size={15} />
         </button>
-        {/* 第 404 项：性能监控。放在齿轮左边，点开是个小浮层（不跳设置、不弹大窗） */}
-        <div className="relative">
-          <button
-            className={`grid h-9 w-9 place-items-center rounded-lg border border-line ${perfOpen ? 'text-accent' : 'text-sub'} hover:text-ink`}
-            onClick={() => setPerfOpen((v) => !v)}
-            title={t('perf_title')}
-            aria-label={t('perf_title')} data-act="perf"
-          >
-            <IconGauge size={15} />
-          </button>
-          {perfOpen && <PerfPopover onClose={() => setPerfOpen(false)} />}
-        </div>
         </div>
       </header>
 
@@ -2344,7 +2506,7 @@ export default function App() {
         {/* 第 459 项：外部来源分组。它是本地结果的补充，不参与键盘上下选择。 */}
         <SourceHits
           q={q}
-          enabled={!extClash}
+          enabled={!extClash && !cmdNow}
           onCount={setSrcCount}
           onOpenPath={(p) => {
             void openRow(p)
@@ -2352,7 +2514,7 @@ export default function App() {
           toast={setToast}
         />
 
-        {q.trim() && !busy && shown.length === 0 && srcCount === 0 && (
+        {q.trim() && !cmdNow && !busy && shown.length === 0 && srcCount === 0 && (
           <div className="grid h-full place-items-center text-center text-sub">
             <div>
               <div className="text-[15px] text-ink">
@@ -2446,9 +2608,14 @@ export default function App() {
                   <span className="min-w-0" title={r.dn || r.n}>
                     <span className="block truncate">
                       <Hi text={midName(String(r.dn || r.n || r.p.split(/[\\/]/).pop() || ''), 80)} q={q} />
-                      {scope === 'all' && (
+                      {scope === 'all' && !r.sem && (
                         <span className="ml-1.5 rounded bg-card px-1 py-[1px] align-[1px] text-[9.5px] font-normal text-sub">
                           {r.ty === 'hit' ? t('match_body') : t('match_name')}
+                        </span>
+                      )}
+                      {r.sem && (
+                        <span className="ml-1 rounded bg-accent/10 px-1 py-[1px] align-[1px] text-[9.5px] font-normal text-accent">
+                          {t('match_semantic')}
                         </span>
                       )}
                       {r.off && <span className="ml-1 rounded bg-line px-1 text-[10px] text-sub">{t('row_offline')}</span>}
@@ -2604,6 +2771,7 @@ export default function App() {
             setWhyOpen(false)
             return
           } else {
+            setWhyOpen(false)
             setSettingsSec('files')
             setPanel('settings')
           }

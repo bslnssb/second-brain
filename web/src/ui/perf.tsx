@@ -1,12 +1,11 @@
-/** 第 404 项：标签栏「性能监控」小面板。
+/** 第 404 项：性能监控；第 491 项并入「体检与报错」。
  *
- * 只在面板打开时轮询 `/api/perf`（2 秒一次），关掉就停 —— 平时不占一点后台。
+ * 只在面板挂载且打开时轮询 `/api/perf`（2 秒一次），关掉就停 —— 平时不占一点后台。
  * 数字口径：CPU 是「占整机几核的百分比」（12 核跑满 1 核 = 8.3%），内存含
  * WebView2 的渲染进程（它们是 Memex.exe 的子进程），和任务管理器里「这一组」对得上。
  */
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useState } from 'react'
 import { t } from '../lib/i18n'
-import { IconClose } from './icons'
 
 type Snap = {
   ok: boolean
@@ -61,10 +60,9 @@ function Stat({ label, value }: { label: string; value: string }) {
   )
 }
 
-export function PerfPopover({ onClose }: { onClose: () => void }) {
+export function PerfPanel({ className = '' }: { className?: string }) {
   const [d, setD] = useState<Snap | null>(null)
   const [bad, setBad] = useState(false)
-  const box = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     let alive = true
@@ -87,80 +85,56 @@ export function PerfPopover({ onClose }: { onClose: () => void }) {
     }
   }, [])
 
-  useEffect(() => {
-    const onDown = (e: MouseEvent) => {
-      if (box.current && !box.current.contains(e.target as Node)) onClose()
-    }
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose()
-    }
-    window.addEventListener('mousedown', onDown)
-    window.addEventListener('keydown', onKey)
-    return () => {
-      window.removeEventListener('mousedown', onDown)
-      window.removeEventListener('keydown', onKey)
-    }
-  }, [onClose])
-
   const cpu = d?.cpu.proc ?? 0
   const mem = d?.mem
   const sysCpu = d?.cpu.sys ?? 0
 
   return (
-    <div
-      ref={box}
-      data-perf-panel="1"
-      className="absolute right-0 top-10 z-40 w-[272px] rounded-xl border border-line bg-card p-3 text-ink shadow-xl"
-    >
-      <div className="mb-2 flex items-center justify-between">
-        <span className="text-[12px] font-medium">{t('perf_title')}</span>
-        <button
-          className="grid h-5 w-5 place-items-center rounded text-sub hover:text-ink"
-          onClick={onClose}
-          aria-label={t('perf_title')}
-          title={t('perf_title')}
-        >
-          <IconClose size={12} />
-        </button>
+    <div data-perf-panel="1" className={`rounded-lg border border-line bg-card/50 p-3 ${className}`}>
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <span className="text-[13px] font-medium">{t('perf_title')}</span>
+        <span className="text-[10px] text-sub">{t('perf_hint')}</span>
       </div>
 
       {bad && !d ? (
         <div className="py-3 text-[12px] text-sub">—</div>
       ) : (
         <>
-          <div className="mb-1 flex items-baseline justify-between">
-            <span className="text-[11px] text-sub">{t('perf_cpu')}</span>
-            <span className="text-[13px] font-semibold tabular-nums">
-              {cpu.toFixed(1)}%
-            </span>
-          </div>
-          <Bar pct={cpu} strong />
-          <div className="mb-3 mt-1 text-[11px] text-sub">
-            {t('perf_proc')} · {d?.cores ?? 0} {t('perf_cores')} · {t('perf_sys')}{' '}
-            {sysCpu.toFixed(0)}%
+          <div className="grid gap-3 sm:grid-cols-2">
+            <div>
+              <div className="mb-1 flex items-baseline justify-between">
+                <span className="text-[11px] text-sub">{t('perf_cpu')}</span>
+                <span className="text-[13px] font-semibold tabular-nums">{cpu.toFixed(1)}%</span>
+              </div>
+              <Bar pct={cpu} strong />
+              <div className="mt-1 text-[11px] text-sub">
+                {t('perf_proc')} · {d?.cores ?? 0} {t('perf_cores')} · {t('perf_sys')}{' '}
+                {sysCpu.toFixed(0)}%
+              </div>
+            </div>
+            <div>
+              <div className="mb-1 flex items-baseline justify-between">
+                <span className="text-[11px] text-sub">{t('perf_mem')}</span>
+                <span className="text-[13px] font-semibold tabular-nums">
+                  {size(mem?.proc_mb ?? 0)}
+                  <span className="ml-1 text-[11px] font-normal text-sub">
+                    {(mem?.proc_pct ?? 0).toFixed(1)}%
+                  </span>
+                </span>
+              </div>
+              <Bar pct={mem?.proc_pct ?? 0} strong />
+              <div className="mt-1 text-[11px] text-sub">
+                {t('perf_sys')} · {t('perf_used')} {size(mem?.sys_used_mb ?? 0)} / {t('perf_total')}{' '}
+                {size(mem?.sys_total_mb ?? 0)} · {(mem?.sys_pct ?? 0).toFixed(0)}%
+              </div>
+            </div>
           </div>
 
-          <div className="mb-1 flex items-baseline justify-between">
-            <span className="text-[11px] text-sub">{t('perf_mem')}</span>
-            <span className="text-[13px] font-semibold tabular-nums">
-              {size(mem?.proc_mb ?? 0)}
-              <span className="ml-1 text-[11px] font-normal text-sub">
-                {(mem?.proc_pct ?? 0).toFixed(1)}%
-              </span>
-            </span>
-          </div>
-          <Bar pct={mem?.proc_pct ?? 0} strong />
-          <div className="mb-3 mt-1 text-[11px] text-sub">
-            {t('perf_sys')} · {t('perf_used')} {size(mem?.sys_used_mb ?? 0)} / {t('perf_total')}{' '}
-            {size(mem?.sys_total_mb ?? 0)} · {(mem?.sys_pct ?? 0).toFixed(0)}%
-          </div>
-
-          <div className="mt-2 grid grid-cols-3 gap-2 border-t border-line pt-2">
+          <div className="mt-3 grid grid-cols-3 gap-2 border-t border-line pt-2">
             <Stat label={t('perf_threads')} value={String(d?.proc.threads ?? 0)} />
             <Stat label={t('perf_handles')} value={String(d?.proc.handles ?? 0)} />
             <Stat label={t('perf_uptime')} value={uptime(d?.proc.uptime_s ?? 0)} />
           </div>
-          <div className="mt-1 text-[10px] text-sub">{t('perf_hint')}</div>
         </>
       )}
     </div>

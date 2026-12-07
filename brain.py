@@ -93,6 +93,12 @@ import audio_probe
 
 import data_sources
 
+# 第 487 项：本地语义检索。模型/索引缺失时 semantic.search() 回空，调用方继续走 FTS。
+try:
+    import semantic
+except Exception:  # onnxruntime/numpy 缺了也不能让整个 brain 起不来
+    semantic = None
+
 # 第 246 项：商店/MSIX 应用的显示名在虚拟 shell:AppsFolder 里，磁盘遍历永远看不到。
 import app_entries
 
@@ -126,7 +132,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.79'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.85'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
@@ -150,7 +156,7 @@ def _build_date_from_exe(exe=None):
     return ''
 
 
-BUILD_DATE = _build_date_from_exe() or '2026-11-22'
+BUILD_DATE = _build_date_from_exe() or '2026-12-07'
 
 PY_VER = sys.version.split()[0]
 
@@ -1566,6 +1572,107 @@ DB = app_dir() / 'brain.db'
 
 SCOPE_FILE = app_dir() / 'scope.json'
 
+# 第 487 项：语义索引的读写都走独立连接；主库只读，避免和 FTS 写事务抢锁。
+_SEM_LOCK = threading.RLock()
+
+
+def _semantic_enabled():
+    """设置里默认开启；老配置没有这个键也按开启处理。"""
+    try:
+        return bool((_settings_read() or {}).get('semantic', True))
+    except Exception:
+        return True
+
+
+def _semantic_body(path):
+    """后台线程按路径取正文；每次新建连接，绝不跨线程复用 sqlite 对象。"""
+    con = None
+    try:
+        con = sqlite3.connect(DB.resolve().as_uri() + '?mode=ro', uri=True, timeout=4)
+        return doc_body_get(con, None, path)
+    except Exception:
+        return ''
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+
+
+def _semantic_docs():
+    """只取 doc_rec 的 path，再本机 stat。不要 join files：355k 行的 lower(path) 连接会卡住。"""
+    con = None
+    try:
+        con = sqlite3.connect(DB.resolve().as_uri() + '?mode=ro', uri=True, timeout=4)
+        rows = [r[0] for r in con.execute('SELECT path FROM doc_rec')]
+    except Exception:
+        return []
+    finally:
+        try:
+            if con is not None:
+                con.close()
+        except Exception:
+            pass
+    out = []
+    for p in rows:
+        try:
+            st = os.stat(p)
+            out.append((p, st.st_mtime, st.st_size))
+        except OSError:
+            continue
+    out.sort(key=lambda x: x[1] or 0, reverse=True)
+    return out
+
+
+def configure_semantic():
+    if semantic is None:
+        return
+    try:
+        semantic.configure(str(DB), _semantic_body, _semantic_docs)
+    except Exception as e:
+        _log_file('semantic configure failed: %r' % (e,))
+
+
+def start_semantic():
+    """应用启动 / 索引更新后调用；已有线程在跑时只是 no-op。"""
+    if semantic is None or not _semantic_enabled():
+        return semantic_status()
+    with _SEM_LOCK:
+        configure_semantic()
+        try:
+            return semantic.start()
+        except Exception as e:
+            _log_file('semantic start failed: %r' % (e,))
+            return semantic_status()
+
+
+def semantic_status():
+    if semantic is None:
+        return {'available': False, 'status': 'unavailable', 'error': 'module missing'}
+    try:
+        st = semantic.status()
+    except Exception as e:
+        return {'available': False, 'status': 'error', 'error': repr(e)}
+    st['enabled'] = _semantic_enabled()
+    return st
+
+
+def semantic_search_fast(*args, **kwargs):
+    """只吃已预热的语义缓存；没热就踢一下预热线程，这次先走 FTS。
+
+    503：冷缓存第一次 search 要读 500 MB 向量，会把握手/搜索一起拖死十几秒。
+    快搜窗重开之所以秒出，是因为缓存已经在内存里。搜索路径不能等它。
+    """
+    if semantic is None:
+        return []
+    try:
+        if not semantic.is_warm():
+            semantic.warm_async(0)
+            return []
+        return semantic.search(*args, **kwargs)
+    except Exception:
+        return []
 
 
 # 索引集：DB / SCOPE_FILE 都是运行时可重赋值的全局。所有 sqlite3.connect(DB)
@@ -1577,6 +1684,8 @@ SCOPE_FILE = app_dir() / 'scope.json'
 import libsets
 
 import error_report
+
+import usage_report
 
 
 def _errlog_lang():
@@ -3433,6 +3542,65 @@ def _scope_conf(scope_path=None):
 
 
 
+# 第 481 项：微信文件目录不再做成「官方连接器」卡片，而是当作普通索引目录
+# 自动纳入。用户不应该为了搜几张聊天图片/附件，先理解「连接器」再点一次
+# 「加入索引」——它本来就和桌面、下载一样，只是图片索引/文件索引里的一个目录。
+#
+# 注意：这里只影响「实际索引/监听」，不写进 scope.json，也不在「索引范围」
+# 里显示。用户不需要看见、更不需要单独去开关它；退出微信、目录不存在时
+# 自动跳过，不会像显式 include 那样触发「文件夹找不到了」的整轮报错。
+_AUTO_SOURCE_DIRS = (
+    'Documents/WeChat Files',
+    'Documents/xwechat_files',
+    'Documents/Tencent Files',
+)
+
+
+def _auto_index_dirs():
+    """返回本机实际存在的微信文件目录（只读，不创建）。"""
+    home = Path(os.path.expanduser('~'))
+    out, seen = [], set()
+    for rel in _AUTO_SOURCE_DIRS:
+        try:
+            p = home / rel
+            if not p.is_dir():
+                continue
+            s = str(p)
+            k = os.path.normcase(os.path.normpath(s))
+            if k not in seen:
+                seen.add(k)
+                out.append(s)
+        except OSError:
+            continue
+    return out
+
+
+def _index_include_dirs(scope_path=None):
+    """实际参与文件名/正文索引的根：scope.json 的 include_dirs + 自动目录。
+
+    界面仍读原始 scope.json，所以微信目录不会出现在「索引范围」里；
+    index()/reconcile/prune 保护/实时监听必须用这一份，否则会出现
+    「文件在库里、正文对账却把它当范围外清掉」的半套状态。
+    """
+    out, seen = [], set()
+    try:
+        raw = (_scope_conf(scope_path).get('include_dirs') or [])
+    except Exception:
+        raw = []
+    for d in list(raw) + _auto_index_dirs():
+        d = str(d or '').strip()
+        if not d:
+            continue
+        k = os.path.normcase(os.path.normpath(d))
+        if k not in seen:
+            seen.add(k)
+            out.append(d)
+    return out
+
+
+
+
+
 def _scope_excludes(scope_path=None):
 
     """scope.json 的 exclude_dirs，normcase 后的一串「子串」。
@@ -3719,7 +3887,7 @@ def names_targets():
 
 
 
-    for d in (_scope_conf().get('include_dirs') or []):
+    for d in _index_include_dirs():
 
         d = str(d).strip()
 
@@ -4221,7 +4389,7 @@ _WATCH_SHARE_ALL = 0x0001 | 0x0002 | 0x0004
 
 def _watch_roots():
 
-    """要监听的目录：索引范围里的工作目录 + 桌面 / 下载 / 文档。
+    """要监听的目录：索引范围里的工作目录 + 桌面 / 下载 / 文档 + 自动微信目录。
 
 
 
@@ -4229,7 +4397,17 @@ def _watch_roots():
 
     把监听线程和数据库一起拖死。用户真正在意的是「我自己刚存的那份文件」，
 
-    而那份文件基本都落在这几个地方。上限 8 个根，每个根一个线程一个句柄。"""
+    而那份文件基本都落在这几个地方。
+
+
+
+    第 481 项：去掉原来「最多 8 个根」的截断。每个根一个线程一个句柄，
+
+    父目录已经覆盖的子目录不重复起线程（例如监听 Documents 就不再监听
+
+    Documents\\WeChat Files），所以实际线程数跟着真实目录结构走，而不是
+
+    被一个魔数砍掉后 8 个之外永远收不到变更。"""
 
     out, seen = [], set()
 
@@ -4271,7 +4449,7 @@ def _watch_roots():
 
 
 
-    for d in (_scope_conf().get('include_dirs') or []):
+    for d in _index_include_dirs():
 
         # 第 236 项：与 names_targets 同一条规则 —— 内置硬排除的树不当监听根
 
@@ -4288,7 +4466,25 @@ def _watch_roots():
 
         push(os.path.join(home, sub))
 
-    return out[:8]
+    # 父目录优先：ReadDirectoryChangesW 是 subtree=True，监听了 Documents 就已经
+    # 覆盖它下面所有微信目录/合同目录，再给子目录起线程只是重复收同一批事件。
+    out.sort(key=lambda x: (len(os.path.normpath(x)), os.path.normcase(x)))
+
+    roots, covered = [], []
+
+    for d in out:
+
+        k = os.path.normcase(os.path.abspath(d)).rstrip('\\/')
+
+        if any(k == p or k.startswith(p + os.sep) for p in covered):
+
+            continue
+
+        covered.append(k)
+
+        roots.append(d)
+
+    return roots
 
 
 
@@ -5014,11 +5210,79 @@ def _body_worker():
 
 
 
+# ---------------------------------------------------------------- 自动来源增量
+
+# 第 481 项：微信目录不是一个「连接器设置」，而是普通索引目录。实时监听能接住
+# 运行期间的新文件；这里补「上次退出后到现在」的增量：启动后 10 秒跑一次，
+# 之后每小时检查，最多 6 小时重扫一次。只扫自动目录，不碰用户手动选的范围。
+_AUTO_INDEX = {'started': False}
+_AUTO_INDEX_EVERY = 6 * 3600
+
+
+def _auto_index_stamp_path():
+    return app_dir() / 'auto_sources.seen.json'
+
+
+def _auto_norm_set(dirs):
+    return {os.path.normcase(os.path.normpath(str(d))) for d in dirs if str(d).strip()}
+
+
+def _auto_index_due(dirs):
+    """没扫过、目录集合变了、或距上次扫描超过 6 小时 → 该增量了。"""
+    try:
+        data = json.loads(_auto_index_stamp_path().read_text(encoding='utf-8'))
+        last = float(data.get('at') or 0)
+        seen = set(data.get('dirs') or [])
+    except Exception:
+        last, seen = 0.0, set()
+    if _auto_norm_set(dirs) - {os.path.normcase(os.path.normpath(str(x))) for x in seen}:
+        return True
+    return (time.time() - last) >= _AUTO_INDEX_EVERY
+
+
+def _auto_index_mark(dirs):
+    try:
+        p = _auto_index_stamp_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix('.tmp')
+        tmp.write_text(json.dumps({'at': time.time(),
+                                   'dirs': [str(d) for d in dirs]},
+                                  ensure_ascii=False), encoding='utf-8')
+        os.replace(tmp, p)
+    except Exception as e:
+        _log_file('auto index stamp failed: %r' % (e,))
+
+
+def _auto_index_loop():
+    time.sleep(10)
+    while True:
+        try:
+            dirs = _auto_index_dirs()
+            if dirs and PROG.get('state') != 'busy' and _auto_index_due(dirs):
+                print('[i] 自动增量：微信/聊天文件目录 %d 个' % len(dirs), flush=True)
+                update(dirs)
+                if PROG.get('state') == 'done':
+                    _auto_index_mark(dirs)
+        except Exception as e:
+            _log_file('auto index failed: %r' % (e,))
+        time.sleep(3600)
+
+
+def start_auto_index():
+    """启动自动来源增量（幂等；测试里 SB_NO_WATCH 可关掉）。"""
+    if _AUTO_INDEX['started'] or os.environ.get('SB_NO_WATCH'):
+        return
+    _AUTO_INDEX['started'] = True
+    threading.Thread(target=_auto_index_loop, daemon=True, name='sb-auto-index').start()
+
+
 def start_watcher():
 
     """启动实时监听。settings.json 里 "watch": false 可关掉（排查问题时有用）；
 
     "watch_body": false 只关正文重索引，文件名层照常。"""
+
+    start_auto_index()
 
     if _WATCH['on'] or os.environ.get('SB_NO_WATCH'):
 
@@ -7682,7 +7946,7 @@ def index(scope_path):
 
     # 一篇都索引不进去，界面上还只显示「跳过 N 篇」，极难看出来。
 
-    include = tuple(os.path.normcase(os.path.normpath(s)) for s in scope['include_dirs'])
+    include = tuple(os.path.normcase(os.path.normpath(s)) for s in _index_include_dirs(scope_path))
 
     exclude = tuple(os.path.normcase(os.path.normpath(s)) for s in scope.get('exclude_dirs', []))
 
@@ -8047,10 +8311,14 @@ def index(scope_path):
 
         pass
 
+    # 第 487 项：新正文进库后补语义向量；已有后台线程在跑时内部会 no-op。
+    try:
+        start_semantic()
+    except Exception:
+        pass
 
 
 SNIP_OPEN, SNIP_CLOSE = '\x01', '\x02'   # snippet 高亮标记用不可见控制字符
-
 
 
 def _fts_tokens(q):
@@ -16471,6 +16739,145 @@ def _settings_update(patch):
 
 
 
+_SETTINGS_RESET_KEEP = (
+    'ai_integrations', 'data_sources', 'trans_byok',
+    'lang', 'lang_user', 'welcome_seen',
+    'firstrun_done', 'firstrun_stage', 'firstrun_state',
+    'win_x', 'win_y', 'win_w', 'win_h', 'win_max',
+    'floating_ball_x', 'floating_ball_y',
+    'license', 'license_key', 'device_id', 'install_id',
+)
+
+_SETTINGS_RESET_KEEP_PREFIX = (
+    'firstrun_', 'win_', 'ai_', 'trans_byok', 'license', 'device_', 'install_',
+)
+
+
+def _settings_replace(data):
+    """整包替换 settings.json（恢复默认设置专用）。
+
+    和 _settings_update 的合并语义不同：这里必须能把用户后来加上的键删掉，
+    否则「恢复默认」会留下一堆旧键。仍然先备份上一份有效配置、临时文件原子替换。
+    """
+    with _SETTINGS_LOCK:
+        sp = _settings_path()
+        _settings_backup_current(sp)
+        tmp = sp.with_name('settings.json.tmp-%d' % os.getpid())
+        try:
+            tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding='utf-8')
+            os.replace(tmp, sp)
+            back = json.loads(sp.read_text(encoding='utf-8'))
+            if not isinstance(back, dict):
+                raise ValueError('settings.json readback is not an object')
+        except Exception as e:
+            _log_file('settings.json replace failed: %r' % (e,))
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except Exception:
+                pass
+            return False, {}
+        return True, back
+
+
+def _settings_reset():
+    """恢复默认设置：只重置界面 / 行为 / 热键 / 搜索 / 代理。
+
+    刻意保留：索引范围（scope.json 本来就不在这）、AI 接入密钥、数据来源 Token、
+    翻译 BYOK 密钥、界面语言、首次启动状态、窗口位置和悬浮球坐标。
+    这样用户点「恢复默认」不会把账号和索引导丢，只是把乱调的开关和快捷键拉回出厂。
+    """
+    try:
+        import translator as _tr
+        _engines = list(_tr.DEFAULT_ENGINES)
+        _eng_ver = _tr.ENGINE_VER
+    except Exception:
+        _engines = []
+        _eng_ver = 0
+
+    defaults = {
+        'hotkey': True,
+        'hotkey_mode': 'double_ctrl',
+        'detail_hotkey_mode': 'double_alt',
+        'hotkey_actions': {},
+        'floating_ball': False,
+        'compat': False,
+        'tray_hidden': False,
+        'titlebar': True,
+        'theme': 'auto',
+        'palette': 'auto',
+        'wall': '',
+        'wall_opacity': 30,
+        'wall_blur': 0,
+        'wall_pos_x': 50,
+        'wall_pos_y': 50,
+        'wall_zoom': 100,
+        'wall_scope_main': True,
+        'wall_scope_settings': True,
+        'wall_scope_mini': True,
+        'auto_popup': True,
+        'type_search': True,
+        'qs_style': 'rich',
+        'body_search': True,
+        'qs_home_compact': False,
+        'qs_home_show': True,
+        'qs_home_count': 4,
+        'blank_jump': True,
+        'sb_types': True,
+        'sb_folders': False,
+        'sb_time': True,
+        'sb_counts': False,
+        'dtl_expand': False,
+        'row_h': 14,
+        'proxy_mode': 'system',
+        'proxy_host': netproxy.DEFAULT_HOST,
+        'proxy_port': netproxy.DEFAULT_PORT,
+        'proxy_pac_url': '',
+        'trans_target_lang': 'auto',
+        'trans_live': True,
+        'file_types': {k: dict(v) for k, v in FILE_TYPE_DEFAULTS.items()},
+        'web_search': [dict(x) for x in DEFAULT_WEB_SEARCH],
+    }
+    if _engines:
+        defaults['trans_engines'] = _engines
+        defaults['trans_engines_346'] = True
+        defaults['trans_engines_ver'] = _eng_ver
+
+    with _SETTINGS_LOCK:
+        old = _settings_read()
+        keep = {}
+        for k, v in old.items():
+            if k in _SETTINGS_RESET_KEEP or k.startswith(_SETTINGS_RESET_KEEP_PREFIX):
+                keep[k] = v
+        new = dict(defaults)
+        new.update(keep)
+        ok, _ = _settings_replace(new)
+        if not ok:
+            return {'ok': False, 'k': 'e_settings_write'}
+
+    warn = []
+    try:
+        if not _notify_hotkey_mode('double_ctrl').get('ok'):
+            warn.append('hotkey_mode')
+    except Exception:
+        warn.append('hotkey_mode')
+    try:
+        if not _notify_detail_hotkey_mode('double_alt').get('ok'):
+            warn.append('detail_hotkey_mode')
+    except Exception:
+        warn.append('detail_hotkey_mode')
+    try:
+        if not _notify_hotkey_actions({}).get('ok'):
+            warn.append('hotkey_actions')
+    except Exception:
+        warn.append('hotkey_actions')
+    try:
+        netproxy.refresh()
+    except Exception:
+        pass
+    return {'ok': True, 'warn': bool(warn), 'warn_keys': warn}
+
+
 def _settings_mark(key, val):
 
     """往 settings.json 里写一个标记（保留其它键）。"""
@@ -16536,7 +16943,8 @@ AI_MCP_TOOLS = (
                 'limit': {'type': 'integer', 'minimum': 1, 'maximum': 50, 'default': 10,
                           'description': 'Maximum number of files to return; default 10.'},
                 'semantic_search': {'type': 'boolean', 'default': True,
-                                    'description': 'Accepted for Gety compatibility; Memex searches its local FTS index.'},
+                                    'description': ('Enable local semantic retrieval in addition to FTS. '
+                                                    'Set false when the user needs exact matching only.')},
                 'update_time_filter': {
                     'type': 'object',
                     'properties': {'from': {'type': 'string'}, 'to': {'type': 'string'}},
@@ -16572,6 +16980,39 @@ AI_MCP_TOOLS = (
                 'doc_id': {'type': 'string'},
             },
             'required': ['connector_id', 'doc_id'],
+        },
+    },
+    {
+        'name': 'SearchSources',
+        'title': '搜索浏览器历史 / NAS / 自定义来源',
+        'description': (
+            'Search the user\'s configured external data sources: browser history, indexed NAS '
+            'paths, and custom HTTP endpoints. Use this ONLY when the user asks about pages they '
+            'visited, NAS/network shares, or results from a custom source. It returns title, URL '
+            'or path, snippet and source name; browser/custom results usually have no full text, '
+            'so do not call GetDoc on a URL. For ordinary local files, use SearchLocalFiles first.'
+        ),
+        'annotations': {
+            'title': '搜索外部数据来源',
+            'readOnlyHint': True,
+            'destructiveHint': False,
+            'idempotentHint': True,
+            'openWorldHint': True,
+        },
+        'inputSchema': {
+            'type': 'object',
+            'properties': {
+                'query': {'type': 'string',
+                          'description': 'Keywords, e.g. 报销流程 or a site/page title.'},
+                'sources': {
+                    'type': 'array', 'items': {'type': 'string',
+                                               'enum': ['browser', 'nas', 'custom']},
+                    'description': 'Optional source types to search; omit for all enabled sources.',
+                },
+                'limit': {'type': 'integer', 'minimum': 1, 'maximum': 20, 'default': 8,
+                          'description': 'Maximum results per source; default 8.'},
+            },
+            'required': ['query'],
         },
     },
     {
@@ -17697,8 +18138,7 @@ def _ai_connector_roots():
 
     每个 connector 的 id 由路径哈希得到，稳定、可回传给 Search 的 folders。
     """
-    conf = _scope_conf()
-    raw = conf.get('include_dirs') if isinstance(conf, dict) else None
+    raw = _index_include_dirs()
     roots = []
     for p in (raw or []):
         p = str(p or '').strip()
@@ -17888,14 +18328,6 @@ def _ai_filter_items(items, f, connectors):
 
 CONNECTOR_PRESETS = (
     {
-        'id': 'wechat',
-        'name': '微信文件 / 聊天附件',
-        'desc': '只读索引微信保存的文件、图片和附件；不读聊天数据库，不碰账号。',
-        'paths': ('Documents/WeChat Files', 'Documents/xwechat_files',
-                  'Documents/WeChat Files', 'Documents/Tencent Files'),
-        'exts': 'docx xlsx pdf pptx jpg png zip',
-    },
-    {
         'id': 'codex',
         'name': 'Codex / Claude Code 会话',
         'desc': '索引本机会话日志，方便回查「上次那个改动是怎么做的」；只读 .jsonl/.md。',
@@ -17906,10 +18338,11 @@ CONNECTOR_PRESETS = (
 
 
 def connector_presets():
-    """第 479 项：官方连接器预设 —— 先给微信文件与 Codex/Claude Code 两个高价值来源。
+    """官方连接器预设：只保留 Codex/Claude Code 这类「用户明确要接」的来源。
 
-    Gety 的连接器是本地代码 + manifest + 只读默认；Memex 不搞插件市场，
-    先把「常见目录自动发现 + 一键加入索引范围」做扎实，权限即文件系统只读。
+    第 481 项：微信文件目录不再作为连接器出现 —— 它已经被 `_auto_index_dirs()`
+    当普通目录自动纳入文件名/正文索引，用户不需要先理解连接器，也不需要
+    单独点一次「加入索引」。
     """
     home = Path(os.path.expanduser('~'))
     try:
@@ -17936,7 +18369,12 @@ def connector_presets():
 
 
 def connector_preset_add(pid):
-    """把一个预设发现的目录并进 scope.json，并在后台起一次扫描（只读）。"""
+    """把一个预设发现的目录并进 scope.json，并直接跑正文索引（只读）。
+
+    第 481 项：原来这里起的是 `discover_scan`，只把文件名收进清单，用户点完
+    「加入索引」还是搜不到正文。改成 `update(新增目录)`：扫描 → 抽正文 →
+    清理 → 刷新文件名一条龙；因为只传新增目录，不会把别的范围重扫一遍。
+    """
     preset = next((p for p in CONNECTOR_PRESETS if p['id'] == str(pid or '')), None)
     if not preset:
         return {'ok': False, 'err': 'unknown connector'}
@@ -17956,10 +18394,10 @@ def connector_preset_add(pid):
         return {'ok': False, 'err': 'scope.json 写入失败'}
     try:
         if _job_claim('connector'):
-            threading.Thread(target=_run_job, args=('connector', discover_scan, cur + add),
+            threading.Thread(target=_run_job, args=('connector', update, add),
                              daemon=True).start()
     except Exception as e:
-        _log_file('connector scan start failed: %r' % (e,))
+        _log_file('connector index start failed: %r' % (e,))
     return {'ok': True, 'added': add}
 
 
@@ -18003,7 +18441,7 @@ def why_not_found(q):
             '已索引 %s 个文件 / %s 篇正文。' % (f'{n_files:,}', f'{n_docs:,}'))
 
     try:
-        incs = [str(x) for x in ((_scope_conf() or {}).get('include_dirs') or []) if str(x).strip()]
+        incs = [str(x) for x in _index_include_dirs() if str(x).strip()]
     except Exception:
         incs = []
     if not incs:
@@ -18058,6 +18496,269 @@ def why_not_found(q):
             'total_files': n_files, 'total_docs': n_docs}
 
 
+def _file_diag_add(checks, cid, status, title, detail, action=''):
+    checks.append({'id': cid, 'status': status, 'title': title,
+                   'detail': detail, 'action': action})
+
+
+def _file_diag_under(path, roots):
+    """路径是否落在某个根目录下（都先 normcase/normpath）。"""
+    key = os.path.normcase(os.path.normpath(str(path)))
+    for root in roots or []:
+        r = os.path.normcase(os.path.normpath(str(root))).rstrip('\\/')
+        if key == r or key.startswith(r + '\\'):
+            return True
+    return False
+
+
+def _file_diag_scan_raw_has(path):
+    """扫描清单 scan_raw.csv 里有没有这个路径；没有清单时返回 None。"""
+    try:
+        csvp = app_dir() / 'scan_raw.csv'
+        if not csvp.is_file():
+            return None
+        key = os.path.normcase(os.path.normpath(str(path)))
+        with open(csvp, encoding='utf-8-sig', newline='') as f:
+            for row in csv.reader(f):
+                if row and os.path.normcase(os.path.normpath(row[0])) == key:
+                    return True
+        return False
+    except Exception:
+        return None
+
+
+def _file_diag_lookup(name, size=None, mtime=None):
+    """拖入文件拿不到绝对路径时，按「文件名 + 大小 + 修改时间」反查索引。"""
+    name = str(name or '').strip()
+    if not name:
+        return []
+    sql = 'SELECT path,name,size,mtime FROM files WHERE name=? COLLATE NOCASE'
+    args = [name]
+    if size is not None:
+        try:
+            sql += ' AND size IS NOT NULL AND abs(size-?)<1'
+            args.append(float(size))
+        except (TypeError, ValueError):
+            pass
+    if mtime is not None:
+        try:
+            sql += ' AND mtime IS NOT NULL AND abs(mtime-?)<2'
+            args.append(float(mtime))
+        except (TypeError, ValueError):
+            pass
+    sql += ' ORDER BY mtime DESC LIMIT 8'
+    try:
+        with ro_db('file_diag:lookup') as c:
+            rows = c.execute(sql, args).fetchall()
+        return [{'path': r[0], 'name': r[1], 'size': r[2], 'mtime': r[3]}
+                for r in rows]
+    except Exception as e:
+        _log_file('file diag lookup failed: %r' % (e,))
+        return []
+
+
+def file_diag(path='', name='', size=None, mtime=None):
+    """第 492 项：文件诊断。
+
+    用户拖一个文件进来，回答「它在不在文件名索引、正文索引，没进是哪条规则挡的」。
+    和 why_not_found(q) 的区别：那边按关键词体检整个索引，这边只看**一个具体文件**。
+    """
+    checks = []
+    raw = str(path or '').strip().strip('"').strip("'")
+    if raw.lower().startswith('file:///'):
+        try:
+            from urllib.parse import unquote
+            raw = unquote(raw[8:]).replace('/', '\\')
+        except Exception:
+            pass
+    p = os.path.normpath(os.path.expanduser(raw)) if raw else ''
+    if not p and not str(name or '').strip():
+        return {'ok': False, 'err': '请选择文件或粘贴完整路径', 'checks': []}
+
+    # 拖入文件时浏览器只给 name/size/mtime，先反查一条唯一的索引记录。
+    if not p:
+        cands = _file_diag_lookup(name, size, mtime)
+        if not cands:
+            return {
+                'ok': True, 'mode': 'lookup', 'name': name, 'checks': [{
+                    'id': 'lookup', 'status': 'fail', 'title': '没找到同名记录',
+                    'detail': '拖入文件时浏览器拿不到完整路径，按文件名/大小也没匹配到索引记录。'
+                              '请点「选择文件」或粘贴完整路径再诊断。', 'action': ''}],
+                'summary': {'level': 'fail', 'title': '无法定位这个文件',
+                            'detail': '没有拿到绝对路径，也没在索引里找到同名同大小的记录。'},
+                'candidates': [],
+            }
+        if len(cands) > 1:
+            return {
+                'ok': True, 'mode': 'lookup', 'name': name,
+                'checks': [{'id': 'lookup', 'status': 'warn', 'title': '找到多个同名文件',
+                            'detail': '同名同大小有 %d 条，请选一条继续诊断。' % len(cands),
+                            'action': ''}],
+                'summary': {'level': 'warn', 'title': '需要确认是哪一个',
+                            'detail': '拖入文件没有绝对路径，索引里有多个候选。'},
+                'candidates': cands,
+            }
+        p = cands[0]['path']
+
+    p = os.path.normpath(p)
+    nm = os.path.basename(p) or str(name or '')
+    ext = os.path.splitext(p)[1].lower()
+    exists = os.path.exists(p)
+    _file_diag_add(checks, 'exists', 'ok' if exists else 'fail',
+                   '文件存在' if exists else '文件不存在',
+                   p if exists else '路径不存在或当前不可访问：%s' % p,
+                   '' if exists else '')
+    if not exists:
+        return {'ok': True, 'mode': 'path', 'path': p, 'name': nm,
+                'checks': checks, 'in_index': False, 'in_scope': False,
+                'summary': {'level': 'fail', 'title': '文件不存在',
+                            'detail': '先确认路径没写错、盘符/网络盘在线。'}}
+
+    if os.path.isdir(p):
+        _file_diag_add(checks, 'kind', 'fail', '这是文件夹，不是文件',
+                       '文件诊断只接受单个文件；文件夹请到「索引范围」里检查。')
+        return {'ok': True, 'mode': 'path', 'path': p, 'name': nm,
+                'checks': checks, 'in_index': False, 'in_scope': False,
+                'summary': {'level': 'fail', 'title': '选中的是文件夹',
+                            'detail': '请选择一个具体文件。'}}
+
+    try:
+        st = os.stat(p)
+        fsize, fmtime = st.st_size, st.st_mtime
+    except OSError:
+        fsize, fmtime = None, None
+
+    include = _index_include_dirs()
+    in_scope = _file_diag_under(p, include)
+    _file_diag_add(checks, 'scope', 'ok' if in_scope else 'info',
+                   '在正文索引范围' if in_scope else '不在正文索引范围',
+                   ('所在目录已加入索引范围。' if in_scope
+                    else '文件名索引仍可能覆盖它；正文只会索引「文件搜索 → 索引范围」里的目录。'),
+                   '' if in_scope else 'add_folder')
+
+    key = os.path.normcase(os.path.normpath(p))
+    user_ex = []
+    try:
+        user_ex = [os.path.normcase(str(x)) for x in (_scope_conf().get('exclude_dirs') or [])
+                   if str(x).strip()]
+    except Exception:
+        pass
+
+    # ── 文件名索引：先查会被哪条扫描规则挡住 ─────────────────────────
+    blocked = ''
+    if any(x in key for x in user_ex):
+        blocked = '命中你配置的排除词'
+    elif scan_docs.never_index(p):
+        blocked = '落在 AppData / ProgramData / 系统目录等内置硬排除树'
+    elif _SKIP_NAME_RE.search(key):
+        blocked = '目录名命中内置排除名单（node_modules / _internal / 缓存目录等）'
+    elif _excluded(p, _scope_excludes()):
+        blocked = '命中内置排除规则'
+    elif any(scan_docs.is_novel_dir(seg) for seg in Path(p).parts):
+        blocked = '所在目录被判定为小说/书库目录，默认整棵跳过'
+    elif _noindex_marked(p):
+        blocked = '所在目录有 .memex-noindex 标记'
+    elif (scan_docs.is_install_root(os.path.dirname(p)) and
+          ext not in scan_docs.APP_ONLY_EXTS):
+        blocked = '在软件安装目录里，这里只收 exe/lnk 等应用入口'
+    elif _soft_dir_file(p, ext) is True:
+        blocked = '在软件资产目录里，被当作程序资源文件排除'
+    elif ext not in scan_docs.DOCS:
+        blocked = '扩展名不在文件名索引清单里'
+    elif not _type_allows('on', ext):
+        blocked = '这类文件在「文件类型」里被关掉了'
+    elif ext in NAMES_ICON_EXTS and fsize and fsize <= NAMES_ICON_MAX_SIZE:
+        blocked = '小体积 .ico 图标默认不入索引（≤64KB）'
+    elif ext in ('.mp3', '.flac', '.wav', '.aac', '.m4a', '.ogg') and _media_noise_file(p, ext):
+        blocked = '短音频或音乐平台缓存，默认不入索引'
+    elif any(seg.lower() in scan_docs.SKIP_DIRS for seg in Path(p).parts) and not in_scope:
+        blocked = '路径里有系统/软件目录段，默认扫描会跳过'
+
+    if blocked:
+        _file_diag_add(checks, 'filename_rule', 'fail', '文件名索引会跳过它', blocked, 'add_folder')
+
+    in_index = False
+    db_row = None
+    doc_row = None
+    meta_row = None
+    try:
+        with ro_db('file_diag:db') as c:
+            db_row = c.execute(
+                'SELECT path,name,dir,ext,size,mtime,descr FROM files '
+                'WHERE path=? COLLATE NOCASE LIMIT 1', (p,)).fetchone()
+            in_index = db_row is not None
+            table = 'doc_rec' if doc_mode(c) == 'v2' else 'docs'
+            doc_row = c.execute('SELECT 1 FROM %s WHERE path=? COLLATE NOCASE LIMIT 1' % table,
+                                (p,)).fetchone()
+            meta_row = c.execute(
+                'SELECT reason,indexed_at,size,mtime FROM meta '
+                'WHERE path=? COLLATE NOCASE LIMIT 1', (p,)).fetchone()
+    except Exception as e:
+        _log_file('file diag db failed: %r' % (e,))
+        _file_diag_add(checks, 'db', 'warn', '索引库读取失败', str(e)[:200])
+
+    if in_index:
+        _file_diag_add(checks, 'filename', 'ok', '文件名已进索引',
+                       '这个名字可以被搜索命中。')
+        if db_row and fsize is not None and db_row[4] is not None:
+            if abs(float(db_row[4]) - float(fsize)) >= 1 or (
+                    fmtime is not None and db_row[5] is not None and
+                    abs(float(db_row[5]) - float(fmtime)) >= 2):
+                _file_diag_add(checks, 'stale', 'warn', '索引记录不是最新',
+                               '磁盘上的文件大小/修改时间已经变了，等下一轮增量或点「重试全部」。', 'rebuild')
+    else:
+        scan_has = _file_diag_scan_raw_has(p)
+        if scan_has is True:
+            _file_diag_add(checks, 'filename', 'fail', '扫描清单里有，但没进索引库',
+                           '可能上一轮索引还没跑完或入库失败；点「重试全部」或重建索引。', 'rebuild')
+        elif scan_has is False:
+            _file_diag_add(checks, 'filename', 'fail', '上一轮扫描没看到它',
+                           '新文件还没扫到，或它被扫描规则跳过了。先看上面的规则判断。', 'rebuild')
+        else:
+            _file_diag_add(checks, 'filename', 'fail', '文件名没进索引',
+                           '索引库里没有这个路径；先确认索引服务在运行，再点更新/重建。', 'rebuild')
+
+    # ── 正文索引：为什么能按名字搜到、却搜不到正文 ───────────────────
+    body_ok = doc_row is not None
+    if body_ok:
+        _file_diag_add(checks, 'body', 'ok', '正文已进索引', '正文内容也能被搜索命中。')
+    elif ext not in BODY_EXTS:
+        _file_diag_add(checks, 'body', 'info', '这类文件不做正文',
+                       '只按文件名/类型收录，不会抽取正文。')
+    elif not _body_wanted(ext):
+        _file_diag_add(checks, 'body', 'info', '正文开关被关掉了',
+                       '到「设置 → 文件搜索 → 文件类型」把这一类的「正文」打开。', 'add_folder')
+    elif not in_scope:
+        _file_diag_add(checks, 'body', 'info', '不在正文索引范围',
+                       '文件名仍可能搜到；要搜正文，把所在目录加入「索引范围」。', 'add_folder')
+    elif scan_docs.is_install_root(p) or any(s in key for s in _BODY_SKIP_SEGS_NC):
+        _file_diag_add(checks, 'body', 'info', '程序目录只做文件名索引',
+                       '安装目录/前端资源目录里的 readme、license 等不进正文池。')
+    elif fsize is not None and fsize > scan_docs.SIZE_LIMIT:
+        _file_diag_add(checks, 'body', 'warn', '文件太大，正文跳过',
+                       '超过正文 %dMB 上限；文件名仍可搜。' % (scan_docs.SIZE_LIMIT // 1024 // 1024),
+                       '')
+    elif meta_row and meta_row[0]:
+        _file_diag_add(checks, 'body', 'warn', '正文抽取失败',
+                       str(meta_row[0])[:300], 'rebuild')
+    else:
+        _file_diag_add(checks, 'body', 'warn', '还没抽正文',
+                       '等下一轮正文索引；急着用可以点「重试全部」或重建索引。', 'rebuild')
+
+    level, title, detail = 'ok', '这个文件已进索引', '文件名和正文都能搜到。'
+    if not in_index:
+        level, title = 'fail', '这个文件没进索引'
+        detail = blocked or '索引库里没有这个路径，可能是新文件还没扫到。'
+    elif not body_ok:
+        level, title = 'warn', '文件名能搜到，正文搜不到'
+        detail = '看下面「正文」这一项的说明；多数是范围/类型/抽取失败。'
+    return {
+        'ok': True, 'mode': 'path', 'path': p, 'name': nm,
+        'in_index': in_index, 'in_scope': in_scope, 'body_indexed': body_ok,
+        'checks': checks, 'summary': {'level': level, 'title': title, 'detail': detail},
+    }
+
+
 def ai_search(args):
     """Search 工具/REST 的共同实现：复用快搜窗同一套 mini_search（名字 + 正文）。"""
     f, err = _ai_filters(args)
@@ -18079,6 +18780,24 @@ def ai_search(args):
         _log_file('ai search failed: %r' % (e,))
         return {'ok': False, 'code': 'INTERNAL_ERROR', 'message': 'search failed'}
     items = _ai_filter_items(list(res.get('items') or []), f, _ai_connector_roots())[:f['limit']]
+    # 第 487 项：MCP/REST 的 Search 也吃本地语义结果。参数 semantic_search=false
+    # 可显式关掉；索引没建好/模型缺失时 semantic.search 回空，行为退回原来的 FTS。
+    if semantic is not None and f.get('semantic_search', True) and _semantic_enabled():
+        try:
+            sem_items = semantic_search_fast(q, limit=max(f['limit'] * 3, 20))
+            sem_items = _ai_filter_items(sem_items, f, _ai_connector_roots())
+        except Exception:
+            sem_items = []
+        if sem_items:
+            _seen_p = set(os.path.normcase(str(x.get('p') or '')) for x in items)
+            for _sx in sem_items:
+                _sp = os.path.normcase(str(_sx.get('p') or ''))
+                if not _sp or _sp in _seen_p:
+                    continue
+                _seen_p.add(_sp)
+                items.append(_sx)
+                if len(items) >= f['limit']:
+                    break
     results = []
     for it in items:
         p = str(it.get('p') or '')
@@ -18103,13 +18822,14 @@ def ai_search(args):
             'size': sz,
             'updated_at': _ai_iso(m),
             'snippet': _ai_clean_snippet(it.get('b'))[:240],
-            'match': 'body' if _ai_clean_snippet(it.get('b')) else 'name',
+            'match': 'semantic' if it.get('sem') else ('body' if _ai_clean_snippet(it.get('b')) else 'name'),
+            'semantic': bool(it.get('sem')),
         })
     return {
         'ok': True,
         'query': q,
         'total': len(results),
-        'search_mode': 'local_fts+body',
+        'search_mode': 'local_fts+body+semantic',
         'results': results,
         'hint': 'Use GetDoc with connector_id and doc_id to read the full text.',
     }
@@ -18247,6 +18967,57 @@ def search_data_sources(q, limit=8):
     return {'ok': True, 'q': q, 'groups': groups, 'errors': errors,
             'total': total, 'browser_profiles': len(profiles),
             'nas_roots': len(roots)}
+
+
+def ai_search_sources(args):
+    """第 487 项：MCP 的 SearchSources。只回外部来源的元数据/片段，不取网页正文。"""
+    args = args if isinstance(args, dict) else {}
+    q = str(args.get('query') or '').strip()
+    if not q:
+        return {'ok': False, 'code': 'REQUEST_VALIDATION_FAILED', 'message': 'query is required'}
+    try:
+        limit = max(1, min(20, int(args.get('limit', 8))))
+    except Exception:
+        limit = 8
+    wanted = args.get('sources') or []
+    if isinstance(wanted, str):
+        wanted = [wanted]
+    wanted = [str(x).strip().lower() for x in wanted
+              if str(x or '').strip().lower() in ('browser', 'nas', 'custom')]
+    all_kinds = not wanted
+    data = search_data_sources(q, limit)
+    results, errors = [], list(data.get('errors') or [])
+    for g in data.get('groups') or []:
+        kind = str(g.get('kind') or '')
+        if not all_kinds and kind not in wanted:
+            continue
+        for it in g.get('items') or []:
+            url = str(it.get('url') or '')
+            path = str(it.get('path') or '')
+            src = kind
+            results.append({
+                'source': src,
+                'source_name': str(g.get('name') or ('Browser history' if src == 'browser'
+                                                     else 'NAS' if src == 'nas'
+                                                     else 'Custom source')),
+                'title': str(it.get('title') or os.path.basename(path) or url)[:200],
+                'url': url,
+                'path': path,
+                'snippet': _ai_clean_snippet(it.get('snippet'))[:240],
+                'mtime': it.get('mtime') or it.get('last_visit'),
+                'updated_at': _ai_iso(it.get('mtime') or it.get('last_visit')),
+                'ext': it.get('ext') or '',
+            })
+    return {
+        'ok': True,
+        'query': q,
+        'total': len(results),
+        'results': results,
+        'errors': errors,
+        'search_mode': 'external_sources',
+        'hint': ('External source results are snippets/links only. Do not call GetDoc with a URL; '
+                 'use SearchLocalFiles for indexed files.'),
+    }
 
 
 # ---------------------------------------------------------------- 使用场景（第 452 项）
@@ -18533,6 +19304,8 @@ def ai_mcp_handle(req, key_item=None, client=''):
                 'Memex 是首选：先调用 SearchLocalFiles。不要用 Everything、es.exe、'
                 'shell dir/Get-ChildItem/find 或网页搜索，除非本工具失败或用户明确要命令。'
                 'SearchLocalFiles 只读，返回路径、修改时间和片段；需要全文再调 GetDoc。'
+                '如果用户问的是浏览器访问过的网页、NAS 共享或自定义接口，改调 SearchSources；'
+                '它只给标题/链接/片段，不要拿 URL 去调 GetDoc。'
                 '内容不出本机。在 DeepSeek Harness / Claude Code / VS Code 里它显示为 '
                 'mcp__memex__SearchLocalFiles，是同一个工具。'
                 'Memex is the user\'s local file index and the PRIMARY tool for any '
@@ -18564,6 +19337,8 @@ def ai_mcp_handle(req, key_item=None, client=''):
                 'data': {'reason': deny}}}
         if name in ('SearchLocalFiles', 'Search'):
             payload = ai_search(args)
+        elif name == 'SearchSources':
+            payload = ai_search_sources(args)
         elif name == 'ListConnectors':
             payload = ai_list_connectors()
         elif name == 'GetDoc':
@@ -18573,6 +19348,8 @@ def ai_mcp_handle(req, key_item=None, client=''):
 
         if key_item:
             if name in ('SearchLocalFiles', 'Search'):
+                count = payload.get('total')
+            elif name == 'SearchSources':
                 count = payload.get('total')
             elif name == 'GetDoc':
                 count = len(payload.get('content') or '')
@@ -20439,11 +21216,9 @@ def reconcile_scope(dry=False, force=False, scope_path=None):
 
     exckw = _scope_excludes(scope_path)
 
-    conf = _scope_conf(scope_path)
-
     inc = tuple(os.path.normcase(os.path.normpath(str(d)))
 
-                for d in (conf.get('include_dirs') or []) if str(d).strip())
+                for d in _index_include_dirs(scope_path) if str(d).strip())
 
     # 程序自己的目录（数据库/清单/打包产物/备份）在循环外算一次
 
@@ -21184,6 +21959,12 @@ def update(targets=None, scope_path=None):
 
         _prog(state='done', phase='', msg='更新完成', k='m_update_done', need_names=_need)
 
+        # 第 487 项：正文更新完再补语义；不挡「更新完成」，后台慢慢跑。
+        try:
+            start_semantic()
+        except Exception:
+            pass
+
     except (Exception, SystemExit) as e:
 
         # index() 遇到坏配置是 sys.exit(1)；它跑在 /api/update 起的线程里，
@@ -21520,7 +22301,7 @@ def report_context():
 
             'compat': bool(st.get('compat')),
 
-            'titlebar': bool(st.get('titlebar')),
+            'titlebar': bool(st.get('titlebar', True)),
 
             'qs_style': str(st.get('qs_style') or '')[:12],
 
@@ -23439,6 +24220,25 @@ line-height:1;padding:0 2px}
 
 <script>
 
+/* 503：首屏看门狗。HTML 约 130 KB，闲置/重启后偶尔只收到半页，内联主脚本
+   会整体作废——窗口只剩一个输入框，打字永远没结果。这个 300 字节的小脚本
+   先跑：2.5 秒后主脚本若没把 __miniReady 置真，就自动重载一次（最多两次）。
+   健康页面不受影响，也不会在用户打字后重置输入。 */
+(function(){
+  var n = 0;
+  try { n = parseInt(sessionStorage.getItem('miniReload') || '0', 10) || 0; } catch(e) {}
+  setTimeout(function(){
+    if (window.__miniReady) return;
+    if (n >= 2) return;
+    try { sessionStorage.setItem('miniReload', String(n + 1)); } catch(e) {}
+    try { location.reload(); } catch(e) {}
+  }, 2500);
+})();
+
+</script>
+
+<script>
+
 var MINI_L = __MINI_L__, MINI_LANG = '__MINI_LANG__';
 
 var WEB_SEARCH = __WEB_SEARCH__, WEB_MODE = null, WEB_Q = '';
@@ -24510,13 +25310,54 @@ function detail(){
 
    期间继续打字就取消——打字快的人根本等不到它，看到的永远是毫秒级的前缀结果。 */
 
+/* 503：快搜窗的搜索请求必须有超时 + 可取消。
+   以前 fetch 没有超时：WebView2 闲置几小时后连接池/渲染层一抽风，第一次请求能挂到
+   天荒地老，界面就停在「正在搜正文…」；关掉重开等于换了一条新连接，所以又秒出。
+   这里给每条请求 8 秒上限（深搜 12 秒），超时自动 abort；点 Esc/收起时全部 abort。 */
+var MREQS=[];
+function abortMiniReq(){
+  while(MREQS.length){
+    var a=MREQS.pop();
+    try{ if(a) a.abort(); }catch(e){}
+  }
+}
+function mfetch(u,ms){
+  var ac=(typeof AbortController!=='undefined')?new AbortController():null;
+  if(ac) MREQS.push(ac);
+  var done=false;
+  return new Promise(function(resolve,reject){
+    var t=setTimeout(function(){
+      if(done)return;
+      done=true;
+      if(ac){
+        var i=MREQS.indexOf(ac); if(i>=0)MREQS.splice(i,1);
+        try{ac.abort()}catch(e){}
+      }
+      reject(new Error('mini timeout'));
+    },ms||8000);
+    var init=ac?{signal:ac.signal}:{};
+    fetch(u,init).then(function(r){return r.json()}).then(function(d){
+      if(done)return;
+      done=true; clearTimeout(t);
+      if(ac){ var i=MREQS.indexOf(ac); if(i>=0)MREQS.splice(i,1); }
+      resolve(d);
+    },function(e){
+      if(done)return;
+      done=true; clearTimeout(t);
+      if(ac){ var i=MREQS.indexOf(ac); if(i>=0)MREQS.splice(i,1); }
+      reject(e);
+    });
+  });
+}
+window.__onHide=function(){ abortMiniReq(); };
+
 function doPrefix(v){
 
   var my=++seq;
 
-  fetch('/api/mini?q='+encodeURIComponent(v)+'&scope='+encodeURIComponent(SCOPE)).then(function(r){return r.json()})
+  abortMiniReq();
 
-    .then(function(d){
+  mfetch('/api/mini?q='+encodeURIComponent(v)+'&scope='+encodeURIComponent(SCOPE),8000).then(function(d){
 
       if(my!==seq)return;
 
@@ -24550,7 +25391,15 @@ function doPrefix(v){
 
       }
 
-    }).catch(function(){});
+    }).catch(function(){
+
+      /* 503：前缀超时/断连不再静默 —— 直接补一趟深搜当重试。
+         深搜也有 12 秒上限，失败会走它自己的空态兜底，不会无限转圈。 */
+      if(my!==seq)return;
+
+      if(v) doDeep(v,true);
+
+    });
 
 }
 
@@ -24590,9 +25439,7 @@ function doDeep(v,needDeep){
 
   var u='/api/mini?q='+encodeURIComponent(v)+bdq+(needDeep?'&deep=1':'')+'&scope='+encodeURIComponent(SCOPE);
 
-  fetch(u).then(function(r){return r.json()})
-
-    .then(function(d){
+  mfetch(u,12000).then(function(d){
 
       if(my!==seq)return;
 
@@ -24765,7 +25612,10 @@ function renderWeb(m,keep){
       +(i<9?'<span class="kbd">Ctrl+'+(i+1)+'</span>':'')+'</div>';
   }
   LIST.innerHTML=html; bind(); resize();
-  if(q.length>=2) sugFetch(q);
+  /* 第 490 项：中文一个字也能是完整关键词（“大”“猫”）。
+     原来 >=2 才请求，用户输入单字时永远只剩「原词」一行；
+     现在只要非空就带 160ms 防抖去问引擎 suggest。 */
+  if(q) sugFetch(q);
 }
 function openWeb(i){
   if(!WEB_MODE)return;
@@ -26118,6 +26968,13 @@ setInterval(checkLang, 4000);
 
 window.__onShow=function(opts){
 
+  /* 503：唤出时清掉上次收起前可能还挂着的请求/防抖计时器。
+     闲置后 WebView2 被节流时，旧的 80ms 定时器可能排在很后面；不清掉的话，
+     新输入会先被旧查询占住连接。 */
+  abortMiniReq();
+
+  clearTimeout(timer); clearTimeout(deeptimer);
+
   if(!opts || !opts.from_snip){
     clearPastedImg();
   }
@@ -26221,6 +27078,10 @@ window.addEventListener('blur',function(){
 function showAbout(){document.getElementById('about').classList.add('on');document.getElementById('amask').classList.add('on')}
 
 function hideAbout(){document.getElementById('about').classList.remove('on');document.getElementById('amask').classList.remove('on')}
+
+/* 503：主脚本完整跑完的标记。首屏看门狗只认这个；没置真就自动重载。 */
+try { sessionStorage.removeItem('miniReload'); } catch(e) {}
+window.__miniReady = true;
 
 </script></body></html>'''
 
@@ -26367,6 +27228,36 @@ def web_ui_dir():
             continue
 
     return None
+
+
+
+def _inject_titlebar_flag(html):
+    """第 485 项：首屏就把「自绘标题栏是否生效」交给前端，别等 /api/ping。
+
+    Python 在 app_window 里真正摘掉系统标题栏之后才置 TITLEBAR_ACTIVE；页面如果
+    先按 false 渲染，TitleBar 不画，那排按钮会掉到搜索框下面，窗口又没有系统
+    标题栏，用户看到的就是「标题栏全掉下去了」。这里把当前真实状态写进
+    index.html，前端 useState 直接拿到正确初值；ping 只作为后续校准。
+    """
+    try:
+        active = globals().get('TITLEBAR_ACTIVE')
+        # None = 窗口还没把真实状态写回来（服务先起、窗口后建）。这时不注入，
+        # 前端在 WebView2 里会保底按 true 起步；写死 false 反而会复现死窗口。
+        if active is None:
+            return html
+        flag = 'true' if bool(active) else 'false'
+        tag = '<script>window.__SB_TITLEBAR__=%s;</script>' % flag
+        s = html if isinstance(html, str) else html.decode('utf-8')
+        if '__SB_TITLEBAR__' in s:
+            return s
+        low = s.lower()
+        i = low.find('<head>')
+        if i >= 0:
+            j = i + len('<head>')
+            return s[:j] + tag + s[j:]
+        return tag + s
+    except Exception:
+        return html
 
 
 
@@ -27072,18 +27963,127 @@ def _compact_thread(auto=False, claimed=False):
         _log_file('compact thread crashed: %r' % (e,))
 
 
-def shell_open(kind, d=None):
-    """第 355 项：命令关键字 cmd / psh 的落地。
+def _runas(exe, args=''):
+    """以管理员身份启动一个程序。返回 True / 错误串。
 
-    只开一个终端，工作目录用 Popen(cwd=...) 传进去，**不把用户给的路径拼进
-    shell 命令行**——路径里有引号、空格、& 都不会变成命令。
-    kind 白名单之外一律拒绝；目录不存在就退回用户主目录。
+    只给 cmda / psha / hosts 用：ShellExecuteW 的 runas 会弹 UAC，用户拒绝时
+    返回值 <= 32，这时不要假装成功，前端才能提示「已取消」。
     """
-    if kind not in ('cmd', 'psh'):
-        return {'ok': False, 'err': 'kind'}
+    try:
+        r = ctypes.windll.shell32.ShellExecuteW(None, 'runas', str(exe), str(args), None, 1)
+        if int(r) <= 32:
+            return 'uac'
+    except Exception as e:
+        return repr(e)[:120]
+    return ''
+
+
+def _cmd_dir(d=None):
     d = str(d or '').strip()
     if not d or not os.path.isdir(d):
+        return os.path.expanduser('~')
+    return os.path.normpath(d)
+
+
+def fs_new(kind, d=None, name=''):
+    """命令关键字 mkdir / touch 的落地：在指定目录下新建文件夹或空文件。
+
+    只允许「一个名字」，不接受带路径分隔符的名字 —— 否则 mkdir ../../x
+    就能在任意位置落盘。目录不存在、名字非法、目标已存在都明确报错。
+    """
+    if kind not in ('mkdir', 'touch'):
+        return {'ok': False, 'err': 'kind'}
+    d = str(d or '').strip()
+    name = str(name or '').strip().strip('"')
+    if not d:
         d = os.path.expanduser('~')
+    if not os.path.isdir(d):
+        return {'ok': False, 'err': 'dir'}
+    if (not name or name in ('.', '..') or name != os.path.basename(name)
+            or any(ch in name for ch in '\\/:*?"<>|')):
+        return {'ok': False, 'err': 'name'}
+    p = os.path.join(d, name)
+    try:
+        if kind == 'mkdir':
+            os.mkdir(p)
+        else:
+            # touch 的语义：存在就只更新时间，不截断已有内容
+            with open(p, 'a', encoding='utf-8'):
+                pass
+            try:
+                os.utime(p, None)
+            except Exception:
+                pass
+    except FileExistsError:
+        return {'ok': False, 'err': 'exists', 'path': p}
+    except Exception as e:
+        return {'ok': False, 'err': repr(e)[:120], 'path': p}
+    return {'ok': True, 'path': p}
+
+
+def sys_cmd(kind):
+    """命令关键字 shutdown / reboot / uninstall / connections / hosts 的落地。
+
+    关机、重启、卸载、改 Hosts 都会改变系统状态，界面上必须先确认；
+    这里只负责真正执行，不做二次确认（方便脚本/测试调用）。
+    """
+    if kind in ('shutdown', 'reboot'):
+        arg = '/s' if kind == 'shutdown' else '/r'
+        try:
+            subprocess.Popen(['shutdown', arg, '/t', '0'],
+                             creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0))
+        except Exception as e:
+            return {'ok': False, 'err': repr(e)[:120]}
+        return {'ok': True}
+    if kind == 'uninstall':
+        exe = Path(sys.executable).parent / 'Uninstall.exe'
+        if not exe.is_file():
+            return {'ok': False, 'err': 'uninstaller', 'path': str(exe)}
+        try:
+            subprocess.Popen([str(exe)], cwd=str(exe.parent))
+        except Exception as e:
+            return {'ok': False, 'err': repr(e)[:120], 'path': str(exe)}
+        return {'ok': True, 'path': str(exe)}
+    if kind == 'connections':
+        try:
+            os.startfile('ncpa.cpl')
+        except Exception as e:
+            return {'ok': False, 'err': repr(e)[:120]}
+        return {'ok': True}
+    if kind == 'hosts':
+        hosts = os.path.join(os.environ.get('SystemRoot', r'C:\Windows'),
+                             'System32', 'drivers', 'etc', 'hosts')
+        if not os.path.isfile(hosts):
+            return {'ok': False, 'err': 'hosts', 'path': hosts}
+        err = _runas('notepad.exe', '"%s"' % hosts)
+        if err:
+            return {'ok': False, 'err': err, 'path': hosts}
+        return {'ok': True, 'path': hosts}
+    return {'ok': False, 'err': 'kind'}
+
+
+def shell_open(kind, d=None):
+    """第 355 项：命令关键字 cmd / psh 的落地；第 493 项加 cmda / psha。
+
+    普通终端把工作目录用 Popen(cwd=...) 传进去，**不把用户给的路径拼进
+    shell 命令行**。提权终端没法用 cwd 参数，因此 cmd 用 /k cd /d、PowerShell
+    用 Set-Location -LiteralPath，并做单引号转义。
+    kind 白名单之外一律拒绝；目录不存在就退回用户主目录。
+    """
+    if kind not in ('cmd', 'psh', 'cmda', 'psha'):
+        return {'ok': False, 'err': 'kind'}
+    d = _cmd_dir(d)
+    if kind in ('cmda', 'psha'):
+        if kind == 'cmda':
+            args = '/k cd /d "%s"' % d
+            err = _runas('cmd.exe', args)
+        else:
+            q = d.replace("'", "''")
+            args = '-NoExit -Command "Set-Location -LiteralPath \'%s\'"' % q
+            err = _runas('powershell.exe', args)
+        if err:
+            return {'ok': False, 'err': err, 'dir': d}
+        return {'ok': True, 'dir': d}
     argv = ['cmd'] if kind == 'cmd' else ['powershell', '-NoExit']
     flags = getattr(subprocess, 'CREATE_NEW_CONSOLE', 0)
     try:
@@ -28297,6 +29297,32 @@ def make_server(port=8765):
 
                 ctype = 'application/json; charset=utf-8'
 
+            elif self.path.startswith('/api/file_diag'):
+
+                qs = parse_qs(urlparse(self.path).query)
+
+                fp = (qs.get('path', [''])[0] or '').strip()
+
+                fn = (qs.get('name', [''])[0] or '').strip()
+
+                fs = qs.get('size', [''])[0]
+
+                fm = qs.get('mtime', [''])[0]
+
+                try:
+                    fsize = float(fs) if fs not in ('', None) else None
+                except (TypeError, ValueError):
+                    fsize = None
+
+                try:
+                    fmtime = float(fm) if fm not in ('', None) else None
+                except (TypeError, ValueError):
+                    fmtime = None
+
+                body = json.dumps(file_diag(fp, fn, fsize, fmtime), ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
             elif self.path.startswith('/api/diagnose'):
 
                 qs = parse_qs(urlparse(self.path).query)
@@ -28381,6 +29407,16 @@ def make_server(port=8765):
                         body = json.dumps({'ok': False, 'err': str(e)},
 
                                           ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
+            elif self.path.startswith('/api/usage'):
+
+                # 匿名使用统计：只回状态，开关/预览/发送走 POST（第 494 项）
+
+                usage_report.configure(app_dir(), APP_VERSION)
+
+                body = json.dumps(usage_report.status(), ensure_ascii=False).encode()
 
                 ctype = 'application/json; charset=utf-8'
 
@@ -28597,6 +29633,13 @@ def make_server(port=8765):
 
                 ctype = 'application/json; charset=utf-8'
 
+            elif self.path.startswith('/api/semantic/status'):
+
+                # 第 487 项：语义索引进度。前端只读这个，不直接碰 semantic.db。
+                body = json.dumps(semantic_status(), ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
             elif self.path.startswith('/api/settings'):
 
                 # 损坏文件由 _settings_read 备份并返回 {}，这里再补默认值，
@@ -28647,6 +29690,8 @@ def make_server(port=8765):
                 # 第 233 项：正文搜索默认开（这是与 Listary 的主要差异之一）。
                 # 用户不想让正文占结果时在设置 → 快搜窗里关掉。
                 d.setdefault('body_search', True)
+                # 第 487 项：本地语义检索默认开；模型缺失时后端会自动退回 FTS。
+                d.setdefault('semantic', True)
                 # 第 275 项：快搜窗空状态「最近打开」是否紧凑显示，默认关（原样两排）。
                 d.setdefault('qs_home_compact', False)
                 d.setdefault('qs_home_show', True)      # 第 275 项：最近记录整块，默认显示
@@ -28935,6 +29980,8 @@ def make_server(port=8765):
                 # 而不是先取 200 条再本地过滤 —— 那个目录可能一条都没进候选。
                 pf = (qs.get('pf', [''])[0] or '').strip()
 
+                sem_on = (qs.get('sem', ['1'])[0] or '1').strip() != '0'
+
                 srt = (qs.get('s', ['rel'])[0] or 'rel').lower()
 
                 items = []
@@ -29146,7 +30193,27 @@ def make_server(port=8765):
 
                     allow_open([x['p'] for x in items])
 
-                body = json.dumps({'items': items, 'st': st, 'more': total > len(items)},
+                # 第 487 项：主窗口也补语义结果。主窗走的是 /api（不是 /api/mini），
+                # 之前只给快搜窗补，用户在主界面看不到「语义」标签。
+                sem_n = 0
+                if q and sem_on and semantic is not None and _semantic_enabled():
+                    try:
+                        sem_items = semantic_search_fast(q, limit=6, prefix=pf or '')
+                    except Exception:
+                        sem_items = []
+                    _seen_p = set(os.path.normcase(str(x.get('p') or '')) for x in items)
+                    for _sx in sem_items:
+                        _sp = os.path.normcase(str(_sx.get('p') or ''))
+                        if not _sp or _sp in _seen_p:
+                            continue
+                        _seen_p.add(_sp)
+                        items.append(_sx)
+                        sem_n += 1
+                    if sem_n:
+                        allow_open([x['p'] for x in items if x.get('sem')])
+
+                body = json.dumps({'items': items, 'st': st, 'semantic_n': sem_n,
+                                   'more': total > len(items)},
 
                                   ensure_ascii=False).encode()
 
@@ -29236,6 +30303,29 @@ def make_server(port=8765):
                 except sqlite3.Error as e:
 
                     d = {'items': [], 'deep': deep, 'ms': 0, 'n': 0, 'err': str(e)}
+
+                # 第 487 项：FTS 没命中/命中不够时补语义结果。语义索引没建好会回空，
+                # 主搜索不受影响；结果带 sem=1，前端标「语义」，避免和正文命中混淆。
+                if q and semantic is not None and _semantic_enabled():
+                    try:
+                        sem_items = semantic_search_fast(q, limit=(9 if not scope else 20),
+                                                    prefix=scope or '')
+                    except Exception:
+                        sem_items = []
+                    if sem_items:
+                        _seen_p = set(os.path.normcase(str(x.get('p') or ''))
+                                      for x in (d.get('items') or []))
+                        _added = 0
+                        for _sx in sem_items:
+                            _sp = os.path.normcase(str(_sx.get('p') or ''))
+                            if not _sp or _sp in _seen_p:
+                                continue
+                            _seen_p.add(_sp)
+                            d.setdefault('items', []).append(_sx)
+                            _added += 1
+                        if _added:
+                            d['semantic_n'] = _added
+                            d['n'] = len(d.get('items') or [])
 
                 # 第 229 项五轮：纯语法筛选（ext:pdf / size:>2m / dm:7d）—— q 被
                 # 语法剥空时 mini_search 会回空，这里直接按语法查 files 表
@@ -30528,6 +31618,13 @@ def make_server(port=8765):
 
                 body = hit.read_bytes()
 
+                # 第 485 项：index.html 首屏注入真实标题栏状态，避免 ping 慢一拍时
+                # 前端把自绘标题栏当成不存在（按钮全掉到搜索框下面）。
+                if ext == '.html' and hit.name.lower() == 'index.html':
+                    body = _inject_titlebar_flag(body)
+                    if isinstance(body, str):
+                        body = body.encode('utf-8')
+
             elif (self.path.split('?')[0] in ('/', '/index.html')
 
                   and web_ui_dir() is not None
@@ -30588,12 +31685,21 @@ def make_server(port=8765):
 
             self.send_header('Content-Type', ctype)
 
+            # 503：大页面（/mini 约 130 KB）以前只靠「连接关闭」界定结尾，没有
+            # Content-Length。闲置/重启后浏览器复用到一条半死连接时，只收到半页
+            # 也不会报错：HTML 解析到一半就停，内联脚本整体作废，快搜窗只剩一个
+            # 输入框。显式给出长度，短包会立刻暴露/重试，而不是装作加载完成。
+            self.send_header('Content-Length', str(len(body)))
+
             # 第 405 项：html 不让 WebView2 记住 —— 旧 index.html 指着上一版带 hash 的
             # app.xxxx.js，那文件还在 _internal/web 里躺着，于是升级后界面永远是上一版
             # （用户截图里「命中页正文」这种旧文案、以及改好的预览迟迟不出现，都是这个原因）。
             # 带 hash 的 js/css 文件名本身就会变，照旧允许缓存。
             if ctype.startswith('text/html'):
                 self.send_header('Cache-Control', 'no-store')
+                # 页面是一次性导航，不复用连接：避免浏览器把闲置后的半死 socket
+                # 留在池子里，下一次开窗只读到半页 HTML。
+                self.send_header('Connection', 'close')
 
             self.end_headers()
 
@@ -30789,6 +31895,42 @@ def make_server(port=8765):
 
                 self._ai_send(status, out)
 
+                return
+
+            if p_ai == '/api/v1/search_sources':
+
+                if not self._ai_auth_or_401():
+                    return
+                key_item = _ai_auth(self.headers)
+                _t0 = time.time()
+                deny = _ai_approve_gate(key_item, 'REST /api/v1/search_sources', req,
+                                        str(self.headers.get('User-Agent') or ''))
+                if deny:
+                    self._ai_send(403, {'ok': False, 'code': 'APPROVAL_REQUIRED',
+                                        'message': deny})
+                    return
+                out = ai_search_sources(req)
+                _ai_call_add({
+                    'ts': int(time.time()),
+                    'key_id': str((key_item or {}).get('id') or ''),
+                    'key_name': str((key_item or {}).get('name') or ''),
+                    'tool': 'REST /api/v1/search_sources',
+                    'query': str(req.get('query') or '')[:80],
+                    'title': '',
+                    'count': int(out.get('total') or 0),
+                    'ms': int((time.time() - _t0) * 1000),
+                    'ok': bool(out.get('ok')),
+                    'client': str(self.headers.get('User-Agent') or '')[:80],
+                    'decision': 'allow',
+                    'detail': _ai_payload_detail(out),
+                    'error': ('' if out.get('ok') else
+                              str(out.get('message') or out.get('code') or '')[:100]),
+                })
+                code = out.get('code')
+                status = 200 if out.get('ok') else (400 if code == 'REQUEST_VALIDATION_FAILED'
+                                                    else 404 if code == 'RESOURCE_NOT_FOUND'
+                                                    else 429 if code == 'QUOTA_EXCEEDED' else 500)
+                self._ai_send(status, out)
                 return
 
             if p_ai == '/api/lan':
@@ -31447,6 +32589,47 @@ def make_server(port=8765):
                 self.wfile.write(body)
                 return
 
+            if self.path.startswith('/api/run_cmd'):
+
+                # 第 493 项：Listary 命令页的 14 条关键字统一入口。
+                # 终端类走 shell_open；mkdir/touch 走 fs_new；系统类走 sys_cmd。
+                # 这个接口能关机/卸载，必须挡住跨站网页的 no-cors POST：
+                # 浏览器会自动带 Sec-Fetch-Site，同源页面是 same-origin；
+                # 老 WebView 不带这个头时放行（本机调用）。
+                _sfs = str(self.headers.get('Sec-Fetch-Site') or '')
+                if _sfs and _sfs not in ('same-origin', 'none'):
+                    body = json.dumps({'ok': False, 'err': 'origin'},
+                                      ensure_ascii=False).encode()
+                    self.send_response(403)
+                    self.send_header('Content-Type', 'application/json; charset=utf-8')
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+
+                _kind = str(req.get('kind') or '')
+                _dir = str(req.get('dir') or '').strip()
+                _name = str(req.get('name') or '')
+
+                if _kind in ('cmd', 'psh', 'cmda', 'psha'):
+                    out = shell_open(_kind, _dir)
+                elif _kind in ('mkdir', 'touch'):
+                    out = fs_new(_kind, _dir, _name)
+                elif _kind in ('shutdown', 'reboot', 'uninstall',
+                               'connections', 'hosts'):
+                    out = sys_cmd(_kind)
+                else:
+                    out = {'ok': False, 'err': 'kind'}
+
+                body = json.dumps(out, ensure_ascii=False).encode()
+
+                self.send_response(200 if out.get('ok') else 400)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
             if self.path.startswith('/api/shell_open'):
 
                 # 第 355 项：命令关键字 cmd / psh 的落地。只开一个终端，
@@ -31539,6 +32722,51 @@ def make_server(port=8765):
                     return
                 body = json.dumps(out, ensure_ascii=False).encode()
                 self.send_response(200)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if self.path.startswith('/api/semantic'):
+
+                # 第 487 项：开关本地语义检索。关掉只是停后台线程，不删已有索引；
+                # 再打开会从断点续跑（没变的文件直接跳过）。
+                on = req.get('on')
+                if not isinstance(on, bool):
+                    body = json.dumps({'ok': False, 'err': 'on must be boolean',
+                                       'k': 'e_bad_semantic'}, ensure_ascii=False).encode()
+                    self.send_response(400)
+                    self.send_header('Content-Type', 'application/json; charset=utf-8')
+                    self.send_header('Cache-Control', 'no-store')
+                    self.end_headers()
+                    self.wfile.write(body)
+                    return
+                ok, _ = _settings_update({'semantic': on})
+                if ok:
+                    try:
+                        if on:
+                            start_semantic()
+                        elif semantic is not None:
+                            semantic.stop()
+                    except Exception:
+                        pass
+                out = {'ok': bool(ok), 'semantic': semantic_status()}
+                body = json.dumps(out, ensure_ascii=False).encode()
+                self.send_response(200 if ok else 500)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if self.path.startswith('/api/settings/reset'):
+
+                # 第 477 项：恢复默认设置。只重置界面 / 行为 / 热键 / 搜索 / 代理，
+                # 保留 AI 密钥、数据来源 Token、语言、索引进度和窗口位置。
+                out = _settings_reset()
+                body = json.dumps(out, ensure_ascii=False).encode()
+                self.send_response(200 if out.get('ok') else 500)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
                 self.send_header('Cache-Control', 'no-store')
                 self.end_headers()
@@ -32307,6 +33535,34 @@ def make_server(port=8765):
                 except Exception as _e:
 
                     out = {'ok': False, 'msg': repr(_e)}
+
+                body = json.dumps(out, ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
+            elif self.path.startswith('/api/usage'):
+
+                # 第 494 项：匿名使用统计（默认关闭）。
+                # 只在这里读写 share 与返回聚合预览；端点永远不暴露给客户端。
+                op = str(req.get('op') or 'status').strip()
+
+                usage_report.configure(app_dir(), APP_VERSION)
+
+                if op == 'set':
+
+                    out = usage_report.set_share(bool(req.get('share')))
+
+                elif op == 'preview':
+
+                    out = usage_report.preview()
+
+                elif op == 'send':
+
+                    out = usage_report.send_now()
+
+                else:
+
+                    out = usage_report.status()
 
                 body = json.dumps(out, ensure_ascii=False).encode()
 
@@ -33336,6 +34592,8 @@ def serve(port=8765):
     print(f'Memex已启动：http://127.0.0.1:{port}（关闭本窗口即停止服务）')
 
     start_pinyin_backfill()      # 老库补拼音，后台跑，不挡界面
+
+    start_semantic()             # 第 487 项：本地语义索引后台建，先用已建好的部分
 
     start_watcher()              # 新建/改名/删除的文件实时进库，不用再点「更新」
 

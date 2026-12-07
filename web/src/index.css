@@ -83,12 +83,20 @@ body {
   backdrop-filter: blur(6px);
 }
 
+/* 第 488 项：分隔线画在标题栏内侧（box-shadow），不用 border-bottom。
+   border 在 border-box 外沿，弹窗遮罩 `inset:0` 盖不到，150% DPI 下会留一条亮线；
+   内侧阴影仍在 36px 盒子里，遮罩能一起压暗。 */
+.sb-titlebar {
+  box-shadow: inset 0 -1px 0 rgb(var(--sb-line));
+}
+
 /* 第 473 项：弹窗只从标题栏下方开始铺遮罩（第 189 项为了让窗口按钮可点），
    结果标题栏亮着、下面全暗，看着像没盖住。这里给标题栏补一层同色遮罩：
    视觉上和下面的 bg-black/40 连成一片，但 pointer-events:none，窗口按钮仍可点。 */
 .sb-titlebar::after {
   content: '';
   position: absolute;
+  /* 第 488 项：只盖满 36px 标题栏；弹窗遮罩从 36px 开始，两层刚好接缝，不重叠。 */
   inset: 0;
   z-index: 60;
   background: rgb(0 0 0 / 0.4);

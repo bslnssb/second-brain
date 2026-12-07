@@ -14,6 +14,8 @@
  * 主 bundle 一行没变，平时搜索根本不会加载它们。
  */
 
+import { t } from '../lib/i18n'
+
 type AnyWin = Window & {
   docx?: { renderAsync: (b: Blob, el: HTMLElement, s?: unknown, o?: unknown) => Promise<unknown> }
   XLSX?: {
@@ -34,7 +36,7 @@ function loadScript(file: string): Promise<void> {
     s.src = new URL(`vendor/${file}`, document.baseURI).href
     s.async = false
     s.onload = () => resolve()
-    s.onerror = () => reject(new Error(`vendor 加载失败：${file}`))
+    s.onerror = () => reject(new Error(t('doc_vendor_fail').replace('{file}', file)))
     document.head.appendChild(s)
   })
   return _loads[file]
@@ -78,11 +80,11 @@ export const INLINE_MAX_BYTES = 48 * 1024 * 1024
 
 async function fetchBytes(path: string, want = 48 * 1024 * 1024): Promise<ArrayBuffer> {
   const r = await fetch(docRawUrl(path), { headers: { 'Sec-Fetch-Site': 'same-origin' } })
-  if (r.status === 204) throw new Error(`这个文件不在索引里，或者超过 ${Math.round(want / 1024 / 1024)}MB，读不到原始内容`)
-  if (!r.ok) throw new Error(`读原始文件失败（HTTP ${r.status}）`)
+  if (r.status === 204) throw new Error(t('doc_raw_missing').replace('{mb}', String(Math.round(want / 1024 / 1024))))
+  if (!r.ok) throw new Error(t('doc_raw_http').replace('{status}', String(r.status)))
   const buf = await r.arrayBuffer()
-  if (!buf.byteLength) throw new Error('原始文件是空的')
-  if (buf.byteLength > want) throw new Error('文件太大，版面渲染会卡住，用「打开」看吧')
+  if (!buf.byteLength) throw new Error(t('doc_raw_empty'))
+  if (buf.byteLength > want) throw new Error(t('doc_raw_too_large'))
   return buf
 }
 

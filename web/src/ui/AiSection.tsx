@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
+import { createPortal } from 'react-dom'
 import { t } from '../lib/i18n'
-import { DataSources } from './DataSources'
+// 第 481 项：数据来源已从 AI 接入挪到设置侧栏独立页（panels.tsx）。
 // 第 448 项：真图标。品牌标来自 LobeHub icons（单体 SVG），用 CSS mask 上品牌色，
 // VS Code 官方只给位图，直接当蒙版用也够清晰。
 import claudeCodeIcon from '../assets/appicons/claudecode.svg'
@@ -184,15 +185,14 @@ function cfgText(kind: Template, item: AiItem | undefined, info: AiInfo) {
   const rest = info.rest_url
   const auth = `Bearer ${key}`
   if (kind === 'doubao') {
-    return `服务器名称: memex
-传输类型: HTTP
-服务器 URL: ${mcp}
-自定义 Headers:
+    return `${t('ai_cfg_server_name')}: memex
+${t('ai_cfg_transport')}: HTTP
+${t('ai_cfg_server_url')}: ${mcp}
+${t('ai_cfg_custom_headers')}:
   Authorization: ${auth}`
   }
   if (kind === 'deepseek') {
-    return `# 保存到 ~/.dsh/profiles/<profile>/cordis.patch.yml
-# 或 $DSH_HOME/cordis.patch.yml（对本机所有 profile 生效）
+    return `${t('ai_cfg_dsh_comment')}
 - insert:
   - id: mcp-memex
     name: '@deepseek-ai/dsh-mcp-client'
@@ -206,7 +206,7 @@ function cfgText(kind: Template, item: AiItem | undefined, info: AiInfo) {
   if (kind === 'claude_desktop') {
     return JSON.stringify(
       { mcpServers: { memex: {
-        command: info.exe || 'C:\\Users\\<你>\\AppData\\Local\\Memex\\App\\Memex.exe',
+        command: info.exe || `C:\\Users\\${t('ai_cfg_user')}\\AppData\\Local\\Memex\\App\\Memex.exe`,
         args: ['--mcp-stdio'],
         env: { MEMEX_URL: mcp, MEMEX_KEY: key },
       } } },
@@ -216,7 +216,7 @@ function cfgText(kind: Template, item: AiItem | undefined, info: AiInfo) {
   }
   if (kind === 'codex') {
     return `[mcp_servers.memex]
-command = ${JSON.stringify(info.exe || 'C:\\Users\\<你>\\AppData\\Local\\Memex\\App\\Memex.exe')}
+command = ${JSON.stringify(info.exe || `C:\\Users\\${t('ai_cfg_user')}\\AppData\\Local\\Memex\\App\\Memex.exe`)}
 args = ["--mcp-stdio"]
 env = { MEMEX_URL = ${JSON.stringify(mcp)}, MEMEX_KEY = ${JSON.stringify(key)} }`
   }
@@ -268,10 +268,10 @@ env = { MEMEX_URL = ${JSON.stringify(mcp)}, MEMEX_KEY = ${JSON.stringify(key)} }
   if (kind === 'cherry') {
     return `URL: ${mcp}
 Header: Authorization: ${auth}
-类型: Streamable HTTP`
+${t('ai_cfg_type')}: Streamable HTTP`
   }
   if (kind === 'curl') {
-    return `curl -X POST "${rest}/search" \\\n  -H "Authorization: ${auth}" \\\n  -H "Content-Type: application/json" \\\n  -d "{\\"query\\":\\"交接文档\\",\\"limit\\":5}"`
+    return `curl -X POST "${rest}/search" \\\n  -H "Authorization: ${auth}" \\\n  -H "Content-Type: application/json" \\\n  -d "{\\"query\\":\\"${t('ai_cfg_example_query')}\\",\\"limit\\":5}"`
   }
   return JSON.stringify(
     { mcpServers: { memex: { type: 'http', url: mcp, headers: { Authorization: auth } } } },
@@ -298,7 +298,7 @@ function clientPath(kind: Template) {
   if (kind === 'kimi') return '~/.kimi-code/mcp.json'
   if (kind === 'workbuddy') return '~/.workbuddy/mcp.json'
   if (kind === 'cursor') return '~/.cursor/mcp.json'
-  if (kind === 'vscode') return '<项目>/.vscode/mcp.json'
+  if (kind === 'vscode') return `<${t('ai_cfg_project')}>/.vscode/mcp.json`
   if (kind === 'gemini') return '~/.gemini/settings.json'
   if (kind === 'lmstudio') return '~/.lmstudio/mcp.json'
   if (kind === 'windsurf') return '~/.codeium/windsurf/mcp_config.json'
@@ -409,8 +409,12 @@ function PromptDialog({ app, onClose }: { app: AppDef; onClose: () => void }) {
     return () => window.removeEventListener('keydown', onKey)
   }, [app.id, onClose])
 
-  return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/30 p-6" onClick={onClose}>
+  return createPortal(
+    <div
+      className="fixed inset-x-0 bottom-0 z-50 flex items-center justify-center bg-black/40 p-6"
+      style={{ top: 'var(--sb-title, 0px)' }}
+      onClick={onClose}
+    >
       <div
         className="max-h-[86vh] w-[min(760px,94vw)] overflow-auto rounded-xl border border-line bg-card p-5 shadow-xl"
         onClick={(e) => e.stopPropagation()}
@@ -439,7 +443,8 @@ function PromptDialog({ app, onClose }: { app: AppDef; onClose: () => void }) {
           </button>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -599,9 +604,10 @@ function ConnectDialog({
   const prompt = promptText(app, item, info)
   const cfg = cfgText(app.kind, item, info)
 
-  return (
+  return createPortal(
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      className="fixed inset-x-0 bottom-0 z-50 flex items-center justify-center bg-black/40 p-4"
+      style={{ top: 'var(--sb-title, 0px)' }}
       onClick={onClose}
       role="dialog"
       aria-modal="true"
@@ -758,7 +764,8 @@ function ConnectDialog({
           <div className="text-[11.5px] leading-5 text-sub">{t('ai_note')}</div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body,
   )
 }
 
@@ -912,7 +919,7 @@ export function AiSection() {
       const r = await fetch('/api/ai_integrations', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
-        body: JSON.stringify({ op: 'create', name: name.trim() || 'AI 接入' }),
+        body: JSON.stringify({ op: 'create', name: name.trim() || t('nav_ai') }),
       })
       const d = await r.json()
       if (d?.ok) {
@@ -1111,8 +1118,6 @@ export function AiSection() {
         </div>
       </div>
 
-      <DataSources />
-
       <div className="rounded-xl border border-line bg-card p-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -1308,12 +1313,12 @@ export function AiSection() {
                 ) : null}
                 {c.detail ? (
                   <span className="w-full truncate text-[11px] text-sub/80" title={c.detail}>
-                    发送：{c.detail}
+                    {t('ai_audit_send').replace('{v}', c.detail)}
                   </span>
                 ) : null}
                 {c.decision === 'deny' || c.decision === 'timeout' ? (
                   <span className="text-[11px] text-amber-600">
-                    {c.decision === 'deny' ? '已拒绝' : '确认超时'}
+                    {c.decision === 'deny' ? t('ai_audit_deny') : t('ai_audit_timeout')}
                   </span>
                 ) : null}
                 {c.error ? <span className="w-full text-[11px] text-red-500">{c.error}</span> : null}

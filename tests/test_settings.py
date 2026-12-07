@@ -127,6 +127,47 @@ class SettingsWriteTest(unittest.TestCase):
         brain._settings_read()
         self.assertEqual(good, bak.read_text(encoding='utf-8'))
 
+    def test_reset_restores_defaults_and_keeps_account_state(self):
+        """第 477 项：恢复默认要拉回热键/开关，但不能把 AI 密钥、语言、窗位清掉。"""
+        brain._settings_update({
+            'theme': 'dark', 'palette': 'night', 'row_h': 22, 'sb_folders': True,
+            'hotkey_mode': 'chord:Ctrl+Alt+9', 'detail_hotkey_mode': 'chord:Ctrl+Alt+8',
+            'hotkey_actions': {'snip': 'chord:Ctrl+Alt+Z'},
+            'file_types': {'image': {'on': False, 'body': False, 'ocr': True}},
+            'web_search': [{'key': 'x', 'title': 'X', 'url': 'https://x/?q={query}'}],
+            'ai_integrations': [{'id': 'x', 'key': 'sk-secret'}],
+            'data_sources': {'enabled': True, 'custom': [{'token': 'tok'}]},
+            'trans_byok': {'deepl': 'secret'},
+            'lang': 'en', 'lang_user': True, 'win_x': 123, 'welcome_seen': True,
+            'firstrun_done': 'auto',
+        })
+        with mock.patch.object(brain.netproxy, 'refresh'), \
+                mock.patch.object(brain, '_notify_hotkey_mode', return_value={'ok': True}), \
+                mock.patch.object(brain, '_notify_detail_hotkey_mode', return_value={'ok': True}), \
+                mock.patch.object(brain, '_notify_hotkey_actions', return_value={'ok': True}):
+            out = brain._settings_reset()
+        self.assertTrue(out.get('ok'))
+        d = brain._settings_read()
+        self.assertEqual('auto', d.get('theme'))
+        self.assertEqual('auto', d.get('palette'))
+        self.assertEqual('double_ctrl', d.get('hotkey_mode'))
+        self.assertEqual('double_alt', d.get('detail_hotkey_mode'))
+        self.assertEqual({}, d.get('hotkey_actions'))
+        self.assertEqual(14, d.get('row_h'))
+        self.assertIs(False, d.get('sb_folders'))
+        self.assertEqual('system', d.get('proxy_mode'))
+        self.assertEqual(brain.FILE_TYPE_DEFAULTS['image'], d['file_types']['image'])
+        self.assertEqual(brain.DEFAULT_WEB_SEARCH[0]['key'], d['web_search'][0]['key'])
+        # 账号 / 语言 / 窗位 / 首次启动状态保留
+        self.assertEqual('sk-secret', d['ai_integrations'][0]['key'])
+        self.assertEqual('tok', d['data_sources']['custom'][0]['token'])
+        self.assertEqual('secret', d['trans_byok']['deepl'])
+        self.assertEqual('en', d.get('lang'))
+        self.assertEqual(123, d.get('win_x'))
+        self.assertIs(True, d.get('welcome_seen'))
+        self.assertEqual('auto', d.get('firstrun_done'))
+        self.assertTrue((self.dir / 'settings.json.bak').exists())
+
     def test_first_run_terminal_states(self):
         """error / empty 要重试，用户主动 skip 或已建好 auto 才是终态。"""
         with mock.patch.object(brain, 'init_db', return_value=_EmptyDb()):
@@ -178,6 +219,16 @@ class SettingsWriteTest(unittest.TestCase):
             self.assertEqual(code, 200)
             self.assertTrue(json.loads(body).get('ok'))
             self.assertEqual(json.loads(self.sp.read_text(encoding='utf-8')).get('lang'), 'en')
+
+            # 第 477 项：恢复默认接口
+            code, body = req('/api/settings', {'theme': 'dark', 'row_h': 22})
+            self.assertEqual(code, 200)
+            code, body = req('/api/settings/reset', {})
+            self.assertEqual(code, 200)
+            self.assertTrue(json.loads(body).get('ok'))
+            d = json.loads(self.sp.read_text(encoding='utf-8'))
+            self.assertEqual('auto', d.get('theme'))
+            self.assertEqual(14, d.get('row_h'))
 
             self.assertEqual(req('/api/settings', headers={})[0], 403)
         finally:

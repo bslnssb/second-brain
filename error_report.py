@@ -1319,6 +1319,27 @@ def _post(url, payload):
     return _post_once(url, payload, proxy, timeout=TIMEOUT)
 
 
+def post_anonymous(payload):
+    """发送一份已经脱敏的匿名聚合（使用统计用）。
+
+    和错误报告共用开发者侧端点与代理策略，但内容由调用方保证：
+    只含计数、版本、系统大类；不含路径/搜索词/文件名。
+    返回 (ok, err)；多个端点按顺序试，任一成功即算送达。
+    """
+    eps = endpoints()
+    if not eps:
+        return False, '开发者尚未配置接收端'
+    err = ''
+    for u in eps:
+        try:
+            if _post(u, payload):
+                return True, ''
+            err = '接收端返回非 2xx'
+        except Exception as e:
+            err = '%s: %s' % (type(e).__name__, str(e)[:160])
+    return False, err
+
+
 def send_one(rid):
     conf = load_conf()
     eps = endpoints()

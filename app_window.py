@@ -4531,6 +4531,12 @@ class App:
 
     def hide_mini(self):
         _log('hide_mini')
+        # 503：收起时把还在飞的搜索请求掐掉。否则闲置几小时后可能挂着几条旧 fetch，
+        # Chromium 每域名 6 个连接被占满，下次搜索就排队等前面的请求超时。
+        try:
+            self.mini.evaluate_js('window.__onHide&&window.__onHide()')
+        except Exception:
+            pass
         try:
             self.mini.hide()
         except Exception:
@@ -6696,12 +6702,21 @@ def _component_update_off():
 
     走 `WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS` 环境变量（本项目的 compat 模式一直用它
     追加 --disable-gpu，说明这条通道可靠）；必须在 webview.start() 之前设置。
+
+    503：同时关掉 Chromium 的后台节流。快搜窗是 hidden 的常驻 WebView2，闲置几小时后
+    会被当成后台/被遮挡页面：定时器和 fetch 一起被压到「每分钟一次」。用户看到的就是
+    「第一次搜『简历』几十秒不出来，关掉重开又秒出」。这三个开关让隐藏窗口也保持正常
+    的定时器与网络调度；只影响本机 WebView2，不关省电策略，也不影响主窗口。
     """
     try:
         cur = os.environ.get('WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS') or ''
-        if '--disable-component-update' not in cur:
-            os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = (
-                cur + ' --disable-component-update').strip()
+        for flag in ('--disable-component-update',
+                     '--disable-background-timer-throttling',
+                     '--disable-backgrounding-occluded-windows',
+                     '--disable-renderer-backgrounding'):
+            if flag not in cur:
+                cur = (cur + ' ' + flag).strip()
+        os.environ['WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS'] = cur
     except Exception:
         pass
 
@@ -6793,6 +6808,12 @@ def main(query=None, show_settings=False, lang=None, silent=False, start_mini=Fa
     except Exception as e:
         _log(f'metrics configure failed: {e!r}')
     try:
+        import usage_report
+        usage_report.configure(brain.app_dir(), getattr(brain, 'APP_VERSION', ''))
+        usage_report.start()
+    except Exception as e:
+        _log(f'usage report configure failed: {e!r}')
+    try:
         import breadcrumb
         breadcrumb.configure(brain.app_dir(), keep=True)
         breadcrumb.add('app', ev='start', silent=bool(silent))
@@ -6825,6 +6846,10 @@ def main(query=None, show_settings=False, lang=None, silent=False, start_mini=Fa
     except Exception as e:
         _log(f'netproxy refresh failed: {e!r}')
     brain.start_pinyin_backfill()   # 老库补拼音（11 万条十几秒），后台跑，不挡窗口
+    try:
+        brain.start_semantic()      # 第 487 项：本地语义索引后台建，失败也不影响窗口
+    except Exception:
+        pass
     _start_prune_after_boot()       # 启动后台清理失效路径，跟 Listary/Everything 启动重扫一个思路
 
     params = []

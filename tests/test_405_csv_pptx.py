@@ -39,7 +39,8 @@ class TestCsvRaw(unittest.TestCase):
         self.assertIn("elif doc_render.is_office(p):", src)
         self.assertIn("'ocr': ocr_prog, 'ocr_done': bool(ocr_done)", src)
         panel = io.open(os.path.join(ROOT, 'web/src/ui/panels.tsx'), encoding='utf-8').read()
-        self.assertIn('图片型页面：正在识别第', panel)
+        self.assertIn("t('pv_ocr_progress')", panel)
+        self.assertIn("t('pv_ocr_done')", panel)
         self.assertIn('ocrDone', panel)
         # 第 407 项：hv 必须带已识别页数，命中页之后的页也能重渲出框
         self.assertIn("`&hv=${(hitPg ? 'h' + hitPg : 'o')}-${ocrN}`", panel)

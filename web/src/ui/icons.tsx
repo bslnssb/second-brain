@@ -248,9 +248,28 @@ export const IconPlug = (p: IconProps) => (
   </Svg>
 )
 
-/* 设置侧栏「热键」用：一块键盘（键位 + 空格条） */
-export const IconKeyboard = (p: IconProps) => (
+/* 设置侧栏「AI 接入」用：机器人头（和「网络代理」的插头区分开） */
+export const IconRobot = (p: IconProps) => (
   <Svg {...p}>
+    <rect x="4" y="6.5" width="12" height="9.5" rx="2.6" />
+    <path d="M10 2.8v3.7" />
+    <circle cx="10" cy="2.4" r="1" />
+    <path d="M7.2 10.7h.01M12.8 10.7h.01" />
+    <path d="M7.5 13.4h5" />
+    <path d="M2.8 9.8v3M17.2 9.8v3" />
+  </Svg>
+)
+
+/* 设置侧栏「热键」用：一块键盘（键位 + 空格条） */
+/** 第 493 项：设置「命令」页的终端图标 */
+export const IconTerminal = (p: IconProps) => (
+  <Svg {...p}>
+    <rect x="2.6" y="3.8" width="14.8" height="12.4" rx="1.6" />
+    <path d="m6 7.6 2.6 2.4L6 12.4M10.6 12.8H14" />
+  </Svg>
+)
+
+export const IconKeyboard = (p: IconProps) => (  <Svg {...p}>
     <rect x="2" y="5" width="16" height="10" rx="1.6" />
     <path d="M5.4 8h.01M8.2 8h.01M11 8h.01M13.8 8h.01M5.4 10.6h.01M8.2 10.6h.01M11 10.6h.01M13.8 10.6h.01" />
     <path d="M7 12.9h6" />
