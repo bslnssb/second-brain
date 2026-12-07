@@ -735,7 +735,8 @@ footer{position:relative;overflow:hidden;background:#08090B;padding:0 0 26px;bor
 .fglow{position:absolute;left:50%;top:-140px;width:1320px;height:600px;transform:translateX(-50%);pointer-events:none;
   background:radial-gradient(36% 46% at 38% 52%,rgba(112,36,152,.26),transparent 70%),radial-gradient(40% 50% at 62% 46%,rgba(26,66,196,.28),transparent 72%),radial-gradient(26% 32% at 50% 38%,rgba(0,150,255,.1),transparent 72%)}
 .dcta{position:relative;text-align:center;padding:92px 0 78px}
-.dlogo{width:76px;height:76px;border-radius:19px;box-shadow:0 0 90px 26px rgba(64,104,255,.22),0 22px 44px -18px rgba(0,0,0,.85);display:block;margin:0 auto}
+.dcta::before{content:"";position:absolute;left:50%;top:34px;width:520px;height:520px;margin-left:-260px;border-radius:50%;background:radial-gradient(closest-side,rgba(70,110,255,.26),rgba(70,110,255,0));pointer-events:none}
+.dlogo{width:76px;height:76px;border-radius:19px;box-shadow:0 22px 44px -18px rgba(0,0,0,.85);display:block;margin:0 auto;position:relative}
 .dcta h2{font-size:40px;line-height:1.28;color:#fff;letter-spacing:-.02em;margin:24px auto 14px;max-width:860px;text-wrap:balance}
 .dcta .dp{color:#9AA0AA;font-size:14px;line-height:1.9;max-width:640px;margin:0 auto 28px}
 .dbtn{display:inline-flex;align-items:center;justify-content:center;height:46px;padding:0 26px;border-radius:999px;background:#fff;color:#0A0B0D;font-weight:700;font-size:14px;transition:transform .2s}
