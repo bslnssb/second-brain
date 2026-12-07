@@ -126,7 +126,7 @@
   "更新日志": ["Changelog", "Novedades", "चेंजलॉग", "Changelog"],
   "使用手册": ["Manual", "Manual", "मैनुअल", "Manual"],
   "个人免费 · 商用授权": ["Free for personal use · commercial license", "Gratis para uso personal · licencia comercial", "व्यक्तिगत उपयोग मुफ़्त · व्यावसायिक लाइसेंस", "Grátis para uso pessoal · licença comercial"],
-  "装上一个搜得快的 Windows。": ["Put a fast Windows on your machine.", "Pon un Windows que busca rápido.", "तेज़ खोज वाला Windows अपनाएँ।", "Coloque um Windows que busca rápido."],
+  "让一切触手可及。": ["Everything, within reach.", "Todo, al alcance de la mano.", "सब कुछ, आपकी पहुँच में।", "Tudo ao seu alcance."],
   "保持更新": ["Stay in the loop", "Mantente al día", "अपडेट रहें", "Fique por dentro"],
   "新版本、功能变化和路线图都发在 GitHub，没有垃圾邮件。": ["New builds, feature changes and roadmap updates all land on GitHub. No spam.", "Las versiones nuevas, los cambios y la hoja de ruta salen en GitHub. Sin spam.", "नए बिल्ड, फ़ीचर बदलाव और रोडमैप सब GitHub पर। कोई स्पैम नहीं।", "Novas versões, mudanças e roteiro saem no GitHub. Sem spam."],
   "顺手六件": ["Six handy tools", "Seis utilidades", "छह काम की चीज़ें", "Seis utilitários"],
