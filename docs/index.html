@@ -1444,6 +1444,9 @@ html.js .rev.in{opacity:1;transform:none}
 .xb-shot .pane{width:100%;height:100%;border-radius:0;border:0;box-shadow:none;background:transparent;overflow:hidden}
 .xb-shot img{display:block;width:100%;height:100%;object-fit:cover;object-position:left top;-webkit-mask-image:linear-gradient(90deg,#000 97%,rgba(0,0,0,.62) 100%);mask-image:linear-gradient(90deg,#000 97%,rgba(0,0,0,.62) 100%)}
 .xb .pane .playbtn{opacity:0;transform:translate(-50%,-50%) scale(.92);transition:opacity .2s ease,transform .2s ease}
+.xb .pane.playing .paneImg,.xb .pane.playing .playbtn{display:none}
+.xb-shot .paneVid{display:none;width:100%;height:100%;object-fit:cover;object-position:left top;background:#0B0C10;-webkit-mask-image:linear-gradient(90deg,#000 97%,rgba(0,0,0,.62) 100%);mask-image:linear-gradient(90deg,#000 97%,rgba(0,0,0,.62) 100%)}
+.xb .pane.playing .paneVid{display:block}
 .xb:hover .playbtn,.xb .pane:focus-visible .playbtn{opacity:1;transform:translate(-50%,-50%) scale(1)}
 @media (hover:none){.xb .pane .playbtn{opacity:1;transform:translate(-50%,-50%) scale(1)}}
 .xbctrls{display:flex;justify-content:flex-end;gap:10px;margin-top:14px}
@@ -2277,7 +2280,7 @@ html.js .rev.in{opacity:1;transform:none}
     document.documentElement.style.overflow = '';
     if (last) { last.focus({ preventScroll: true }); last = null; }
   }
-  [].forEach.call(document.querySelectorAll('.xrp .pane, .xb .pane'), function(pane){
+  [].forEach.call(document.querySelectorAll('.xrp .pane'), function(pane){
     pane.addEventListener('click', function(){ open(pane); });
     pane.addEventListener('keydown', function(e){
       if (e.key === 'Enter' || e.key === ' '){ e.preventDefault(); open(pane); }
@@ -2288,6 +2291,41 @@ html.js .rev.in{opacity:1;transform:none}
   });
   document.addEventListener('keydown', function(e){
     if (e.key === 'Escape' && !mask.hidden) close();
+  });
+})();
+</script>
+
+<script>
+/* 04 六件事：视频就在卡片框里播，不弹浮层 */
+(function(){
+  var all = [].slice.call(document.querySelectorAll('.xb .pane'));
+  if (!all.length) return;
+  function stop(pane){
+    var v = pane.querySelector('.paneVid');
+    if (v) { try { v.pause(); } catch(e){} }
+    pane.classList.remove('playing');
+  }
+  all.forEach(function(pane){
+    var src = pane.getAttribute('data-video');
+    if (!src) return;
+    var v = document.createElement('video');
+    v.className = 'paneVid';
+    v.setAttribute('playsinline', '');
+    v.setAttribute('preload', 'metadata');
+    v.src = src;
+    pane.appendChild(v);
+    function toggle(){
+      if (pane.classList.contains('playing')) { stop(pane); return; }
+      all.forEach(function(p){ if (p !== pane) stop(p); });
+      pane.classList.add('playing');
+      try { v.currentTime = 0; } catch(e){}
+      var r = v.play(); if (r && r.catch) r.catch(function(){});
+    }
+    v.addEventListener('ended', function(){ stop(pane); });
+    pane.addEventListener('click', toggle);
+    pane.addEventListener('keydown', function(e){
+      if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); }
+    });
   });
 })();
 </script>
