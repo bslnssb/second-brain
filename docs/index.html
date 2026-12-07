@@ -1508,14 +1508,12 @@ html.js .rev.in{opacity:1;transform:none}
 .fmtx{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,440px);gap:40px;align-items:center}
 .fmtv{position:relative;display:flex;align-items:center}
 .fmtstage{position:relative;width:100%;max-width:500px;margin:0 auto}
-.dock{display:flex;justify-content:center;padding:10px 11px 12px;border-radius:24px;background:rgba(233,240,254,.55);backdrop-filter:saturate(1.3) blur(14px);-webkit-backdrop-filter:saturate(1.3) blur(14px);box-shadow:inset 0 0 0 1px rgba(19,38,84,.06),inset 0 1px 0 0 rgba(255,255,255,.9),0 10px 24px -16px rgba(19,38,84,.22);margin:0 0 18px}
+.dock{display:inline-flex;padding:11px 11px 13px;border-radius:26px;background:rgba(233,240,254,.82);backdrop-filter:saturate(1.4) blur(18px);-webkit-backdrop-filter:saturate(1.4) blur(18px);box-shadow:inset 0 0 0 1px rgba(19,38,84,.07),inset 0 1px 0 0 rgba(255,255,255,.92),0 16px 34px -16px rgba(19,38,84,.26);margin:26px 0 0}
 .fmtapps{display:flex;align-items:flex-end;gap:9px;margin:0;padding:0}
-.fapp{width:38px;height:38px;display:grid;place-items:center;position:relative;transform-origin:50% 100%;transform:scale(var(--zoom,1));transition:transform .17s cubic-bezier(.2,.9,.25,1)}
+.fapp{width:42px;height:42px;display:grid;place-items:center;position:relative;transform-origin:50% 100%;transform:scale(var(--zoom,1));transition:transform .17s cubic-bezier(.2,.9,.25,1)}
 .fapp::after{content:attr(data-name);position:absolute;left:50%;bottom:calc(100% + 13px);transform:translateX(-50%) translateY(4px);background:rgba(14,26,53,.92);color:#F5F7FF;font-family:var(--sans),system-ui,sans-serif;font-size:12px;font-weight:500;line-height:1;padding:7px 13px;border-radius:999px;white-space:nowrap;opacity:0;pointer-events:none;transition:opacity .16s linear,transform .2s cubic-bezier(.23,1,.32,1);z-index:9}
 .fapp:hover::after{opacity:1;transform:translateX(-50%) translateY(0)}
 .fapp img{width:100%;height:100%;object-fit:contain;display:block;filter:drop-shadow(0 2px 5px rgba(0,16,50,.26))}
-.fmore{background:none;box-shadow:none;width:auto;height:auto;display:flex;align-items:center;align-self:center;padding:0 2px}
-.fmore i{font-style:normal;font-size:25px;font-weight:700;letter-spacing:1px;color:#7C8DA9;line-height:1}
 .fcard{background:#fff;border-radius:14px;box-shadow:inset 0 1px 0 #fff,0 0 0 1px rgba(19,38,84,.055),0 26px 44px -30px rgba(19,38,84,.30);overflow:hidden}
 .fcard + .fcard{margin-top:16px}
 .fq{display:flex;align-items:center;padding:16px 18px;font-size:16.5px;color:#0E1A35;border-bottom:1px solid #F1F3F8}
@@ -1541,9 +1539,7 @@ html.js .rev.in{opacity:1;transform:none}
   .fmtapps{gap:8px}
   .fapp{width:32px;height:32px}
 .fapp img{width:100%;height:100%;object-fit:contain;display:block;filter:drop-shadow(0 2px 5px rgba(0,16,50,.26))}
-.fmore{background:none;box-shadow:none;width:auto;height:auto;display:flex;align-items:center;align-self:center;padding:0 2px}
-.fmore i{font-style:normal;font-size:25px;font-weight:700;letter-spacing:1px;color:#7C8DA9;line-height:1}
-  .dock{padding:7px 8px 9px;border-radius:20px}
+  .dock{display:inline-flex;padding:11px 11px 13px;border-radius:26px;background:rgba(233,240,254,.82);backdrop-filter:saturate(1.4) blur(18px);-webkit-backdrop-filter:saturate(1.4) blur(18px);box-shadow:inset 0 0 0 1px rgba(19,38,84,.07),inset 0 1px 0 0 rgba(255,255,255,.92),0 16px 34px -16px rgba(19,38,84,.26);margin:26px 0 0}
   .fmttxt h2{font-size:22px}
 }
 .fmthead{text-align:center;margin:0 auto 34px;max-width:860px}
@@ -1863,9 +1859,7 @@ html.js .rev.in{opacity:1;transform:none}
     <div class="fmtx">
       <div class="fmtv rev">
         <div class="fmtstage" translate="no">
-          <div class="dock"><div class="fmtapps" aria-hidden="true">
-            <span class="fapp" data-name="Word" title="Microsoft Word"><img src="assets/zh/apps/app-word.svg" alt="" draggable="false"></span><span class="fapp" data-name="Excel" title="Microsoft Excel"><img src="assets/zh/apps/app-excel.svg" alt="" draggable="false"></span><span class="fapp" data-name="PowerPoint" title="Microsoft PowerPoint"><img src="assets/zh/apps/app-ppt.svg" alt="" draggable="false"></span><span class="fapp" data-name="PDF" title="PDF"><img src="assets/zh/apps/app-pdf.svg" alt="" draggable="false"></span><span class="fapp" data-name="Chrome" title="Google Chrome"><img src="assets/zh/apps/app-chrome.svg" alt="" draggable="false"></span><span class="fapp" data-name="VS Code" title="Visual Studio Code"><img src="assets/zh/apps/app-vscode.svg" alt="" draggable="false"></span><span class="fapp" data-name="Markdown" title="Markdown"><img src="assets/zh/apps/app-md.svg" alt="" draggable="false"></span><span class="fapp fmore" data-name="还有几十种格式" title="还有几十种格式"><i>•••</i></span>
-          </div></div>
+          
           <div class="fcard">
             <div class="fq">ppt<i class="cur"></i><svg class="glass" viewBox="0 0 24 24" fill="none" aria-hidden="true"><circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="1.7"/><path d="M16.4 16.4 21 21" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/></svg></div>
             <div class="frow"><span class="fic"><svg viewBox="0 0 24 24" role="img" aria-hidden="true"><path fill="#B7472A" d="M13.5 1.5q1.453 0 2.795.375 1.342.375 2.508 1.06 1.166.686 2.12 1.641.956.955 1.641 2.121.686 1.166 1.061 2.508Q24 10.547 24 12q0 1.453-.375 2.795-.375 1.342-1.06 2.508-.686 1.166-1.641 2.12-.955.956-2.121 1.641-1.166.686-2.508 1.061-1.342.375-2.795.375-1.29 0-2.52-.305-1.23-.304-2.337-.884-1.108-.58-2.063-1.418-.955-.838-1.693-1.893H.997q-.411 0-.704-.293T0 17.004V6.996q0-.41.293-.703T.996 6h3.89q.739-1.055 1.694-1.893.955-.837 2.063-1.418 1.107-.58 2.337-.884Q12.21 1.5 13.5 1.5zm.75 1.535v8.215h8.215q-.14-1.64-.826-3.076-.686-1.436-1.782-2.531-1.095-1.096-2.537-1.782-1.441-.685-3.07-.826zm-5.262 7.57q0-.68-.228-1.166-.229-.486-.627-.79-.399-.305-.938-.446-.539-.14-1.172-.14H2.848v7.863h1.84v-2.742H5.93q.574 0 1.119-.17t.978-.493q.434-.322.698-.802.263-.48.263-1.114zM13.5 21q1.172 0 2.262-.287t2.056-.82q.967-.534 1.776-1.278.808-.744 1.418-1.664.61-.92.984-1.986.375-1.067.469-2.227h-9.703V3.035q-1.735.14-3.27.908T6.797 6h4.207q.41 0 .703.293t.293.703v10.008q0 .41-.293.703t-.703.293H6.797q.644.715 1.412 1.271.768.557 1.623.944.855.387 1.781.586Q12.54 21 13.5 21zM5.812 9.598q.575 0 .915.228.34.229.34.838 0 .27-.124.44-.123.17-.31.275-.188.105-.422.146-.234.041-.445.041H4.687V9.598Z"/></svg></span><span class="nm">杭远-项目上线汇报-2026Q4.pptx</span><span class="kbd">Ctrl+1</span></div>
@@ -1879,6 +1873,9 @@ html.js .rev.in{opacity:1;transform:none}
       <div class="fmttxt rev">
         <h2>搜文件，也搜正文内容</h2>
         <p>Word、Excel、PPT、PDF、Markdown、代码和扫描件等几十种格式，都不用先打开。文件名和正文一起匹配，输两个字，匹配的内容按相关度排在下面，回车直接打开。</p>
+        <div class="dock"><div class="fmtapps" aria-hidden="true">
+            <span class="fapp" data-name="Word" title="Microsoft Word"><img src="assets/zh/apps/app-word.svg" alt="" draggable="false"></span><span class="fapp" data-name="Excel" title="Microsoft Excel"><img src="assets/zh/apps/app-excel.svg" alt="" draggable="false"></span><span class="fapp" data-name="PowerPoint" title="Microsoft PowerPoint"><img src="assets/zh/apps/app-ppt.svg" alt="" draggable="false"></span><span class="fapp" data-name="PDF" title="PDF"><img src="assets/zh/apps/app-pdf.svg" alt="" draggable="false"></span><span class="fapp" data-name="Chrome" title="Google Chrome"><img src="assets/zh/apps/app-chrome.svg" alt="" draggable="false"></span><span class="fapp" data-name="VS Code" title="Visual Studio Code"><img src="assets/zh/apps/app-vscode.svg" alt="" draggable="false"></span><span class="fapp" data-name="Markdown" title="Markdown"><img src="assets/zh/apps/app-md.svg" alt="" draggable="false"></span>
+          </div></div>
       </div>
     </div>
   </div>
@@ -2776,7 +2773,7 @@ html.js .rev.in{opacity:1;transform:none}
   dock.addEventListener("mousemove",function(e){
     var arr=items.map(function(it){
       var r=it.getBoundingClientRect();
-      var d=Math.abs(e.clientX-(r.left+r.width/2))/40;
+      var d=Math.abs(e.clientX-(r.left+r.width/2))/44;
       return d<0.55 ? 1.5 : (d<1.55 ? 1.22 : 1);
     });
     apply(arr);
