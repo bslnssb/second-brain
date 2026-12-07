@@ -1469,10 +1469,10 @@ html.js .rev.in{opacity:1;transform:none}
 
 /* 手机：产品截图别缩成一坨，放大后可横滑看细节 */
 @media (max-width:640px){
-  .hero2 .annot .pane{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;scrollbar-width:none}
-  .hero2 .annot .pane::-webkit-scrollbar{display:none}
-  .hero2 .annot .pane img{width:600px;max-width:none}
-  .hero2 .annot .pane .paneVid{width:600px;height:auto;object-fit:initial}
+  #showcase .annot .pane{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;scrollbar-width:none}
+  #showcase .annot .pane::-webkit-scrollbar{display:none}
+  #showcase .annot .pane img,#showcase .annot .pane img.duoMain{width:600px!important;max-width:none}
+  #showcase .annot .pane .paneVid{width:600px;height:auto;object-fit:initial}
 }
 
 /* ===== 数据带 ===== */
