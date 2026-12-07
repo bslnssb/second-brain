@@ -1371,6 +1371,7 @@ html.js .rev.in{opacity:1;transform:none}
   box-shadow:0 2px 4px rgba(16,24,40,.04),0 18px 36px -28px rgba(16,24,40,.35);
   transition:transform .22s ease,box-shadow .22s ease}
 .xb:hover{transform:translateY(-3px);box-shadow:0 3px 6px rgba(16,24,40,.05),0 26px 46px -28px rgba(16,24,40,.45)}
+.xb:last-child{scroll-snap-align:end}
 .xb-txt{display:flex;flex-direction:column;gap:3px;padding:14px 16px 13px;border-bottom:1px solid #EEF1F6;background:#FBFCFF}
 .xb-txt b{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:700;color:#151A20;letter-spacing:.01em}
 .xb-txt b svg{width:17px;height:17px;flex:none;stroke:#0D44E8;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
@@ -1771,8 +1772,8 @@ html.js .rev.in{opacity:1;transform:none}
     <div class="sec-head"><span class="idx">04</span><span class="rule"></span><span class="lbl">ALSO / HANDY</span></div>
     <div class="xbhead rev">
       <div class="xh xt">
-        <h2>除了搜文件，还有五件顺手的事</h2>
-        <p>都在这个快搜窗里：右上角三颗键，管着五件事。用不上就不管，用起来少开五个软件。</p>
+        <h2>除了搜文件，还有六件顺手的事</h2>
+        <p>都在这个快搜窗里：右上角三颗键管着五件，Ctrl+G 管第六件。用不上就不管，用起来少开五个软件。</p>
       </div>
       <a class="xbmore" href="quick.html">看看怎么用<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h13M12.5 6l6 6-6 6"/></svg></a>
     </div>
@@ -1822,6 +1823,14 @@ html.js .rev.in{opacity:1;transform:none}
             <div class="pane" data-video="assets/zh/ext-agg.mp4?v=6" role="button" tabindex="0" aria-label="播放">
               <img class="paneImg" src="assets/zh/cap-agg-c2.png?v=2" width="592" height="444" alt="聚合翻译：一句英文，两家引擎同时给出中文，各自带一键复制" loading="lazy">
               <span class="playbtn mid"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 6.4v11.2L18.6 12z"/></svg></span>
+            </div>
+          </div>
+        </figure>
+        <figure class="xb xb-f" data-k="jump">
+          <div class="xb-txt"><b><svg viewBox="0 0 24 24"><path d="M3.4 7.4A1.9 1.9 0 0 1 5.3 5.5h3.5l1.9 2.2h6.9a1.9 1.9 0 0 1 1.9 1.9v6.9a1.9 1.9 0 0 1-1.9 1.9H5.3a1.9 1.9 0 0 1-1.9-1.9z"/><path d="M9.4 12h4.3M11.9 10.2l1.8 1.8-1.8 1.8"/></svg>跳进另存为</b><span>Ctrl+G，目录直接落进对话框</span></div>
+          <div class="xb-shot">
+            <div class="pane">
+              <img class="paneImg" src="assets/zh/cap-jump-c.png?v=1" width="592" height="444" alt="在 Word 的另存为对话框里按 Ctrl+G，快搜窗的目录列表把文件夹直接送进对话框" loading="lazy">
             </div>
           </div>
         </figure>
