@@ -211,6 +211,7 @@
     }
     if (n.nodeType !== 1) return;
     if (n.tagName === 'SCRIPT' || n.tagName === 'STYLE') return;
+    if (n.getAttribute && n.getAttribute('translate') === 'no') return;
     var hk = n.getAttribute && n.getAttribute('data-i18n-html');
     if (hk) {
       out.push({ el: n, type: 'html', key: '@' + hk, orig: n.innerHTML });
