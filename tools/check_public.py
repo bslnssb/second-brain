@@ -91,6 +91,8 @@ KNOWN_DUP = {
 }
 
 MAX_FILE = 3 * 1024 * 1024          # 单文件 3 MB
+# 量化语义模型 22.8 MB，是离线检索的必需运行时，随安装包分发，不能按普通大文件删掉。
+LARGE_OK = {'assets/semantic/model_int8.onnx'}
 REQUIRED = [                        # 少了任何一个都算发不出去
     'README.md', 'README.en.md', 'LICENSE', '.gitignore',
     'brain.py', 'setup_app.py', 'selftest.py',
@@ -235,7 +237,7 @@ def main():
             problems.append('跟踪了但文件不存在：%s' % f)
             continue
         raw = p.read_bytes()
-        if len(raw) > MAX_FILE:
+        if len(raw) > MAX_FILE and f not in LARGE_OK:
             problems.append('文件太大（%.1f MB）：%s' % (len(raw) / 1048576, f))
         h = sha(raw)
         if h in seen:
