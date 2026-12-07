@@ -1037,10 +1037,41 @@ html.js .rev.in{opacity:1;transform:none}
   .duocopy{text-align:left}
   .duotags{justify-content:flex-start}
   .qres{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .aisplit{grid-template-columns:minmax(0,1fr);gap:26px}
+  .aiside{height:auto}
+  .aiside h2{font-size:26px;max-width:none}
+  .aiside p{max-width:560px}
+  .aisplit .aifacts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;margin-top:22px}
+  .aisplit .aifact{display:block;padding-top:12px}
+  .aisplit .aifact b{display:block;margin-bottom:5px}
+  .aisplit .aifact span{display:block}
+  .aisplit .aiside p.aihint{margin:22px 0 0;max-width:560px}
 }
 
 /* ============ 05 与 AI 协作 ============ */
 .aigrid{display:grid;grid-template-columns:1fr 1.06fr;gap:22px;align-items:stretch}
+.aisplit{display:grid;grid-template-columns:minmax(0,430px) minmax(0,1fr);gap:54px;align-items:stretch}
+.aiside{display:flex;flex-direction:column;height:100%}
+.aiside h2{font-size:29px;line-height:1.34;margin:0 0 14px;letter-spacing:-.01em;max-width:318px;text-wrap:wrap}
+.aisplit .aibox{align-self:start;margin-top:6px}
+.aiside p{font-size:15.2px;line-height:1.9;color:#6E7480;margin:0;max-width:412px}
+.aifacts{margin-top:30px;display:flex;flex-direction:column;gap:18px}
+.aifact{display:flex;gap:14px;align-items:baseline;border-top:1px solid #EDF0F6;padding-top:12px}
+.aifact b{flex:0 0 78px;font-size:16px;font-weight:700;color:#0D44E8;letter-spacing:-.01em}
+.aifact span{font-size:12.8px;line-height:1.7;color:#7C828C}
+.aiside p.aihint{margin:26px 0 0;padding-top:16px;border-top:1px solid #EDF0F6;font-size:12.8px;line-height:1.95;color:#7C828C;max-width:392px}
+.aisplit .aibar{padding:12px 15px}
+.aisplit .aichat{padding:20px 18px 20px;gap:13px;min-height:0}
+.aisplit .msg{max-width:92%;font-size:14.2px;line-height:1.8;padding:12px 14px}
+.aisplit .msg .flag{font-size:10.5px;margin-bottom:8px}
+.aisplit .srcbox .sh{font-size:10.5px;padding:9px 12px}
+.aisplit .srcrow{margin:0;width:auto;justify-content:flex-start;flex-wrap:nowrap;font-size:13px;padding:9px 12px;gap:9px}
+.aisplit .srcrow em{font-size:10.5px}
+.aisplit .aiout{padding:13px 15px 14px;margin-top:12px}
+.aisplit .aiout>b{font-size:10.5px;margin-bottom:8px}
+.aisplit .aiout p{font-size:14.2px;line-height:1.85}
+.aisplit .aiout i{font-size:10.5px;margin-top:10px}
+.aisplit .aistep{font-size:11px;margin-top:14px}
 .aibox{background:#fff;border:1px solid #E5E6E0;border-radius:13px;overflow:hidden;display:flex;flex-direction:column;box-shadow:0 20px 44px -34px rgba(20,22,26,.26)}
 .aibox.hot{border-color:#CFD9EE;box-shadow:0 0 0 3px rgba(63,111,196,.07),0 24px 50px -34px rgba(20,22,26,.3)}
 .aibar{display:flex;align-items:center;gap:7px;padding:10px 13px;border-bottom:1px solid #EFF0EB;background:#FCFCFA}
@@ -1092,7 +1123,7 @@ html.js .rev.in{opacity:1;transform:none}
   #pane-docs .fmtpane img{height:auto;object-fit:fill}
   .chips{grid-template-columns:repeat(2,minmax(0,1fr))}
   .fmtlist{grid-template-columns:repeat(2,minmax(0,1fr))}
-  .scanpane,.samepane,.aigrid{grid-template-columns:1fr;gap:24px}
+  .scanpane,.samepane,.aisplit{grid-template-columns:1fr;gap:24px}
   .samepane .notes{order:2}
 }
 @media (max-width:900px){
@@ -1114,6 +1145,13 @@ html.js .rev.in{opacity:1;transform:none}
   .tabbar{width:100%;justify-content:stretch}
   .tabbar button{flex:1;padding:8px 6px;font-size:12px}
   .scanfig{transform:none}
+}
+@media (max-width:640px){
+  .aisplit .aifacts{grid-template-columns:minmax(0,1fr);gap:0}
+  .aisplit .aifact{display:flex;gap:12px;padding-top:12px;align-items:baseline}
+  .aisplit .aifact b{flex:0 0 74px;margin:0}
+  .aiside h2{font-size:24px}
+  .aisplit{gap:20px}
 }
 
 /* ===== in-dialog 图文卡 ===== */
@@ -1554,23 +1592,16 @@ html.js .rev.in{opacity:1;transform:none}
 <section class="sec" id="withai">
   <div class="wrap">
     <div class="sec-head"><span class="idx">03</span><span class="rule"></span><span class="lbl">WITH AI</span></div>
-    <div class="xh rev">
-      <h2>AI 很会写，但它不知道你硬盘里有什么</h2>
-      <p>让它凭空写，你拿到的是通用模板；把原文和出处一起递过去，它写的才是你这件事。Memex 不替你调模型、也不上传一个字，它只负责把该给的那几行找出来。</p>
-    </div>
-
-    <div class="aigrid rev">
-      <div class="aibox">
-        <div class="aibar"><i></i><i></i><i></i><span>直接问</span></div>
-        <div class="aichat">
-          <div class="msg me">帮我把「杭远」这个项目的押金条款整理成一段汇报。</div>
-          <div class="msg ai">
-            <span class="flag"><i></i>模型</span>
-            我这边没有你项目的合同和台账，只能给你一个通用模板。如果你把相关条款贴过来，我可以按你的表述整理。
-          </div>
-          <div class="aivoid"><div class="vs"><s>合同</s><s>台账</s><s>条款原文</s></div><b>它一个都读不到</b><p class="aivoid-note">你手上明明有：签过的合同、在跑的对账表、上一版说明。它们都在硬盘里，不在这个对话框里。</p></div>
-          <p class="aistep" style="margin-top:auto"><em>×</em> 没有上下文 · 只能给模板</p>
+    <div class="aisplit rev">
+      <div class="aiside">
+        <h2>AI 很会写，但它不知道你硬盘里有什么</h2>
+        <p>让它凭空写，你拿到的是通用模板；把原文和出处一起递过去，它写的才是你这件事。Memex 不替你调模型、也不上传一个字，它只负责把该给的那几行找出来。</p>
+        <div class="aifacts">
+          <div class="aifact"><b>4 段原文</b><span>押金协议、对账进度表、差异说明、付款条款，一次递全</span></div>
+          <div class="aifact"><b>3 个数字</b><span>12%、3 个工作日、66,300 元，每个都能点回源文件</span></div>
+          <div class="aifact"><b>0 上传</b><span>取哪几段、发给谁，全程由你决定</span></div>
         </div>
+        <p class="aihint">详情面板里「复制路径」「读一段正文看看」都在手边：搜到哪一句，就把那一句连出处一起带走。全程不上传，发不发由你决定。</p>
       </div>
 
       <div class="aibox hot">
@@ -1592,8 +1623,6 @@ html.js .rev.in{opacity:1;transform:none}
         </div>
       </div>
     </div>
-
-    <p class="srch-note rev">详情面板里「复制路径」「读一段正文看看」都在手边：搜到哪一句，就把那一句连出处一起带走。全程不上传，发不发由你决定。</p>
   </div>
 </section>
 
@@ -2464,7 +2493,7 @@ html.js .rev.in{opacity:1;transform:none}
   setTimeout(sync,300);
 })();
 </script>
-<script src="assets/i18n.js?v=2"></script>
+<script src="assets/i18n.js?v=3"></script>
 </body>
 </html>
 
