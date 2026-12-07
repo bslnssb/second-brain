@@ -1298,6 +1298,62 @@ html.js .rev.in{opacity:1;transform:none}
   </div>
 </section>
 
+<style>
+  .qa-sec{border-top:1px solid var(--line-soft);background:#fff}
+  .qa-in{max-width:1200px;margin:0 auto;padding:0 32px;display:grid;grid-template-columns:382px minmax(0,1fr);gap:0 48px;align-items:start}
+  .qa-side h2{font-size:26px;line-height:1.42;letter-spacing:-.01em;margin:0 0 12px;color:var(--ink)}
+  .qa-side p{font-size:14px;line-height:1.85;color:var(--muted);margin:0}
+  .qa-list{border-top:1px solid var(--line)}
+  .qa-list details{border-bottom:1px solid var(--line)}
+  .qa-list summary{display:flex;align-items:center;gap:14px;padding:20px 4px;list-style:none;cursor:pointer;font-size:15px;font-weight:600;color:var(--ink);letter-spacing:.01em;transition:color .18s}
+  .qa-list summary::-webkit-details-marker{display:none}
+  .qa-list summary:hover{color:var(--teal)}
+  .qa-list summary em{flex:none;font-style:normal;font-family:var(--mono);font-size:11px;letter-spacing:.1em;color:var(--teal-2)}
+  .qa-list summary i{position:relative;margin-left:auto;flex:none;width:18px;height:18px}
+  .qa-list summary i::before,.qa-list summary i::after{content:"";position:absolute;left:3px;top:8.4px;width:12px;height:1.4px;background:var(--muted);transition:transform .22s}
+  .qa-list summary i::after{transform:rotate(90deg)}
+  .qa-list details[open] summary i::after{transform:rotate(0)}
+  .qa-list details[open] summary{color:var(--teal)}
+  .qa-list .fa{padding:0 4px 22px 34px;margin:0;max-width:780px;font-size:14px;line-height:1.9;color:var(--muted)}
+  .qa-list .fa b{color:var(--ink);font-weight:600}
+  @media (max-width:860px){.qa-in{grid-template-columns:minmax(0,1fr);gap:0}.qa-side{margin-bottom:22px}}
+</style>
+
+<section class="sec qa-sec" id="faq">
+  <div class="qa-in">
+    <div class="qa-side rev">
+      <h2>装之前，你可能想问的几件事</h2>
+      <p>都在这里说清楚，省得装完才发现哪儿不对。</p>
+    </div>
+    <div class="qa-list rev">
+      <details>
+        <summary><em>01</em>文件会不会被传到网上？<i></i></summary>
+        <p class="fa">不会。<b>索引、搜索、识字都在本机跑</b>，断网也能用；程序里没有上传通道，也不建账号。</p>
+      </details>
+      <details>
+        <summary><em>02</em>能搜哪些格式？<i></i></summary>
+        <p class="fa">pdf、docx、xlsx、pptx、epub、rtf、html、md、txt，以及大多数代码文件；<b>扫描件和截图走本机内置的识字</b>，不用另装东西。</p>
+      </details>
+      <details>
+        <summary><em>03</em>只记得半句、还记错一个字呢？<i></i></summary>
+        <p class="fa">多词、乱序、模糊都认，中文名还能打拼音首字母。命中的那句会<b>连着前后文一起给你看</b>，不用点开文件再翻。</p>
+      </details>
+      <details>
+        <summary><em>04</em>网盘、局域网、移动硬盘里的算不算？<i></i></summary>
+        <p class="fa">加进索引就算。只索引<b>本机看得见的那一份</b>，云端还没同步下来的文件不会出现在结果里。</p>
+      </details>
+      <details>
+        <summary><em>05</em>哪些搜不到？<i></i></summary>
+        <p class="fa">加密压缩包里的、没加进索引的盘、还没下到本地的云文件。这些不在本机，就不会出现在结果里<b>——不会假装搜到了</b>。</p>
+      </details>
+      <details>
+        <summary><em>06</em>要背快捷键吗？<i></i></summary>
+        <p class="fa">不用。双击 <b>Ctrl</b> 唤出，打几个字，<b>Enter</b> 打开，<b>Ctrl+Enter</b> 直接跳回它所在的文件夹；想直接看原页，双击 <b>Alt</b> 就行。</p>
+      </details>
+    </div>
+  </div>
+</section>
+
 </main>
 
 <footer>
@@ -1860,6 +1916,7 @@ html.js .rev.in{opacity:1;transform:none}
 </script>
 </body>
 </html>
+
 
 
 
