@@ -1081,14 +1081,8 @@ html.js .rev.in{opacity:1;transform:none}
 }
 
 /* ============ 03 与 AI：宣传块（蓝白） ============ */
-.aihead{text-align:center;padding:4px 0 40px}
-.aibig{
-  font-family:var(--sans);font-weight:900;
-  font-size:clamp(62px,8vw,104px);line-height:.92;letter-spacing:.015em;
-  color:#fff;-webkit-text-stroke:3.4px #93ADE6;
-  text-shadow:0 4px 0 rgba(147,173,230,.1);
-  margin-bottom:12px;user-select:none;
-}
+.aihead{text-align:center;padding:14px 0 40px}
+
 .aihead h2{font-family:var(--sans);font-weight:900;font-size:clamp(27px,3.05vw,40px);line-height:1.32;margin:0 0 13px;color:#0E1A35;letter-spacing:-.022em}
 .aihead p{font-size:16.3px;color:#6E7480;margin:0 auto 17px;max-width:600px;line-height:1.8}
 .aimore{display:inline-flex;align-items:center;gap:7px;color:#1E5BEF;font-size:14.6px;font-weight:500;transition:gap .2s ease}
@@ -1151,12 +1145,10 @@ html.js .rev.in{opacity:1;transform:none}
 @media (max-width:1080px){
   .aigrid2{grid-template-columns:minmax(0,1fr)}
   .aicol{grid-template-rows:auto auto}
-  .aibig{font-size:78px}
   .aihead{padding-bottom:30px}
 }
 @media (max-width:560px){
   .aihead{padding:0 0 24px}
-  .aibig{font-size:56px;-webkit-text-stroke:1.8px #A8BFEE;margin-bottom:8px}
   .aihead h2{font-size:23px}
   .aihead p{font-size:14.6px}
   .aicard-main{padding:16px 14px 0}
@@ -1767,7 +1759,6 @@ html.js .rev.in{opacity:1;transform:none}
     <div class="sec-head"><span class="idx">03</span><span class="rule"></span><span class="lbl">WITH AI</span></div>
 
     <div class="aihead rev">
-      <div class="aibig" aria-hidden="true">AI</div>
       <h2>你的 AI，从此不再瞎猜</h2>
       <p>本地文件成为它的上下文，写出来的每一句，都能落回你的文件。</p>
       <a class="aimore" href="ai.html">了解更多<svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg></a>
