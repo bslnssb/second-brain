@@ -10,7 +10,7 @@
 <meta property="og:title" content="Memex — 你不记得文件名，你只记得那句话">
 <meta property="og:description" content="本地全文检索，扫描件也能搜。双击 Ctrl 落到原文那一句；OCR 内置，全程离线，不建账号。">
 <meta property="og:image" content="assets/app-icon.png">
-<link rel="icon" href="assets/favicon.png" sizes="64x64">
+<link rel="icon" href="assets/app-icon.png">
 <link rel="apple-touch-icon" href="assets/app-icon.png">
 <link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
 <link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@600;700;900&family=Noto+Sans+SC:wght@300;400;500;700&family=JetBrains+Mono:wght@400;500&display=swap">
@@ -68,7 +68,7 @@ section[id],main[id]{scroll-margin-top:92px}
 .topbar.float{border-bottom-color:rgba(22,22,24,.09);background:rgba(255,255,255,.88);backdrop-filter:saturate(180%) blur(8px);-webkit-backdrop-filter:saturate(180%) blur(8px)}
 .topbar-in{display:flex;align-items:center;gap:26px;height:72px;width:100%;max-width:1440px;margin:0 auto;padding:0 36px}
 .brand{display:flex;align-items:center;gap:11px;flex:none}
-.brand img{width:26px;height:26px;border-radius:50%}
+.brand img{width:28px;height:28px;border-radius:0}
 .brand-txt{display:flex;flex-direction:column;gap:4px;line-height:1}
 .brand b{font-family:var(--sans);font-weight:700;font-size:20px;letter-spacing:-.012em;color:var(--ink)}
 .brand span{font-family:var(--mono);font-size:8.5px;letter-spacing:.22em;color:var(--dim)}
@@ -650,7 +650,7 @@ footer{padding:64px 0 30px;border-top:1px solid var(--line-soft);position:relati
 .foot{display:flex;gap:40px;flex-wrap:wrap;align-items:flex-start}
 .fbrand{max-width:320px}
 .fbrand .b{display:flex;align-items:center;gap:10px;margin-bottom:12px}
-.fbrand img{width:22px;height:22px;border-radius:50%}
+.fbrand img{width:24px;height:24px;border-radius:0}
 .fbrand b{font-family:var(--serif);font-size:16px}
 .fbrand p{margin:0;font-size:12px;line-height:1.85;color:#6C727C}
 .flinks{margin-left:auto;display:grid;grid-template-columns:repeat(2,minmax(140px,auto));gap:8px 36px}
@@ -1191,7 +1191,7 @@ html.js .rev.in{opacity:1;transform:none}
 <header class="topbar">
   <div class="topbar-in">
     <a class="brand" href="index.html">
-      <img src="assets/favicon.png" alt="Memex">
+      <img src="assets/app-icon.png" alt="Memex">
       <span class="brand-txt"><b>Memex</b><span>LOCAL INDEX</span></span>
     </a>
     <nav class="nav">
@@ -1360,7 +1360,7 @@ html.js .rev.in{opacity:1;transform:none}
   <div class="wrap">
     <div class="foot">
       <div class="fbrand">
-        <div class="b"><img src="assets/favicon.png" alt=""><b>Memex</b></div>
+        <div class="b"><img src="assets/app-icon.png" alt=""><b>Memex</b></div>
         <p>Windows 上的本地全文检索。文件名与正文一起搜，扫描件也能搜。双击 Ctrl 唤快搜窗，双击 Alt 直接开详情窗。</p>
       </div>
       <div class="flinks">
