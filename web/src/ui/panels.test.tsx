@@ -579,7 +579,12 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
       return reply({})
     }))
     const { container } = render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('lang_label'))
+    // 第 504 项：匿名统计不再占常规设置，挪到「关于」分区
+    expect(container.querySelector('[data-usage-share]')).toBeNull()
+    fireEvent.click(screen.getByText(t('about')))
     expect(await screen.findByText(t('usage_off'))).toBeTruthy()
+    expect(container.querySelector('[data-usage-share]')).not.toBeNull()
     fireEvent.click(screen.getByRole('switch', { name: t('usage_share_short') }))
     await screen.findByText(t('usage_on_msg'))
     expect(posts).toContain('set')

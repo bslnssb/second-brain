@@ -1130,6 +1130,23 @@ const HelpSection = (title: string, rows: [string, string][]) => (
   </div>
 )
 
+/* 设置里的开关：常规设置与「关于 → 匿名使用统计」共用同一套外观。 */
+function Toggle({ on, onClick, label }: { on: boolean; onClick: () => void; label: string }) {
+  return (
+    <button
+      role="switch"
+      aria-checked={on}
+      aria-label={label}
+      onClick={onClick}
+      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${on ? 'bg-accent' : 'bg-line'}`}
+    >
+      <span
+        className={`absolute top-[3px] h-[18px] w-[18px] rounded-full bg-white transition-all ${on ? 'left-[23px]' : 'left-[3px]'}`}
+      />
+    </button>
+  )
+}
+
 export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall, wallOn, onRefreshed, onPickSearch, currentQ, onOpenOcr, ocrRunning, onOpenSupport, startSec, onSettings, onOpenWhy, onReplayTour }: Props) {
   const [s, setS] = useState<Settings>({ hotkey: true, theme: 'auto', lang: 'zh' })
   /* 第 415 项：设置 GET 还没回来时用户就点了按钮，晚到的整包 setS 会把刚点的
@@ -1576,20 +1593,6 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     }
   }
 
-  const Toggle = ({ on, onClick, label }: { on: boolean; onClick: () => void; label: string }) => (
-    <button
-      role="switch"
-      aria-checked={on}
-      aria-label={label}
-      onClick={onClick}
-      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${on ? 'bg-accent' : 'bg-line'}`}
-    >
-      <span
-        className={`absolute top-[3px] h-[18px] w-[18px] rounded-full bg-white transition-all ${on ? 'left-[23px]' : 'left-[3px]'}`}
-      />
-    </button>
-  )
-
   const Row = ({ title, tip, desc, children }: { title: React.ReactNode; tip?: string; desc?: string; children: React.ReactNode }) => (
     <div className="flex items-center justify-between gap-4 border-b border-line/70 py-4">
       <div className="min-w-0 flex-1">
@@ -1904,41 +1907,6 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   }}
                 />
               </Row>
-              {/* 第 494 项：对齐 Listary 的「分享匿名信息以帮助改善」。
-                  默认关闭；打开后 24 小时最多发一次聚合计数，可先预览。 */}
-              <Row title={t('usage_share')} desc={t('usage_share_tip')}>
-                <div className="flex max-w-[430px] flex-col items-end gap-1.5" data-usage-share>
-                  <Toggle
-                    label={t('usage_share_short')}
-                    on={!!usage?.share}
-                    onClick={() => void usageToggle()}
-                  />
-                  <div className={`text-right text-[10.5px] leading-4 ${usage?.last_error && usage?.share ? 'text-amber-600' : 'text-sub'}`}>
-                    {usageStateText}
-                  </div>
-                  {usageMsg && <div className="text-right text-[10.5px] leading-4 text-accent">{usageMsg}</div>}
-                </div>
-              </Row>
-              {usage?.share && (
-                <Row title={t('usage_preview')} desc={t('usage_preview_tip')}>
-                  <button
-                    type="button"
-                    disabled={usageBusy}
-                    onClick={() => void usagePreview()}
-                    className="shrink-0 rounded-md border border-line bg-card px-3 py-1.5 text-[12.5px] text-ink transition-colors hover:border-accent/60 disabled:opacity-50"
-                  >
-                    {usageShow ? t('usage_hide') : t('usage_show')}
-                  </button>
-                </Row>
-              )}
-              {usageShow && (
-                <pre
-                  data-usage-preview
-                  className="mb-2 max-h-56 overflow-auto rounded-md border border-line bg-card/50 p-2.5 text-[10.5px] leading-4 text-sub whitespace-pre-wrap"
-                >
-                  {usageText || t('usage_empty')}
-                </pre>
-              )}
               {/* 第 467 项：悬浮球是常驻显示开关，不属于快捷键；从热键页挪到常规设置。 */}
               <Row
                 title={t('floating_ball')}
@@ -2434,7 +2402,17 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
             </>
           )}
       {sec === 'about' && (
-        <AboutSection onSupport={() => onOpenSupport?.()} />
+        <AboutSection
+          onSupport={() => onOpenSupport?.()}
+          usage={usage}
+          usageBusy={usageBusy}
+          usageShow={usageShow}
+          usageText={usageText}
+          usageMsg={usageMsg}
+          usageStateText={usageStateText}
+          onUsageToggle={() => void usageToggle()}
+          onUsagePreview={() => void usagePreview()}
+        />
       )}
 
       {sec === 'appearance' && (
@@ -4683,9 +4661,28 @@ function PerfStats() {
 /** 第 301 项：原来是独立的 AboutModal（设置和侧栏各自弹一个窗）。
  *  现在整块内容搬进设置的「关于」分区，不再有单独的关于页 —— 但里面
  *  查更新 / 授权胶囊 / 官方链接 / 赞助入口的逻辑一行没动。 */
-export function AboutSection({ onSupport }: {
+export function AboutSection({
+  onSupport,
+  usage = null,
+  usageBusy = false,
+  usageShow = false,
+  usageText = '',
+  usageMsg = '',
+  usageStateText = '',
+  onUsageToggle = () => {},
+  onUsagePreview = () => {},
+}: {
   /** 打开独立的「赞助」弹窗（第 185 项）；关于里只留入口，不再内嵌二维码 */
   onSupport: () => void
+  /** 第 494 项：匿名使用统计从「常规设置」挪到「关于」；状态仍由设置容器持有 */
+  usage?: UsageStatus | null
+  usageBusy?: boolean
+  usageShow?: boolean
+  usageText?: string
+  usageMsg?: string
+  usageStateText?: string
+  onUsageToggle?: () => void
+  onUsagePreview?: () => void
 }) {
   const [stats, setStats] = useState<Stats>({ files: 0, docs: 0 })
   const [ping, setPing] = useState<Ping>({ ver: '…' })
@@ -4847,6 +4844,49 @@ export function AboutSection({ onSupport }: {
       {/* 官方地址：链接本身写在 brain.py 里（跟着 exe 编译），前端只显示。
           别人改一行 JS 就能换掉写死在前端的链接，但要换这里的得重新打包。 */}
       <OfficialLinks ping={ping} />
+
+      {/* 第 494 项：匿名使用统计放到「关于」——它和版本、隐私说明属于同一类
+          产品信息，不再占常规设置的主位；开关默认开，可在这里关掉并预览。 */}
+      <div className="mt-3 border-t border-line pt-3" data-usage-share>
+        <div className="flex items-start justify-between gap-7">
+          <div className="min-w-0 flex-1">
+            <div className="text-[13px]">{t('usage_share')}</div>
+            <div className="mt-0.5 text-[11px] leading-5 text-sub">{t('usage_share_tip')}</div>
+          </div>
+          <div className="flex max-w-[310px] shrink-0 flex-col items-end gap-1.5 pt-0.5">
+            <Toggle
+              label={t('usage_share_short')}
+              on={!!usage?.share}
+              onClick={onUsageToggle}
+            />
+            <div className={`text-right text-[10.5px] leading-4 ${usage?.last_error && usage?.share ? 'text-amber-600' : 'text-sub'}`}>
+              {usageStateText}
+            </div>
+            {usageMsg && <div className="text-right text-[10.5px] leading-4 text-accent">{usageMsg}</div>}
+          </div>
+        </div>
+        {usage?.share && (
+          <div className="mt-2 flex items-center justify-between gap-4">
+            <div className="min-w-0 text-[11px] leading-5 text-sub">{t('usage_preview_tip')}</div>
+            <button
+              type="button"
+              disabled={usageBusy}
+              onClick={onUsagePreview}
+              className="shrink-0 rounded-md border border-line bg-card px-3 py-1.5 text-[12px] text-ink transition-colors hover:border-accent/60 disabled:opacity-50"
+            >
+              {usageShow ? t('usage_hide') : t('usage_show')}
+            </button>
+          </div>
+        )}
+        {usageShow && (
+          <pre
+            data-usage-preview
+            className="mt-2 max-h-56 overflow-auto rounded-md border border-line bg-card/50 p-2.5 text-[10.5px] leading-4 text-sub whitespace-pre-wrap"
+          >
+            {usageText || t('usage_empty')}
+          </pre>
+        )}
+      </div>
 
       {/* 第 380 项：开源许可 —— Apache-2.0 / MIT / BSD 都要求随分发附许可原文，
           这里给出组件清单和原文所在目录；正文从 _internal\THIRD-PARTY-NOTICES.md 读。 */}
