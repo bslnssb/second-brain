@@ -1467,6 +1467,14 @@ html.js .rev.in{opacity:1;transform:none}
   .hero h1 .hl{white-space:normal}
 }
 
+/* 手机：产品截图别缩成一坨，放大后可横滑看细节 */
+@media (max-width:640px){
+  .hero2 .annot .pane{overflow-x:auto;overflow-y:hidden;-webkit-overflow-scrolling:touch;overscroll-behavior-x:contain;scrollbar-width:none}
+  .hero2 .annot .pane::-webkit-scrollbar{display:none}
+  .hero2 .annot .pane img{width:600px;max-width:none}
+  .hero2 .annot .pane .paneVid{width:600px;height:auto;object-fit:initial}
+}
+
 /* ===== 数据带 ===== */
 .statsbar{padding:38px 0 36px;border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft);background:#fff}
 .statsbar .wrap{display:grid;grid-template-columns:repeat(4,minmax(0,1fr))}
@@ -1594,7 +1602,7 @@ html.js .rev.in{opacity:1;transform:none}
   .xb{flex-basis:calc((100% - 36px)/2.5)}
 }
 @media (max-width:560px){
-  .xb{flex-basis:calc((100% - 18px)/1.6)}
+  .xb{flex-basis:78%}
 }
 @media (max-width:720px){
   .xbhead{flex-direction:column;align-items:flex-start;gap:16px}
@@ -1639,6 +1647,13 @@ html.js .rev.in{opacity:1;transform:none}
   .hh-center .lead{font-size:14.5px;line-height:1.75;margin-bottom:14px}
   .cs-btns{gap:10px}
   .cs-btn{height:44px;padding:0 18px;font-size:14.5px}
+}
+@media (max-width:560px){
+  .sec{padding:54px 0}
+  .fmtsec{padding:46px 0 34px}
+  .kbsec{padding:56px 0}
+  #showcase.hero2{padding-bottom:6px}
+  .statsbar{padding:26px 0 24px}
 }
 </style>
 <script>document.documentElement.classList.add('js');</script>
