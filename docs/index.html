@@ -2791,6 +2791,21 @@ html.js .rev.in{opacity:1;transform:none}
   dock.addEventListener("mouseleave",function(){ apply(flat); });
 })();
 </script>
+<script>
+/* 国内访问 github.io 偶尔单个资源失败：自动切 jsDelivr 国内节点兜底 */
+(function(){
+  var CDN='https://gcore.jsdelivr.net/gh/bslnssb/second-brain@master/docs/';
+  document.addEventListener('error', function(e){
+    var el=e.target; if(!el || !el.dataset || el.dataset.cdnDone) return;
+    var tag=el.tagName; if(tag!=='IMG' && tag!=='VIDEO' && tag!=='SOURCE') return;
+    var src=el.getAttribute('src')||el.currentSrc||'';
+    var m=src.split('?')[0].match(/assets\/.*$/); if(!m) return;
+    el.dataset.cdnDone='1';
+    el.src=CDN+m[0];
+    if(tag==='VIDEO'){ try{ el.load(); }catch(err){} }
+  }, true);
+})();
+</script>
 </body>
 </html>
 
