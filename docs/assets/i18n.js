@@ -4,7 +4,8 @@
   var ORDER = ['en', 'es', 'hi', 'pt'];
 
   var T = {
-  "@fword": ["If something feels off, or you want a feature, <a href=\"https://github.com/bslnssb/second-brain/issues\" target=\"_blank\" rel=\"noopener\">say it here</a> — we read every single one.", "Si algo no te cuadra o echas en falta una función, <a href=\"https://github.com/bslnssb/second-brain/issues\" target=\"_blank\" rel=\"noopener\">dilo aquí</a>: leemos todos los mensajes.", "कहीं अटके हों या कोई सुविधा चाहिए, तो <a href=\"https://github.com/bslnssb/second-brain/issues\" target=\"_blank\" rel=\"noopener\">यहाँ लिखें</a> — हम हर संदेश पढ़ते हैं।", "Se algo te incomodar ou quiseres uma função, <a href=\"https://github.com/bslnssb/second-brain/issues\" target=\"_blank\" rel=\"noopener\">diz aqui</a> — lemos todas as mensagens."],
+  "用得别扭、想要什么功能，直接说，每一条我们都会看。": ["If something feels off, or you want a feature, just say it — we read every one.", "Si algo no te cuadra o echas en falta una función, dilo: leemos todos los mensajes.", "कहीं अटके हों या कोई सुविधा चाहिए, तो बताइए — हम हर संदेश पढ़ते हैं।", "Se algo te incomodar ou quiseres uma função, diz: lemos todas as mensagens."],
+  "提个意见": ["Send feedback", "Enviar comentarios", "सुझाव भेजें", "Enviar opinião"],
   "快搜窗": ["Quick Search", "Búsqueda rápida", "क्विक सर्च", "Busca rápida"],
   "详情窗": ["Detail View", "Vista detallada", "विस्तृत दृश्य", "Visão detalhada"],
   "与 AI": ["With AI", "Con IA", "AI के साथ", "Com IA"],
