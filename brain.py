@@ -29641,6 +29641,18 @@ def make_server(port=8765):
 
                 ctype = 'application/json; charset=utf-8'
 
+            elif self.path.split('?')[0] == '/api/ocr_accel':
+
+                # 第 553 项：OCR 显卡加速状态（运行时包 / 显卡 / worker 预热状态）。
+                # macOS / Linux 也返回 200 + supported=false，前端不必把 404 当异常。
+                try:
+                    import ocr_accel
+                    out = ocr_accel.status()
+                except Exception as _e:
+                    out = {'ok': False, 'err': str(_e)[:200]}
+                body = json.dumps(out, ensure_ascii=False).encode()
+                ctype = 'application/json; charset=utf-8'
+
             elif self.path.startswith('/api/semantic/status'):
 
                 # 第 487 项：语义索引进度。前端只读这个，不直接碰 semantic.db。
@@ -31769,6 +31781,50 @@ def make_server(port=8765):
 
 
         def _do_POST(self):
+            # 第 553 项：OCR 加速运行时包是 20MB+ 的二进制，不能走 JSON 通道。
+            # 这里单独收原始 zip（application/zip），仍然要求同源 + token。
+            if self.path.split('?')[0] == '/api/ocr_accel/install':
+                if not self._guard() or not self._same_origin():
+                    self.close_connection = True
+                    self.send_response(403)
+                    self.end_headers()
+                    return
+                try:
+                    n = int(self.headers.get('Content-Length') or 0)
+                except ValueError:
+                    n = 0
+                if not (0 < n <= 120 * 1024 * 1024):
+                    self.close_connection = True
+                    self.send_response(413)
+                    self.end_headers()
+                    return
+                tmp = None
+                try:
+                    import tempfile
+                    import ocr_accel
+                    raw = self.rfile.read(n)
+                    fd, tmp = tempfile.mkstemp(prefix='ocr-pack-', suffix='.zip')
+                    with os.fdopen(fd, 'wb') as f:
+                        f.write(raw)
+                    out = ocr_accel.install_zip(tmp)
+                    code = 200
+                except Exception as _e:
+                    out = {'ok': False, 'err': str(_e)[:300]}
+                    code = 500
+                finally:
+                    if tmp:
+                        try:
+                            os.remove(tmp)
+                        except OSError:
+                            pass
+                body = json.dumps(out, ensure_ascii=False).encode()
+                self.send_response(code)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.send_header('Content-Length', str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+                return
             if not self._guard() or 'application/json' not in (self.headers.get('Content-Type') or ''):
                 self.close_connection = True
                 self.send_response(403)
@@ -32730,6 +32786,32 @@ def make_server(port=8765):
                     return
                 body = json.dumps(out, ensure_ascii=False).encode()
                 self.send_response(200)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if self.path.startswith('/api/ocr_accel'):
+
+                # 第 553 项：OCR 显卡加速开关 / 测速 / 删除运行时。
+                try:
+                    import ocr_accel
+                    _p = self.path.split('?')[0]
+                    if _p == '/api/ocr_accel/test':
+                        out = ocr_accel.self_test()
+                    elif _p == '/api/ocr_accel/remove':
+                        out = ocr_accel.remove_pack()
+                    else:
+                        on = req.get('on')
+                        if not isinstance(on, bool):
+                            out = {'ok': False, 'err': 'on must be boolean'}
+                        else:
+                            out = ocr_accel.set_enabled(on)
+                except Exception as _e:
+                    out = {'ok': False, 'err': str(_e)[:300]}
+                body = json.dumps(out, ensure_ascii=False).encode()
+                self.send_response(200 if out.get('ok') else 500)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
                 self.send_header('Cache-Control', 'no-store')
                 self.end_headers()
