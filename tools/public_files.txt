@@ -107,6 +107,8 @@ sync  tests/test_sys_apps_297.py
 sync  env_check.py
 sync  env_msgs.py
 sync  app_window.py
+# P6b：macOS 薄壳入口；不打包 app_window.py / WinForms
+sync  app_mac.py
 sync  hotkey.py
 sync  floating_ball.py
 sync  tray.py
@@ -167,6 +169,9 @@ local assets/demo-invoice.gif
 
 # ─────────────────────────── 打包脚本（只在这里维护） ───────────────────────────
 local second-brain-app.spec
+# P6b：macOS PyInstaller spec 与依赖清单；只在这个仓库维护
+local second-brain-app-macos.spec
+local requirements-macos.txt
 local second-brain-core.spec
 local SecondBrain-Setup.spec
 local gen_version.py

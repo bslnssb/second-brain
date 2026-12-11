@@ -1,0 +1,136 @@
+# -*- mode: python ; coding: utf-8 -*-
+"""Memex macOS 打包配置（P6b 第一版，onedir + BUNDLE）。
+
+这不是 Windows spec 的逐行复制：mac 版入口是 app_mac.py（薄壳），
+不打包 app_window.py / WinForms / 托盘 / 热键；这些是 P5 的事。
+
+构建（必须在 macOS 上，PyInstaller 不能交叉编译）：
+    pyinstaller --noconfirm --clean second-brain-app-macos.spec
+产物：
+    dist/Memex.app
+"""
+from pathlib import Path
+from PyInstaller.utils.hooks import collect_all
+
+ROOT = Path(SPECPATH)
+datas = []
+binaries = []
+hiddenimports = []
+
+# 与 Windows 共用的核心包；pywebview 在 mac 走 Cocoa/WKWebView，
+# 不需要 pythonnet / clr_loader。
+for pkg in ('rapidocr', 'omegaconf', 'pypdfium2', 'webview', 'onnxruntime'):
+    d, b, h = collect_all(pkg)
+    datas += d
+    binaries += b
+    hiddenimports += h
+
+# pywebview 的 Cocoa 后端是运行时按平台选的，PyInstaller 的静态分析不一定
+# 能全收；显式列出来，避免 .app 启动后降级成浏览器。
+hiddenimports += [
+    'webview.platforms.cocoa',
+    'objc', 'Foundation', 'AppKit', 'WebKit', 'Quartz', 'Security',
+    'UniformTypeIdentifiers', 'Cocoa',
+]
+
+# 根目录单文件模块（延迟 import，PyInstaller 收不到）
+hiddenimports += [
+    'pdf_engine', 'pdf_ipc', 'pdf_worker',
+    'ocr_engine', 'ocr_accel', 'ocr_worker',
+    'scan_docs', 'env_check', 'env_msgs', 'translator',
+    'netproxy', 'netretry', 'feature_metrics', 'breadcrumb',
+    'theme_orn', 'error_report', 'settings_backup', 'license_core',
+    'apprank', 'data_sources', 'audio_probe', 'app_entries', 'sys_apps',
+    'doc_render', 'quick_switch',
+]
+
+# 前端产物。CI 会先 npm run build；本地没构建时也不至于让 spec 直接失败，
+# 但 /web/ 会 404，只能算排障包。
+_webdist = ROOT / 'web' / 'dist'
+if _webdist.is_dir():
+    datas.append((str(_webdist), 'web'))
+
+# 语义模型 / 主题小景 / 图标 / 赞赏码
+for rel in ('semantic', 'orn'):
+    p = ROOT / 'assets' / rel
+    if p.is_dir():
+        datas.append((str(p), 'assets/' + rel))
+for name in ('icon_preview.png', 'ball.png', 'donate.png'):
+    p = ROOT / 'assets' / name
+    if p.is_file():
+        datas.append((str(p), 'assets'))
+
+if (ROOT / 'THIRD-PARTY-NOTICES.md').is_file():
+    datas.append((str(ROOT / 'THIRD-PARTY-NOTICES.md'), '.'))
+if (ROOT / 'licenses').is_dir():
+    datas.append((str(ROOT / 'licenses'), 'licenses'))
+
+EXCLUDES = [
+    'torch', 'torchvision', 'torchaudio', 'torchtext',
+    'tensorflow', 'keras', 'jax', 'sklearn', 'scipy', 'pandas',
+    'matplotlib', 'IPython', 'notebook', 'jupyter', 'pytest',
+    'tkinter', 'PySide2', 'PyQt5', 'PyQt6', 'pyqtgraph',
+    'pythonnet', 'clr_loader', 'win32api', 'win32gui', 'win32con',
+    'win32process', 'win32file', 'win32clipboard', 'pythoncom',
+]
+
+a = Analysis(
+    [str(ROOT / 'app_mac.py')],
+    pathex=[str(ROOT)],
+    binaries=binaries,
+    datas=datas,
+    hiddenimports=hiddenimports,
+    hookspath=[],
+    hooksconfig={},
+    runtime_hooks=[],
+    excludes=EXCLUDES,
+    noarchive=False,
+    optimize=0,
+)
+pyz = PYZ(a.pure)
+
+_icon = ROOT / 'assets' / 'icon.icns'
+exe = EXE(
+    pyz,
+    a.scripts,
+    [],
+    exclude_binaries=True,
+    name='Memex',
+    debug=False,
+    bootloader_ignore_signals=False,
+    strip=False,
+    upx=False,
+    console=False,
+    argv_emulation=False,
+    target_arch=None,
+    codesign_identity=None,
+    entitlements_file=None,
+    icon=str(_icon) if _icon.is_file() else None,
+)
+
+coll = COLLECT(
+    exe,
+    a.binaries,
+    a.datas,
+    strip=False,
+    upx=False,
+    upx_exclude=[],
+    name='Memex',
+)
+
+app = BUNDLE(
+    coll,
+    name='Memex.app',
+    icon=str(_icon) if _icon.is_file() else None,
+    bundle_identifier='com.memex.app',
+    info_plist={
+        'CFBundleName': 'Memex',
+        'CFBundleDisplayName': 'Memex',
+        'CFBundleShortVersionString': '0.9.85',
+        'CFBundleVersion': '0.9.85',
+        'LSMinimumSystemVersion': '12.0',
+        'NSHighResolutionCapable': True,
+        'NSRequiresAquaSystemAppearance': False,
+        'LSApplicationCategoryType': 'public.app-category.productivity',
+    },
+)

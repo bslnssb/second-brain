@@ -31,6 +31,7 @@ dist/
 dist-*/
 *.spec
 !second-brain-app.spec
+!second-brain-app-macos.spec
 !second-brain-core.spec
 !SecondBrain-Setup.spec
 

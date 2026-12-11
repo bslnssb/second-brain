@@ -27210,8 +27210,16 @@ def web_ui_dir():
     if getattr(sys, 'frozen', False):
 
         # 打包后由 PyInstaller 放进 _internal/web（build 时把 web/dist 整个拷进去）
+        # mac BUNDLE 的 _internal 在 Contents/Frameworks，sys.executable 兄弟目录
+        # 不一定有；再用 sys._MEIPASS 兜一次。
 
         cands.insert(0, Path(sys.executable).parent / '_internal' / 'web')
+
+        _meipass = getattr(sys, '_MEIPASS', None)
+
+        if _meipass:
+
+            cands.insert(0, Path(_meipass) / 'web')
 
     cands.append(Path(__file__).resolve().parent / 'web' / 'dist')
 

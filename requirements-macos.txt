@@ -1,0 +1,16 @@
+# Memex macOS 构建依赖（P6b）
+# 版本与 Windows 开发机保持一致；如果某个包在 mac runner 上无 wheel，
+# 先在 CI 日志里确认，再单独放宽，不要把所有依赖都改成 >=。
+rapidocr==3.10.0
+onnxruntime==1.31.0
+pywebview==6.2.1
+pypdfium2==5.15.2
+pypdf==6.21.1
+zstandard==0.25.0
+numpy==2.4.4
+opencv-python-headless==5.0.0.93
+shapely==2.2.0
+pyclipper==1.4.0
+omegaconf==2.4.0
+pillow==13.0.0
+pyinstaller==6.22.3
