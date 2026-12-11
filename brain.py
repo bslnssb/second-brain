@@ -3068,6 +3068,11 @@ def _local_only(p):
 
         return False
 
+    if os.name != 'nt':
+        # macOS / Linux 没有盘符和 GetDriveType；绝对路径即本机路径。
+        # 网络共享仍由上面的 `//` 分支拒绝。
+        return os.path.isabs(s)
+
     drv = os.path.splitdrive(s)[0]
 
     if len(drv) != 2 or drv[1] != ':':
@@ -19767,8 +19772,12 @@ def _safe_scope_dir(p, allow_unc=False):
 
         return q
 
-    if not (len(q) > 2 and q[1] == ':'):
-
+    if os.name == 'nt':
+        if not (len(q) > 2 and q[1] == ':'):
+            return None
+    elif not os.path.isabs(q):
+        # macOS / Linux 没有盘符；只接受绝对路径。`//host/share` 上面已经按
+        # 网络路径拒掉，这里不会把 SMB 挂载当成普通本地目录放进来。
         return None
 
     if not _local_only(q):
