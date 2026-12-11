@@ -5,23 +5,23 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Memex — Windows 本地全文搜索 · Local full-text file search</title>
-<link rel="canonical" href="https://bslnssb.github.io/second-brain/">
+<link rel="canonical" href="https://memex.de5.net/">
 <meta name="description" content="Memex 是给 Windows 的本地全文检索：扫描件、发票照片、图片版 PDF 里的字，用内置离线模型识别，和文件名一起搜。双击 Ctrl 落到原文那一句，全程不上传。">
 <meta name="theme-color" content="#FFFFFF">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Memex — 你不记得文件名，你只记得那句话">
 <meta property="og:description" content="本地全文检索，扫描件也能搜。双击 Ctrl 落到原文那一句；OCR 内置，全程离线，不建账号。">
-<meta property="og:image" content="https://bslnssb.github.io/second-brain/img/og.png">
+<meta property="og:image" content="https://memex.de5.net/img/og.png">
 <meta property="og:image:width" content="1200">
 <meta property="og:image:height" content="630">
 <meta property="og:image:alt" content="Memex — Windows 本地全文搜索，文件名、正文、图片里的字一起搜">
-<meta property="og:url" content="https://bslnssb.github.io/second-brain/">
+<meta property="og:url" content="https://memex.de5.net/">
 <meta property="og:site_name" content="Memex">
 <meta property="og:locale" content="zh_CN">
 <meta name="twitter:card" content="summary_large_image">
 <meta name="twitter:title" content="Memex — Windows 本地全文搜索">
 <meta name="twitter:description" content="双击 Ctrl 唤出，文件名、正文、扫描件、图片里的字一起搜；OCR 内置，全程离线，不建账号。">
-<meta name="twitter:image" content="https://bslnssb.github.io/second-brain/img/og.png">
+<meta name="twitter:image" content="https://memex.de5.net/img/og.png">
 <link rel="icon" href="assets/app-icon.png">
 <link rel="apple-touch-icon" href="assets/app-icon.png">
 <style>
@@ -2159,7 +2159,7 @@ html.js .rev.in{opacity:1;transform:none}
       </div>
       <div class="dc">
         <div class="h">HELP</div>
-        <a href="https://manual.memex.de5.net/" target="_blank" rel="noopener" target="_blank" rel="noopener">使用手册</a>
+        <a href="/manual" target="_blank" rel="noopener" target="_blank" rel="noopener">使用手册</a>
         <a href="quick.html#faq">常见问题</a>
         <a href="index.html#keyboard">快捷键</a>
       </div>
@@ -2815,22 +2815,7 @@ html.js .rev.in{opacity:1;transform:none}
   dock.addEventListener("mouseleave",function(){ apply(flat); });
 })();
 </script>
-<script>
-/* 国内访问 github.io 偶尔单个资源失败：自动切 jsDelivr 国内节点兜底 */
-(function(){
-  var CDN='https://gcore.jsdelivr.net/gh/bslnssb/second-brain@master/docs/';
-  document.addEventListener('error', function(e){
-    var el=e.target; if(!el || !el.dataset || el.dataset.cdnDone) return;
-    var tag=el.tagName; if(tag!=='IMG' && tag!=='VIDEO' && tag!=='SOURCE') return;
-    var src=el.getAttribute('src')||el.currentSrc||'';
-    var m=src.split('?')[0].match(/assets\/.*$/); if(!m) return;
-    el.dataset.cdnDone='1';
-    el.src=CDN+m[0];
-    if(tag==='VIDEO'){ try{ el.load(); }catch(err){} }
-  }, true);
-})();
-</script>
-<script defer src="https://get.memex.de5.net/px.js"></script>
+<script defer src="/px.js"></script>
 </body>
 </html>
 
