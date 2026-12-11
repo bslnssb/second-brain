@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+<meta name="color-scheme" content="light dark">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>与 AI 协作 — 让 AI 真正读过你的文件 · Memex</title>
@@ -188,13 +189,21 @@ footer{border-top:1px solid var(--line-soft);margin-top:60px;background:linear-g
   .cmpc,.step,.pcard,.case{padding:18px}
   .case{padding:18px 16px}
 }
+
+/* a11y-2026-12-11：小字抬到可读、点击目标 ≥40px */
+.brand{padding:5px 0}
+.lp-btn{min-height:40px}
+.aimore{min-height:40px;display:inline-flex;align-items:center}
+.dbtn2{height:40px}
+.dc a{padding:7px 0}
 </style>
+<link rel="stylesheet" href="assets/dark-ai.css?v=1">
 </head>
 <body>
 
 <header class="topbar">
   <div class="topbar-in">
-    <a class="brand" href="index.html"><img src="assets/app-icon.png" alt="Memex"><span><b>Memex</b><span class="sub">LOCAL INDEX</span></span></a>
+    <a class="brand" href="index.html"><img src="assets/app-icon.png" alt="Memex" width="30" height="30"><span><b>Memex</b><span class="sub">LOCAL INDEX</span></span></a>
     <nav class="nav">
       <a href="quick.html"><em>01</em>快搜窗</a>
       <a href="detail.html"><em>02</em>详情窗</a>

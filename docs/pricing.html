@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+<meta name="color-scheme" content="light dark">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>定价与商用授权 — Memex</title>
@@ -81,14 +82,22 @@ footer{border-top:1px solid var(--line-soft);padding:26px 0 40px;margin-top:44px
 .top-dl:hover{background:#0A37C9;transform:translateY(-1px);box-shadow:0 3px 8px -1px rgba(4,24,85,.3),0 12px 24px -8px rgba(13,68,232,.6)}
 .bt-short{display:none}
 @media (max-width:820px){.nav{display:none}.top-dl{margin-left:auto;padding:8px 14px;font-size:13px}}
+
+/* a11y-2026-12-11：小字抬到可读、点击目标 ≥40px */
+.brand{padding:5px 0}
+.lp-btn{min-height:40px}
+.aimore{min-height:40px;display:inline-flex;align-items:center}
+.dbtn2{height:40px}
+.dc a{padding:7px 0}
 </style>
+<link rel="stylesheet" href="assets/dark-pricing.css?v=1">
 </head>
 <body>
 
 <header class="topbar">
   <div class="topbar-in">
     <a class="brand" href="index.html">
-      <img src="assets/app-icon.png" alt="Memex">
+      <img src="assets/app-icon.png" alt="Memex" width="30" height="30">
       <span class="brand-txt"><b>Memex</b><span>LOCAL INDEX</span></span>
     </a>
     <nav class="nav">

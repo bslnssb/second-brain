@@ -1,0 +1,86 @@
+@media (prefers-color-scheme: dark){
+:root{
+  color-scheme: dark;
+  --bg:#0E131A; --alt:#12181F; --alt-2:#161D26;
+  --ink:#E9ECF2; --ink-2:#D3D9E3; --muted:#A7AFBD; --dim:#7F8898;
+  --line:#2A313B; --line-soft:#222932;
+  --teal:#8FB0FF; --teal-2:#6B98FF; --teal-soft:#17233C;
+  --amber:#E0A277; --amber-soft:#2B1F17; --mark:#4A3F12;
+  --shadow-s:0 1px 2px rgba(0,0,0,.5),0 2px 8px rgba(0,0,0,.35);
+  --shadow-m:0 2px 4px rgba(0,0,0,.4),0 14px 34px -12px rgba(0,0,0,.6);
+  --shadow-l:0 4px 10px rgba(0,0,0,.45),0 30px 70px -24px rgba(0,0,0,.7);
+}
+body{background:#0E131A;color:#E9ECF2}
+/* 顶栏 */
+.topbar{background:rgba(18,23,31,0.86)}
+.brand .sub{color:#A7AFBD}
+.nav a{color:#D3D9E3}
+.nav a em{color:#7E8898}
+.nav a.on em{color:#A7AFBD}
+.bt{background:linear-gradient(180deg,#2A62E8,#2A62E8);box-shadow:0 8px 20px -10px rgba(20,20,20,0.7)}
+/* Hero */
+.hero{background:linear-gradient(180deg,#12171F 0%,#12171F 62%,#12171F 100%)}
+.hero::after{background:radial-gradient(50% 50% at 50% 50%,rgba(42,98,232,0.09),rgba(42,98,232,0.0) 70%)}
+.kick{color:#D3D9E3;background:rgba(18,23,31,0.8);border:1px solid #2A313B}
+.kick i{box-shadow:0 0 0 3px rgba(20,20,20,0.14)}
+.hero p{color:#D3D9E3}
+.btn-p{background:linear-gradient(180deg,#2A62E8,#2A62E8);box-shadow:0 14px 30px -16px rgba(20,20,20,0.8)}
+.btn-s{background:#12171F;color:#E9ECF2;border:1px solid #2A313B}
+.shead p{color:#A7AFBD}
+.cmpc{background:#12171F}
+.cmpc.hot{border-color:#2A313B;background:linear-gradient(180deg,#12171F,#12171F);box-shadow:0 24px 54px -38px rgba(16,20,20,0.4)}
+.cmpt{color:#A7AFBD}
+.cmpt i{background:#17233C}
+.cmpc.hot .cmpt i{box-shadow:0 0 0 3px rgba(20,20,20,0.14)}
+.cmpq{color:#E9ECF2;background:#12171F}
+.cmpc.hot .cmpq{background:#12171F;border:1px solid #2A313B}
+.cmpq b{background:#4A3F12}
+.cmpn{color:#A7AFBD}
+.cmpc.hot .cmpn{color:#D3D9E3}
+.step{background:#12171F}
+.step .n{color:#A7AFBD}
+.step p{color:#A7AFBD}
+.feat p{color:#A7AFBD}
+/* 适配 */
+.adapt{background:#12171F;border-top:1px solid #2A313B;border-bottom:1px solid #2A313B}
+.agrp h4{color:#A7AFBD}
+.chips span{background:#12171F;border:1px solid #2A313B;color:#E9ECF2;box-shadow:0 1px 2px rgba(17,20,20,0.03)}
+.chips span.hi{background:linear-gradient(180deg,#12171F,#171D26);border-color:#2A313B;color:#8FB0FF}
+.priv>div>p{color:#D3D9E3}
+.pl .tick{background:#12171F}
+.pl .tick svg{stroke:#D3D9E3}
+.pl span{color:#A7AFBD}
+.pcard{background:#12171F}
+.pcard::before{background:linear-gradient(160deg,rgba(42,98,232,0.16),transparent 42%)}
+.pbub{background:#12171F;color:#E9ECF2}
+.pline{color:#A7AFBD}
+.pline i{box-shadow:0 0 0 3px rgba(20,20,20,0.13)}
+.perm{border:1px solid #2A313B;box-shadow:0 16px 34px -26px rgba(16,20,20,0.4)}
+.perm .s{color:#A7AFBD}
+.prow{background:#12171F}
+.pq{color:#A7AFBD;background:#12171F;border:1px dashed #2A313B}
+.pbtns .no{color:#D3D9E3;border:1px solid #2A313B}
+.pbtns .yes{box-shadow:0 4px 10px -6px rgba(20,20,20,0.7)}
+/* 场景 */
+.case{background:#12171F}
+.case .ask{color:#A7AFBD}
+.case .q{background:#12171F;color:#E9ECF2}
+.case .out{border:1px solid #2A313B;background:#12171F}
+.case .out .oh{color:#A7AFBD}
+.case .out .ob{color:#E9ECF2}
+.case .out .ob b{background:#4A3F12}
+.case .ref span{background:#12171F;border:1px solid #2A313B;color:#D3D9E3}
+.case .quest{border-left:2px solid #2A313B}
+.case .quest p{color:#A7AFBD}
+.qa p{color:#D3D9E3}
+/* CTA */
+.cta{background:linear-gradient(180deg,#12171F,#12171F);border:1px solid #2A313B}
+.cta::after{background:radial-gradient(50% 50% at 50% 50%,rgba(42,98,232,0.1),rgba(42,98,232,0.0) 70%)}
+.cta p{color:#D3D9E3}
+/* 页脚 */
+footer{background:linear-gradient(180deg,#12171F,#12171F)}
+.fbrand span{color:#A7AFBD}
+.fcol b{color:#A7AFBD}
+.fcol a{color:#D3D9E3}
+.fbase{border-top:1px solid #2A313B;color:#A7AFBD}
+}

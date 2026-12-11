@@ -1,15 +1,27 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+<meta name="color-scheme" content="light dark">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Memex — Windows 本地文件全文搜索｜文件名、正文、图片里的字一起搜</title>
+<title>Memex — Windows 本地全文搜索 · Local full-text file search</title>
+<link rel="canonical" href="https://bslnssb.github.io/second-brain/">
 <meta name="description" content="Memex 是给 Windows 的本地全文检索：扫描件、发票照片、图片版 PDF 里的字，用内置离线模型识别，和文件名一起搜。双击 Ctrl 落到原文那一句，全程不上传。">
 <meta name="theme-color" content="#FFFFFF">
 <meta property="og:type" content="website">
 <meta property="og:title" content="Memex — 你不记得文件名，你只记得那句话">
 <meta property="og:description" content="本地全文检索，扫描件也能搜。双击 Ctrl 落到原文那一句；OCR 内置，全程离线，不建账号。">
-<meta property="og:image" content="assets/app-icon.png">
+<meta property="og:image" content="https://bslnssb.github.io/second-brain/img/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="Memex — Windows 本地全文搜索，文件名、正文、图片里的字一起搜">
+<meta property="og:url" content="https://bslnssb.github.io/second-brain/">
+<meta property="og:site_name" content="Memex">
+<meta property="og:locale" content="zh_CN">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:title" content="Memex — Windows 本地全文搜索">
+<meta name="twitter:description" content="双击 Ctrl 唤出，文件名、正文、扫描件、图片里的字一起搜；OCR 内置，全程离线，不建账号。">
+<meta name="twitter:image" content="https://bslnssb.github.io/second-brain/img/og.png">
 <link rel="icon" href="assets/app-icon.png">
 <link rel="apple-touch-icon" href="assets/app-icon.png">
 <style>
@@ -84,7 +96,7 @@ section[id],main[id]{scroll-margin-top:92px}
 .brand img{width:30px;height:30px;border-radius:0}
 .brand-txt{display:flex;flex-direction:column;gap:4px;line-height:1}
 .brand b{font-family:var(--sans);font-weight:700;font-size:19.5px;letter-spacing:-.012em;color:var(--ink)}
-.brand span{font-family:var(--mono);font-size:8.5px;letter-spacing:.22em;color:var(--dim)}
+.brand span{font-family:var(--mono);font-size:10px;letter-spacing:.22em;color:#6B7280}
 .nav{display:flex;align-items:center;gap:2px;margin-left:16px}
 .nav a{font-family:var(--sans);font-size:14px;font-weight:500;letter-spacing:0;color:#16161A;padding:9px 14px;border-radius:10px;transition:color .2s,background .2s}
 .nav a em{display:none}
@@ -129,7 +141,7 @@ html[lang="hi"] #showcase h1{font-size:clamp(22px,3.1vw,43px);line-height:1.26}
 html[lang="en"] #showcase h1{font-size:clamp(26px,3.9vw,52px)}
 #showcase h1 .ln.blue{color:#0D44E8}
 @media (max-width:700px){#showcase h1 .ln{white-space:normal}}
-.cs-badge{display:inline-flex;align-items:center;gap:8px;background:#0F1014;color:#fff;font-size:12.5px;font-weight:500;line-height:1;padding:9px 15px 9px 13px;border-radius:999px;margin-bottom:30px;letter-spacing:.01em;box-shadow:0 8px 20px -12px rgba(10,12,20,.6)}
+.cs-badge{display:inline-flex;align-items:center;gap:8px;background:#0F1014;color:#fff;font-size:13px;font-weight:500;line-height:1;padding:9px 15px 9px 13px;border-radius:999px;margin-bottom:30px;letter-spacing:.01em;box-shadow:0 8px 20px -12px rgba(10,12,20,.6)}
 .cs-badge i{display:grid;place-items:center;width:13px;height:13px}
 .cs-badge svg{width:10px;height:10px;fill:#fff}
 #showcase .lead{margin:22px auto 0;font-size:clamp(14px,1.45vw,17.5px);line-height:1.8;color:#5B6270;max-width:36em}
@@ -139,7 +151,7 @@ html[lang="en"] #showcase h1{font-size:clamp(26px,3.9vw,52px)}
 .cs-btn.cs-ghost{background:#fff;color:#14161A!important;border:1px solid #E3E5EA;box-shadow:0 1px 2px rgba(17,20,24,.05),0 6px 16px -10px rgba(17,20,24,.22)}
 .cs-btn.cs-ghost:hover{background:#FAFBFC;border-color:#D3D7DE}
 .cs-btn svg{width:11px;height:11px;fill:currentColor;margin-left:1px}
-.cs-note{margin-top:18px;font-size:12.5px;color:#8B909A;letter-spacing:.02em}
+.cs-note{margin-top:18px;font-size:13px;color:#8B909A;letter-spacing:.02em}
 .cs-extra{color:#8B909A;margin-left:.2em}
 @media (max-width:520px){.cs-extra{display:none}}
 .annot .ac,.annot .acon{display:none}
@@ -275,10 +287,10 @@ p.body strong{color:var(--ink);font-weight:500}
 .annot .duo .heroVid{display:none;max-width:100%;max-height:min(56cqw,74vh);width:auto;height:auto;margin:0 auto;background:#0B0D10;border-radius:10px}
 .annot .col{position:relative;min-width:0}
 .annot .colMini{align-self:start}
-.annot .paneLbl{position:absolute;left:3px;right:3px;bottom:calc(100% + 9px);display:flex;align-items:baseline;gap:9px;white-space:nowrap;font-size:12.5px;letter-spacing:.06em;color:#6F757E;z-index:5}
+.annot .paneLbl{position:absolute;left:3px;right:3px;bottom:calc(100% + 9px);display:flex;align-items:baseline;gap:9px;white-space:nowrap;font-size:13.5px;letter-spacing:.06em;color:#6F757E;z-index:5}
 .annot .paneLbl b{font-weight:700;color:#2B3036}
-.annot .paneLbl em{font-style:normal;font-size:10px;letter-spacing:.17em;color:#AEB4BD}
-.annot .paneLbl i{margin-left:auto;font-style:normal;font-size:11px;letter-spacing:.04em;color:#ADB3BC;display:inline-flex;align-items:center;gap:4px;transition:color .18s ease}
+.annot .paneLbl em{font-style:normal;font-size:10.5px;letter-spacing:.17em;color:#AEB4BD}
+.annot .paneLbl i{margin-left:auto;font-style:normal;font-size:12px;letter-spacing:.04em;color:#ADB3BC;display:inline-flex;align-items:center;gap:4px;transition:color .18s ease}
 .annot .paneImg{cursor:pointer}
 .annot .paneVid{display:none;width:100%;height:auto;border-radius:9px;background:#F5F6F8}
 .annot .pane.playing .paneImg,.annot .pane.playing .playbtn{display:none}
@@ -745,20 +757,20 @@ footer{position:relative;overflow:hidden;background:linear-gradient(180deg,#FFFF
 .dcta .dp{color:#6C7890;font-size:14px;line-height:1.9;max-width:640px;margin:0 auto 28px}
 .dbtn{display:inline-flex;align-items:center;justify-content:center;height:46px;padding:0 26px;border-radius:999px;background:linear-gradient(180deg,#3B6BFF 0%,#0D44E8 100%);color:#fff;font-weight:700;font-size:14px;box-shadow:0 16px 32px -14px rgba(13,68,232,.6),inset 0 1px 0 rgba(255,255,255,.25);transition:transform .2s,box-shadow .2s}
 .dbtn:hover{transform:translateY(-1px);box-shadow:0 20px 38px -14px rgba(13,68,232,.65),inset 0 1px 0 rgba(255,255,255,.25)}
-.dnote{display:block;margin-top:14px;font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;color:#9AA4B8}
-.dnote-ss{max-width:36em;margin:8px auto 0;font-family:var(--sans);font-size:12px;line-height:1.7;letter-spacing:0;color:#8A93A6}
+.dnote{display:block;margin-top:14px;font-family:var(--mono);font-size:11.5px;letter-spacing:.08em;color:#9AA4B8}
+.dnote-ss{max-width:36em;margin:8px auto 0;font-family:var(--sans);font-size:13px;line-height:1.7;letter-spacing:0;color:#8A93A6}
 .dmid{display:flex;gap:32px;align-items:center;justify-content:space-between;padding:24px 0;border-top:1px solid rgba(19,38,84,.08);border-bottom:1px solid rgba(19,38,84,.08)}
-.dlex{font-size:12.5px;color:#6C7890;line-height:1.7;max-width:560px}
+.dlex{font-size:13px;color:#6C7890;line-height:1.7;max-width:560px}
 .dlex b{display:block;color:#0E1A35;font-size:13.5px;font-weight:600;margin-bottom:4px}
 .dmid .dacts{display:flex;gap:10px;flex:none}
-.dbtn2{display:inline-flex;align-items:center;height:38px;padding:0 18px;border-radius:999px;font-size:12.5px;color:#0D44E8;border:1px solid rgba(13,68,232,.26);transition:.2s}
+.dbtn2{display:inline-flex;align-items:center;height:38px;padding:0 18px;border-radius:999px;font-size:13px;color:#0D44E8;border:1px solid rgba(13,68,232,.26);transition:.2s}
 .dbtn2:hover{background:rgba(13,68,232,.06);border-color:rgba(13,68,232,.4)}
 .dbtn2.pri{background:linear-gradient(180deg,#3B6BFF 0%,#0D44E8 100%);border-color:#0D44E8;color:#fff;font-weight:600;box-shadow:0 10px 22px -12px rgba(13,68,232,.6),inset 0 1px 0 rgba(255,255,255,.22)}
 .dbtn2.pri:hover{background:linear-gradient(180deg,#3260F0 0%,#0A38C4 100%);border-color:#0A38C4;transform:translateY(-1px)}
-.dlex-fb{display:block;margin-top:5px;font-size:12px;color:#8A94A6}
+.dlex-fb{display:block;margin-top:5px;font-size:12.5px;color:#8A94A6}
 .dcols{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:36px;padding:42px 0 6px;max-width:1000px;margin:0 auto}
-.dc .h{font-family:var(--mono);font-size:9px;letter-spacing:.16em;color:#9AA4B8;margin-bottom:12px}
-.dc a{display:block;font-size:12.5px;color:#4A5670;line-height:2.15;transition:color .2s}
+.dc .h{font-family:var(--mono);font-size:10px;letter-spacing:.16em;color:#9AA4B8;margin-bottom:12px}
+.dc a{display:block;font-size:13px;color:#4A5670;line-height:2.15;transition:color .2s}
 .dc a:hover{color:#0D44E8}
 .foot-base{margin-top:34px;padding-top:18px;border-top:1px solid rgba(19,38,84,.08);display:flex;gap:18px;flex-wrap:wrap;font-family:var(--mono);font-size:9px;letter-spacing:.06em;color:#8A94A6}
 .foot-base .sp{flex:1}
@@ -775,7 +787,7 @@ footer{position:relative;overflow:hidden;background:linear-gradient(180deg,#FFFF
 }
 @media (max-width:560px){
   .dcta h2{font-size:23px}
-  .dnote{font-size:8.5px}
+  .dnote{font-size:11px}
 }
 
 /* reveal */
@@ -1299,7 +1311,7 @@ html.js .rev.in{opacity:1;transform:none}
 /* ===== HERO 双窗切换 ===== */
 .hero2 .annot{position:static;left:auto;transform:none;width:100%;aspect-ratio:auto;container-type:normal;margin:34px 0 0}
 .hero2 .annot .duo{position:static;grid-template-columns:1fr 1.66fr;gap:26px;align-items:start;width:100%}
-.hero2 .annot .paneLbl{position:static;bottom:auto;margin:0 0 11px;font-size:12.5px}
+.hero2 .annot .paneLbl{position:static;bottom:auto;margin:0 0 11px;font-size:13.5px}
 .hero2 .dpl{list-style:none;margin:16px 0 0;padding:0;display:grid;gap:10px}
 .hero2 .dpl li{display:grid;grid-template-columns:56px minmax(0,1fr);gap:10px;font-size:13px;line-height:1.7;color:#5C626C}
 .hero2 .dpl b{color:#0F2A3D;font-weight:700;font-size:13px;letter-spacing:.01em}
@@ -1441,7 +1453,7 @@ html.js .rev.in{opacity:1;transform:none}
 .ac.c5 b{color:#59479B}
 .aconn{position:absolute;inset:0;width:100%;height:100%;pointer-events:none;overflow:visible;z-index:2}
 .hero2 .annot .duoMini img{height:auto!important;object-fit:initial!important;background:none}
-.hero2 .annot .miniNote{margin:14px 0 0;font-size:12px;line-height:1.7;color:#8A93A6;letter-spacing:.01em}
+.hero2 .annot .miniNote{margin:14px 0 0;font-size:13px;line-height:1.7;color:#8A93A6;letter-spacing:.01em}
 .hero2 .annot .duoMainWrap img.duoMain{height:auto!important;object-fit:initial!important}
 
 /* 移动端最后兜底：hero2 的后置规则把 .duo/.ac 又改回了绝对定位，这里按顺序压回去 */
@@ -1576,7 +1588,7 @@ html.js .rev.in{opacity:1;transform:none}
 .xb-txt{display:flex;flex-direction:column;gap:3px;padding:14px 16px 13px;border-bottom:1px solid #EEF1F6;background:#FBFCFF}
 .xb-txt b{display:flex;align-items:center;gap:8px;font-size:15px;font-weight:700;color:#151A20;letter-spacing:.01em}
 .xb-txt b svg{width:14px;height:14px;flex:none;padding:3px;box-sizing:content-box;background:#0D44E8;border-radius:5px;stroke:#fff;fill:none;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
-.xb-txt span{font-size:12px;line-height:1.5;color:#79818F;padding-left:28px}
+.xb-txt span{font-size:13px;line-height:1.5;color:#79818F;padding-left:28px}
 .xb-shot{flex:none;display:flex;aspect-ratio:592/444;background:#F3F6FB}
 .xb-shot .pane{width:100%;height:100%;border-radius:0;border:0;box-shadow:none;background:transparent;overflow:hidden}
 .xb-shot img{display:block;width:100%;height:100%;object-fit:cover;object-position:left top;-webkit-mask-image:linear-gradient(90deg,#000 97%,rgba(0,0,0,.62) 100%);mask-image:linear-gradient(90deg,#000 97%,rgba(0,0,0,.62) 100%)}
@@ -1613,11 +1625,11 @@ html.js .rev.in{opacity:1;transform:none}
 /* ---------- 矮屏（笔记本 768/864 高）压缩首屏 ---------- */
 @media (max-height:900px){
   .hero.hero2{padding-top:calc(34px + var(--barh))!important;padding-bottom:22px!important}
-  .cs-badge{font-size:12px;padding:8px 13px 8px 11px}
+  .cs-badge{font-size:13px;padding:8px 13px 8px 11px}
   #showcase h1{font-size:clamp(28px,3.3vw,44px);line-height:1.14;margin-bottom:10px}
   .hh-center .lead{margin-bottom:16px;font-size:15px;line-height:1.8}
   .cs-btns{margin-top:20px}
-  .cs-note{margin-top:12px;font-size:12px}
+  .cs-note{margin-top:12px;font-size:13px}
   .hero2 .annot{margin-top:20px!important}
   .hero2 .annot .paneLbl{margin-bottom:8px}
   .duocopy{margin-bottom:18px}
@@ -1629,7 +1641,7 @@ html.js .rev.in{opacity:1;transform:none}
   .hh-center .lead{margin-bottom:13px;font-size:14px}
   .cs-btns{margin-top:16px}
   .cs-btn{height:42px;padding:0 20px;font-size:14px;border-radius:12px}
-  .cs-note{margin-top:10px;font-size:11.5px}
+  .cs-note{margin-top:10px;font-size:13px}
   .hero2 .annot{margin-top:16px!important}
   .duocopy{display:none}
 }
@@ -1654,15 +1666,23 @@ html.js .rev.in{opacity:1;transform:none}
   #showcase.hero2{padding-bottom:6px}
   .statsbar{padding:26px 0 24px}
 }
+
+/* a11y-2026-12-11：小字抬到可读、点击目标 ≥40px */
+.brand{padding:5px 0}
+.lp-btn{min-height:40px}
+.aimore{min-height:40px;display:inline-flex;align-items:center}
+.dbtn2{height:40px}
+.dc a{padding:7px 0}
 </style>
 <script>document.documentElement.classList.add('js');</script>
+<link rel="stylesheet" href="assets/dark-index.css?v=1">
 </head>
 <body>
 
 <header class="topbar">
   <div class="topbar-in">
     <a class="brand" href="index.html">
-      <img src="assets/app-icon.png" alt="Memex">
+      <img src="assets/app-icon.png" alt="Memex" width="30" height="30">
       <span class="brand-txt"><b>Memex</b><span>LOCAL INDEX</span></span>
     </a>
     <nav class="nav">
@@ -1880,7 +1900,7 @@ html.js .rev.in{opacity:1;transform:none}
         <h2>搜文件，也搜正文内容</h2>
         <p>Word、Excel、PPT、PDF、Markdown、代码和扫描件等几十种格式，都不用先打开。文件名和正文一起匹配，输两个字，匹配的内容按相关度排在下面，回车直接打开。</p>
         <div class="dock"><div class="fmtapps" aria-hidden="true">
-            <span class="fapp" data-name="Word" title="Microsoft Word"><img src="assets/zh/apps/app-word.svg" alt="" draggable="false"></span><span class="fapp" data-name="Excel" title="Microsoft Excel"><img src="assets/zh/apps/app-excel.svg" alt="" draggable="false"></span><span class="fapp" data-name="PowerPoint" title="Microsoft PowerPoint"><img src="assets/zh/apps/app-ppt.svg" alt="" draggable="false"></span><span class="fapp" data-name="PDF" title="PDF"><img src="assets/zh/apps/app-pdf.svg" alt="" draggable="false"></span><span class="fapp" data-name="Chrome" title="Google Chrome"><img src="assets/zh/apps/app-chrome.svg" alt="" draggable="false"></span><span class="fapp" data-name="VS Code" title="Visual Studio Code"><img src="assets/zh/apps/app-vscode.svg" alt="" draggable="false"></span><span class="fapp" data-name="Markdown" title="Markdown"><img src="assets/zh/apps/app-md.svg" alt="" draggable="false"></span>
+            <span class="fapp" data-name="Word" title="Microsoft Word"><img src="assets/zh/apps/app-word.svg" alt="Word 文档" width="42" height="42" draggable="false"></span><span class="fapp" data-name="Excel" title="Microsoft Excel"><img src="assets/zh/apps/app-excel.svg" alt="Excel 表格" width="42" height="42" draggable="false"></span><span class="fapp" data-name="PowerPoint" title="Microsoft PowerPoint"><img src="assets/zh/apps/app-ppt.svg" alt="PowerPoint 演示" width="42" height="42" draggable="false"></span><span class="fapp" data-name="PDF" title="PDF"><img src="assets/zh/apps/app-pdf.svg" alt="PDF 文件" width="42" height="42" draggable="false"></span><span class="fapp" data-name="Chrome" title="Google Chrome"><img src="assets/zh/apps/app-chrome.svg" alt="网页" width="42" height="42" draggable="false"></span><span class="fapp" data-name="VS Code" title="Visual Studio Code"><img src="assets/zh/apps/app-vscode.svg" alt="代码文件" width="42" height="42" draggable="false"></span><span class="fapp" data-name="Markdown" title="Markdown"><img src="assets/zh/apps/app-md.svg" alt="Markdown 笔记" width="42" height="42" draggable="false"></span>
           </div></div>
       </div>
     </div>
@@ -2412,7 +2432,7 @@ html.js .rev.in{opacity:1;transform:none}
 })();
 </script>
 <div class="imgbox" id="imgbox" hidden>
-  <img id="imgBig" alt="">
+  <img id="imgBig" alt="图片放大预览">
   <button class="imgclose" id="imgClose" type="button" aria-label="关闭">✕</button>
   <div class="imgtip">点击任意处关闭 · ESC</div>
 </div>

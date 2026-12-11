@@ -1,6 +1,7 @@
 <!DOCTYPE html>
 <html lang="zh-CN">
 <head>
+<meta name="color-scheme" content="light dark">
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>只差两步 — Memex</title>
@@ -111,13 +112,21 @@ footer{border-top:1px solid var(--line-soft);padding:26px 0 40px}
   .fb{padding:19px 19px;margin-top:40px}
   .fbl{gap:16px}
 }
+
+/* a11y-2026-12-11：小字抬到可读、点击目标 ≥40px */
+.brand{padding:5px 0}
+.lp-btn{min-height:40px}
+.aimore{min-height:40px;display:inline-flex;align-items:center}
+.dbtn2{height:40px}
+.dc a{padding:7px 0}
 </style>
+<link rel="stylesheet" href="assets/dark-download-complete.css?v=1">
 </head>
 <body>
 
 <header class="topbar">
   <div class="wrap topbar-in">
-    <a class="brand" href="index.html"><img src="assets/app-icon.png" alt="Memex"><b>Memex</b></a>
+    <a class="brand" href="index.html"><img src="assets/app-icon.png" alt="Memex" width="30" height="30"><b>Memex</b></a>
     <a class="back" href="download.html">← 下载页</a>
   </div>
 </header>

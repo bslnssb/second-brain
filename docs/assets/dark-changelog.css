@@ -1,0 +1,17 @@
+@media (prefers-color-scheme: dark){
+:root{
+  color-scheme: dark;
+  --bg:#0E131A; --alt:#12181F; --alt-2:#161D26;
+  --ink:#E9ECF2; --ink-2:#D3D9E3; --muted:#A7AFBD; --dim:#7F8898;
+  --line:#2A313B; --line-soft:#222932;
+  --teal:#8FB0FF; --teal-2:#6B98FF; --teal-soft:#17233C;
+  --amber:#E0A277; --amber-soft:#2B1F17; --mark:#4A3F12;
+  --shadow-s:0 1px 2px rgba(0,0,0,.5),0 2px 8px rgba(0,0,0,.35);
+  --shadow-m:0 2px 4px rgba(0,0,0,.4),0 14px 34px -12px rgba(0,0,0,.6);
+  --shadow-l:0 4px 10px rgba(0,0,0,.45),0 30px 70px -24px rgba(0,0,0,.7);
+}
+body{background:#0E131A;color:#E9ECF2}
+.topbar{background:rgba(18,23,31,0.86)}
+.chip{background:#12171F}
+.rel .tag{border:1px solid #2A313B}
+}
