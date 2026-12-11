@@ -12,6 +12,8 @@ on:
       - 'second-brain-app-macos.spec'
       - 'requirements-macos.txt'
       - 'brain.py'
+      - 'ocr_accel.py'
+      - 'ocr_worker.py'
       - 'plat/**'
       - 'web/**'
       - 'assets/**'
