@@ -116,6 +116,26 @@ jobs:
           test -d dist/Memex.app
           test -x dist/Memex.app/Contents/MacOS/Memex
 
+      - name: 打包后自检（frozen 后端 + 前端资源）
+        run: |
+          APP="dist/Memex.app/Contents/MacOS/Memex"
+          mkdir -p "$RUNNER_TEMP/memex-frozen"
+          "$APP" --serve --port 8878 --data-dir "$RUNNER_TEMP/memex-frozen" > frozen.log 2>&1 &
+          pid=$!
+          ok=0
+          for i in $(seq 1 60); do
+            if curl -fsS --max-time 2 http://127.0.0.1:8878/web/ >/dev/null; then ok=1; break; fi
+            sleep 1
+          done
+          cat frozen.log
+          if [ "$ok" != "1" ]; then
+            echo "::error title=macOS 打包后自检失败::frozen .app 60s 内没有起 /web/"
+            kill $pid 2>/dev/null || true
+            exit 1
+          fi
+          curl -fsS --max-time 5 http://127.0.0.1:8878/web/ | head -c 200
+          kill $pid 2>/dev/null || true
+
       - name: ad-hoc 签名 + dmg
         run: |
           codesign --force --deep --sign - dist/Memex.app
@@ -139,5 +159,6 @@ jobs:
           path: |
             suite.log
             server.log
+            frozen.log
           if-no-files-found: ignore
           retention-days: 14
