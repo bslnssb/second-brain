@@ -18,10 +18,6 @@ on:
       - 'tests/**'
       - '.github/workflows/macos-build.yml'
 
-concurrency:
-  group: macos-build-${{ github.ref }}
-  cancel-in-progress: true
-
 jobs:
   build:
     name: build ${{ matrix.arch }}
