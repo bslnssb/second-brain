@@ -1673,6 +1673,11 @@ html.js .rev.in{opacity:1;transform:none}
 .aimore{min-height:40px;display:inline-flex;align-items:center}
 .dbtn2{height:40px}
 .dc a{padding:7px 0}
+
+/* CTA 去重：首屏只留正文里的主按钮，右上角下载按钮滚过一屏再淡入 */
+.js .topbar .bt-dl{opacity:0;pointer-events:none;transform:translateY(-2px)}
+.js .topbar.float .bt-dl{opacity:1;pointer-events:auto;transform:none}
+.topbar .bt-dl{transition:opacity .18s ease,transform .18s ease}
 </style>
 <script>document.documentElement.classList.add('js');</script>
 <link rel="stylesheet" href="assets/dark-index.css?v=1">
@@ -2626,6 +2631,7 @@ html.js .rev.in{opacity:1;transform:none}
 <script>
 /* 顶栏：滚过一点就加深阴影，浮起来 */
 (function(){
+  document.documentElement.classList.add('js');
   var bar = document.querySelector('.topbar');
   if (!bar) return;
   var on = false;
