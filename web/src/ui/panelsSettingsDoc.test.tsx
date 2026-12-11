@@ -31,7 +31,7 @@ describe('第 356 项：设置里的命令与语法说明', () => {
         onClose={() => {}}
         palette='auto'
         onPalette={() => {}}
-        wall={{ on: false, opacity: 80, blur: 0 }}
+        wall={{ on: false, opacity: 80, blur: 0, pos_x: 50, pos_y: 50, zoom: 100, scope_main: true, scope_settings: true, scope_mini: true }}
         onWall={() => {}}
       />,
     )
