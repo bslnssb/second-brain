@@ -30,10 +30,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
+          # P6b 第一版先出 Apple Silicon（绝大多数在用 Mac）。
+          # Intel 的 onnxruntime 最高只到 1.19.2、numpy 要退回 1.x，单独一套依赖，
+          # 等 arm64 的 .app 真机验收过再补，不在这里假装两套都通。
           - os: macos-15
             arch: arm64
-          - os: macos-15-intel
-            arch: x64
 
     steps:
       - uses: actions/checkout@v4
