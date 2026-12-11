@@ -16,8 +16,8 @@ body{background:#0E131A;color:#E9ECF2}
 .topbar{background:rgba(18,23,31,0.86)}
 .brand-txt span{color:#A7AFBD}
 .nav a{color:#E9ECF2}
-.nav a:hover{color:#6B98FF;background:#12171F}
-.nav a.on{color:#6B98FF}
-.top-dl{background:#6B98FF;box-shadow:0 2px 6px -1px rgba(4,20,20,0.28),0 8px 18px -8px rgba(13,20,20,0.55)}
+.nav a:hover{color:#8FB0FF;background:#12171F}
+.nav a.on{color:#8FB0FF}
+.top-dl{background:#2A62E8;box-shadow:0 2px 6px -1px rgba(4,20,20,0.28),0 8px 18px -8px rgba(13,20,20,0.55)}
 .top-dl:hover{background:#2A62E8;box-shadow:0 3px 8px -1px rgba(4,20,20,0.3),0 12px 24px -8px rgba(13,20,20,0.6)}
 }

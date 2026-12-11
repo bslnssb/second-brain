@@ -17,12 +17,12 @@ body{background:#0E131A;color:#E9ECF2}
 .topbar.float{background:rgba(18,23,31,0.88)}
 .brand span{color:#A7AFBD}
 .nav a{color:#E9ECF2}
-.nav a:hover{color:#6B98FF;background:#12171F}
+.nav a:hover{color:#8FB0FF;background:#12171F}
 .top-ver{background:#12171F}
 a.btn-primary{box-shadow:0 10px 26px -14px rgba(17,20,20,0.6)}
 .btn-primary:hover{box-shadow:0 16px 34px -16px rgba(17,20,20,0.55)}
 .btn-outline{background:#12171F}
-.topbar a.btn-sm.bt-dl{background:#6B98FF;border-color:#6B98FF;box-shadow:0 2px 6px -1px rgba(4,20,20,0.28),0 8px 18px -8px rgba(13,20,20,0.55)}
+.topbar a.btn-sm.bt-dl{background:#2A62E8;box-shadow:0 2px 6px -1px rgba(4,20,20,0.28),0 8px 18px -8px rgba(13,20,20,0.55)}
 .topbar a.btn-sm.bt-dl:hover{background:#2A62E8;box-shadow:0 3px 8px -1px rgba(4,20,20,0.3),0 12px 24px -8px rgba(13,20,20,0.6)}
 .grid-lines{background-image:linear-gradient(to right,rgba(255,255,255,0.05) 1px,transparent 1px),
                     linear-gradient(to bottom,rgba(255,255,255,0.05) 1px,transparent 1px)}
@@ -38,7 +38,7 @@ a.btn-primary{box-shadow:0 10px 26px -14px rgba(17,20,20,0.6)}
 .win-search{border:1px solid #2A313B;background:#12171F;box-shadow:0 1px 2px rgba(17,20,20,0.03)}
 .win-search svg{color:#A7AFBD}
 .win-q{color:#E9ECF2}
-.caret{background:#8FB0FF}
+.caret{background:#2A62E8}
 .win-kbd{color:#A7AFBD;border:1px solid #2A313B;background:#12171F}
 .wrow.sel{background:#12171F}
 .wico.pdf{background:#171D26;color:#D3D9E3;border-color:#2A313B}
@@ -104,7 +104,7 @@ p.body{color:#D3D9E3}
 .spec .v{color:#D3D9E3}
 .fi:hover{background:#12171F}
 .fi.on{background:#12171F;border-color:#2A313B}
-.fih svg{color:#6B98FF}
+.fih svg{color:#8FB0FF}
 .fi.on .fih{color:#D3D9E3}
 .fi .fip{color:#D3D9E3}
 .bento-head p{color:#D3D9E3}
@@ -112,7 +112,7 @@ p.body{color:#D3D9E3}
 .bcard:hover{box-shadow:0 22px 40px -32px rgba(20,20,20,0.5)}
 .big{background:#12171F}
 .bcard h3{color:#E9ECF2}
-.bcard h3 svg{color:#6B98FF}
+.bcard h3 svg{color:#8FB0FF}
 .bcard p{color:#D3D9E3}
 .bflow span{background:#12171F;border:1px solid #2A313B;color:#D3D9E3}
 .bflow i{color:#7E8898}
@@ -121,15 +121,15 @@ p.body{color:#D3D9E3}
 .sc3{background:#12171F}
 .sc3:hover{box-shadow:0 22px 40px -32px rgba(20,20,20,0.45)}
 .sc3 h3{color:#E9ECF2}
-.sc3 h3 svg{color:#6B98FF}
+.sc3 h3 svg{color:#8FB0FF}
 .sc3 p{color:#D3D9E3}
 .sc3 figure{border:1px solid #2A313B;background:#12171F}
-.more{color:#6B98FF}
-.more:hover{color:#6B98FF}
+.more{color:#8FB0FF}
+.more:hover{color:#8FB0FF}
 .craft-head p{color:#D3D9E3}
 .tc{background:#12171F;border:1px solid #2A313B}
 .tc:hover{box-shadow:0 22px 38px -30px rgba(20,20,20,0.5)}
-.tc svg{color:#6B98FF}
+.tc svg{color:#8FB0FF}
 .tc b{color:#E9ECF2}
 .tc p{color:#D3D9E3}
 .kbd{border:1px solid #2A313B;background:#12171F;color:#E9ECF2;box-shadow:0 1px 0 rgba(17,20,20,0.04)}
@@ -295,7 +295,7 @@ p.body{color:#D3D9E3}
 .chip .fic.ppt{background:#12171F;color:#D3D9E3}
 .chip .fic.pdf{background:#171D26;color:#D3D9E3}
 .chip .ft small{color:#A7AFBD}
-.chip[aria-selected="true"]{border-color:#8FB0FF;background:#12171F;box-shadow:0 0 0 2px #8FB0FF,0 10px 22px -14px rgba(10,20,20,0.55)}
+.chip[aria-selected="true"]{background:#12171F;box-shadow:0 0 0 2px #0A1414,0 10px 22px -14px rgba(10,20,20,0.55)}
 .chip[aria-selected="true"] .ft b{color:#8FB0FF}
 .qshot::after{background:linear-gradient(180deg,rgba(18,23,31,0.0),#12171F 78%)}
 .qnote{color:#A7AFBD}
@@ -314,10 +314,10 @@ p.body{color:#D3D9E3}
 .appband-note{color:#A7AFBD}
 .srcrow .cap{color:#A7AFBD}
 .src{background:#12171F;border:1px solid #2A313B;color:#D3D9E3}
-.src svg{color:#6B98FF}
+.src svg{color:#8FB0FF}
 .hg{background:#12171F;border:1px solid #2A313B}
 .hg:hover{box-shadow:0 20px 36px -28px rgba(20,20,20,0.55)}
-.hg b{color:#6B98FF}
+.hg b{color:#8FB0FF}
 .hg span{color:#D3D9E3}
 .miniwin{background:#12171F;border:1px solid #2A313B;box-shadow:0 26px 54px -38px rgba(20,20,20,0.34)}
 .miniwin .mbar{border-bottom:1px solid #2A313B;background:#12171F}
@@ -375,7 +375,7 @@ p.body{color:#D3D9E3}
 .aistep em{color:#8FB0FF}
 .aigrid .aibox:not(.hot){background:#12171F}
 .aigrid .aibox:not(.hot) .msg.ai{color:#D3D9E3}
-.aiout{background:#12171F;border:1px solid #2A313B;border-left:3px solid #8FB0FF;box-shadow:0 12px 26px -20px rgba(10,20,20,0.6)}
+.aiout{background:#12171F;border:1px solid #2A313B;box-shadow:0 12px 26px -20px rgba(10,20,20,0.6)}
 .aiout>b{color:#8FB0FF}
 .aiout p{color:#E9ECF2}
 .aiout mark{color:#E9ECF2}
@@ -384,18 +384,18 @@ p.body{color:#D3D9E3}
 /* ===== in-dialog 图文卡 ===== */
 .bdialog{background:#12171F}
 .bd-txt h3{color:#E9ECF2}
-.bd-txt h3 svg{color:#6B98FF}
+.bd-txt h3 svg{color:#8FB0FF}
 .bd-txt p{color:#D3D9E3}
-.bd-steps li{color:#6B98FF}
-.bd-steps b{background:#12171F;color:#6B98FF;box-shadow:0 1px 2px rgba(20,20,20,0.1)}
+.bd-steps li{color:#8FB0FF}
+.bd-steps b{background:#12171F;color:#8FB0FF;box-shadow:0 1px 2px rgba(20,20,20,0.1)}
 .bd-hop{background:#12171F;border:1px solid #2A313B}
 .bd-hop i{color:#A7AFBD}
 .bd-hop b{color:#A7AFBD}
-.bd-hop s{color:#6B98FF}
-.bd-hop em{color:#6B98FF}
+.bd-hop s{color:#8FB0FF}
+.bd-hop em{color:#8FB0FF}
 .bd-shot{background:#12171F;border:1px solid #2A313B;box-shadow:0 14px 34px -12px rgba(20,20,20,0.22)}
 .bdf{background:#12171F;border:1px solid #2A313B}
-.bdf>svg{color:#6B98FF}
+.bdf>svg{color:#8FB0FF}
 .bdf b{color:#E9ECF2}
 .bdf span{color:#D3D9E3}
 .hero2 .dpl li{color:#D3D9E3}
@@ -408,13 +408,13 @@ p.body{color:#D3D9E3}
 .aivoid-note{color:#A7AFBD}
 /* ==== 分区导航 + 详情页 ==== */
 .nav a.on{color:#E9ECF2}
-.nav a.on em{color:#6B98FF}
+.nav a.on em{color:#8FB0FF}
 .nav a:hover{color:#E9ECF2}
 .dvtab button{border:1px solid #2A313B;background:#12171F}
 .dvtab button span{color:#A7AFBD}
 .dvtab button b{color:#D3D9E3}
 .dvtab button:hover{border-color:#2A313B;background:#12171F}
-.dvtab button.on{background:#12171F;border-color:#6B98FF;box-shadow:0 3px 12px -6px rgba(13,20,20,0.45)}
+.dvtab button.on{background:#12171F;box-shadow:0 3px 12px -6px rgba(13,20,20,0.45)}
 .dvtab button.on span{color:#8FB0FF}
 .dvtab button.on b{color:#E9ECF2}
 .dvwin{background:#12171F;border:1px solid #2A313B;box-shadow:0 1px 2px rgba(17,20,20,0.04),0 30px 70px -40px rgba(17,20,20,0.36)}
@@ -427,10 +427,10 @@ p.body{color:#D3D9E3}
 .dli.on i{color:#D3D9E3}
 .dvlist{border-bottom:1px solid #2A313B}
 .dvpts li{color:#D3D9E3}
-.dvpts li::before{background:#6B98FF}
+.dvpts li::before{background:#2A62E8}
 /* 详情面板外壳 */
 .dvw{background:#12171F;border:1px solid #2A313B;box-shadow:0 1px 2px rgba(17,20,20,0.04),0 24px 60px -34px rgba(17,20,20,0.34)}
-.dvw-ico.doc{background:#12171F;color:#6B98FF;border:1px solid #2A313B}
+.dvw-ico.doc{background:#12171F;color:#8FB0FF;border:1px solid #2A313B}
 .dvw-ico.xls{background:#12171F;color:#D3D9E3;border:1px solid #2A313B}
 .dvw-ico.ppt{background:#12171F;color:#D3D9E3;border:1px solid #2A313B}
 .dvw-ico.pdf{background:#171D26;color:#D3D9E3;border:1px solid #2A313B}
@@ -451,7 +451,7 @@ p.body{color:#D3D9E3}
 /* 幻灯片 */
 .dvw-slide{border:1px solid #2A313B;background:linear-gradient(180deg,#12171F,#12171F)}
 .dvw-slide .ss{color:#A7AFBD}
-.dvw-slide .srule{background:#6B98FF}
+.dvw-slide .srule{background:#2A62E8}
 .dvw-slide li{color:#E9ECF2}
 .dvw-pg{color:#A7AFBD}
 /* PDF 页 */
@@ -463,7 +463,7 @@ p.body{color:#D3D9E3}
 /* 面板底部操作 */
 .dvw-act{border-top:1px solid #2A313B}
 .dvw-act .b{border:1px solid #2A313B;color:#D3D9E3;background:#12171F}
-.dvw-act .b.pri{background:#6B98FF;border-color:#6B98FF}
+.dvw-act .b.pri{background:#2A62E8}
 .dvw-pgs .pg{border:1px solid #2A313B;background:#12171F}
 .dvw-pgs .pg.on{border-color:#2A313B;background:#12171F}
 .dvw-pgs .pn{color:#A7AFBD}
@@ -477,7 +477,7 @@ p.body{color:#D3D9E3}
 .anno span{color:#D3D9E3}
 .anno.red{color:#D3D9E3;background:#12171F;border-color:#2A313B}
 .anno.amber{color:#D3D9E3;background:#12171F;border-color:#2A313B}
-.hero2 .dpl li{background:#12171F;border:1px solid #2A313B;border-left:2px solid #6B98FF}
+.hero2 .dpl li{background:#12171F;border:1px solid #2A313B}
 .an span{color:#D3D9E3}
 .an.green{color:#D3D9E3;background:#12171F;border-color:#2A313B}
 .an.blue{color:#8FB0FF;background:#12171F;border-color:#2A313B}

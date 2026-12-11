@@ -14,7 +14,7 @@ body{background:#0E131A;color:#E9ECF2}
 .topbar{background:rgba(18,23,31,0.84)}
 .chip{background:#12171F}
 .card{background:#12171F}
-a.btn-primary{background:#6B98FF;box-shadow:0 2px 6px -1px rgba(4,20,20,0.28),0 8px 18px -8px rgba(13,20,20,0.5)}
+a.btn-primary{background:#2A62E8;box-shadow:0 2px 6px -1px rgba(4,20,20,0.28),0 8px 18px -8px rgba(13,20,20,0.5)}
 .btn-primary:hover{background:#2A62E8}
 .btn-outline{background:#12171F}
 .note.box{border:1px solid #2A313B}
