@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Memex — 你不记得文件名，你只记得那句话</title>
+<title>Memex — Windows 本地文件全文搜索｜文件名、正文、图片里的字一起搜</title>
 <meta name="description" content="Memex 是给 Windows 的本地全文检索：扫描件、发票照片、图片版 PDF 里的字，用内置离线模型识别，和文件名一起搜。双击 Ctrl 落到原文那一句，全程不上传。">
 <meta name="theme-color" content="#FFFFFF">
 <meta property="og:type" content="website">
@@ -12,8 +12,6 @@
 <meta property="og:image" content="assets/app-icon.png">
 <link rel="icon" href="assets/app-icon.png">
 <link rel="apple-touch-icon" href="assets/app-icon.png">
-<link rel="preconnect" href="https://miaoda.feishu.cn" crossorigin>
-<link rel="stylesheet" href="https://miaoda.feishu.cn/fonts/css2?family=Noto+Serif+SC:wght@600;700;900&family=Noto+Sans+SC:wght@300;400;500;700&family=JetBrains+Mono:wght@400;500&display=swap">
 <style>
 :root{
   --bg:#FFFFFF;
@@ -748,6 +746,7 @@ footer{position:relative;overflow:hidden;background:linear-gradient(180deg,#FFFF
 .dbtn{display:inline-flex;align-items:center;justify-content:center;height:46px;padding:0 26px;border-radius:999px;background:linear-gradient(180deg,#3B6BFF 0%,#0D44E8 100%);color:#fff;font-weight:700;font-size:14px;box-shadow:0 16px 32px -14px rgba(13,68,232,.6),inset 0 1px 0 rgba(255,255,255,.25);transition:transform .2s,box-shadow .2s}
 .dbtn:hover{transform:translateY(-1px);box-shadow:0 20px 38px -14px rgba(13,68,232,.65),inset 0 1px 0 rgba(255,255,255,.25)}
 .dnote{display:block;margin-top:14px;font-family:var(--mono);font-size:9.5px;letter-spacing:.08em;color:#9AA4B8}
+.dnote-ss{max-width:36em;margin:8px auto 0;font-family:var(--sans);font-size:12px;line-height:1.7;letter-spacing:0;color:#8A93A6}
 .dmid{display:flex;gap:32px;align-items:center;justify-content:space-between;padding:24px 0;border-top:1px solid rgba(19,38,84,.08);border-bottom:1px solid rgba(19,38,84,.08)}
 .dlex{font-size:12.5px;color:#6C7890;line-height:1.7;max-width:560px}
 .dlex b{display:block;color:#0E1A35;font-size:13.5px;font-weight:600;margin-bottom:4px}
@@ -1468,7 +1467,10 @@ html.js .rev.in{opacity:1;transform:none}
   #showcase .annot .pane::-webkit-scrollbar{display:none}
   #showcase .annot .pane img,#showcase .annot .pane img.duoMain{width:600px!important;max-width:none}
   #showcase .annot .pane .paneVid{width:600px;height:auto;object-fit:initial}
+  .hero2 .annot .swipeHint{display:inline;margin-left:6px;color:#7C8798}
+  .hero2 .annot .swipeHint::before{content:"↔ "}
 }
+.swipeHint{display:none}
 
 /* ===== 数据带 ===== */
 .statsbar{padding:38px 0 36px;border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft);background:#fff}
@@ -1704,7 +1706,7 @@ html.js .rev.in{opacity:1;transform:none}
           <a class="cs-btn" href="download.html">下载 Windows 版</a>
           <a class="cs-btn cs-ghost" href="#scenes"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 6.4v11.2L18.6 12z"/></svg>看它怎么用</a>
         </div>
-        <div class="cs-note">免费使用 · 不用注册 · 全部离线</div>
+        <div class="cs-note">免费使用 · 不用注册 · 搜索不上传</div>
       </div>
       <div class="annot">
         <div class="duo" id="heroShot">
@@ -1715,7 +1717,7 @@ html.js .rev.in{opacity:1;transform:none}
               <video class="paneVid" id="quickVid" src="assets/zh/quick.mp4?v=5" playsinline preload="none" muted></video>
               <span class="playbtn mid"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8.2 6.4v11.2L18.6 12z"/></svg></span>
         </div>
-            <p class="miniNote">快搜窗就这么大一块，双击 Ctrl 随时叫出来</p>
+            <p class="miniNote">快搜窗就这么大一块，双击 Ctrl 随时叫出来<span class="swipeHint">手机上可左右滑动看图</span></p>
         </div>
           <div class="col colMain">
             <span class="paneLbl"><b>详情搜索栏</b><em>DETAIL VIEW</em><i><span class="hintTxt">播放演示</span></i></span>
@@ -2091,6 +2093,7 @@ html.js .rev.in{opacity:1;transform:none}
       <p class="dp">Windows 上的本地全文检索。文件名与正文一起搜，扫描件也能搜。双击 Ctrl 唤快搜窗，双击 Alt 直接开详情窗。</p>
       <a class="dbtn" href="download.html">下载 Windows 版</a>
       <span class="dnote">WINDOWS 10 / 11 · 64-BIT · v0.9.85</span>
+      <span class="dnote dnote-ss">首次运行会被 Windows SmartScreen 拦一下：点「更多信息」→「仍要运行」。没有代码签名就会这样，不是病毒。</span>
     </div>
 
     <div class="dmid rev">
@@ -2131,7 +2134,7 @@ html.js .rev.in{opacity:1;transform:none}
       </div>
       <div class="dc">
         <div class="h">HELP</div>
-        <a href="https://4mnm2p4w9zxmh.doubao.link/app/app_17kb5qunjdq" target="_blank" rel="noopener">使用手册</a>
+        <a href="使用手册.html" target="_blank" rel="noopener">使用手册</a>
         <a href="quick.html#faq">常见问题</a>
         <a href="index.html#keyboard">快捷键</a>
       </div>
