@@ -42,6 +42,9 @@ hiddenimports += [
     'theme_orn', 'error_report', 'settings_backup', 'license_core',
     'apprank', 'data_sources', 'audio_probe', 'app_entries', 'sys_apps',
     'doc_render', 'quick_switch',
+    # 这些是 brain 在函数里延迟 import 的，静态分析收不到
+    'semantic', 'tts', 'zstandard', 'zstandard.backend_c',
+    'PIL.Image', 'cv2', 'numpy',
 ]
 
 # 前端产物。CI 会先 npm run build；本地没构建时也不至于让 spec 直接失败，
