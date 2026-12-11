@@ -34,6 +34,10 @@ sync  sys_apps.py
 sync  snip_ocr.py
 # 第 380 项：OCR 引擎统一入口（薄适配层，brain/snip_ocr/selftest 都走它）
 sync  ocr_engine.py
+# 第 553 项：OCR 显卡加速（运行时包单独导入；这两个模块必须随 exe 走）
+sync  ocr_accel.py
+sync  ocr_worker.py
+sync  tests/test_ocr_accel.py
 sync  doc_render.py
 sync  plat/
 sync  THIRD-PARTY-NOTICES.md
