@@ -206,6 +206,45 @@ jobs:
           assert load('ocr').get('ok') is True
           print('macOS frozen API smoke OK:', ping.get('ver'))
           PY
+          python - <<'PY'
+          # 不只证明接口能开：真的写一个文件、跑一次增量索引、再搜回来。
+          import json
+          import os
+          import time
+          import urllib.request
+
+          base = 'http://127.0.0.1:8878'
+          docs = os.path.join(os.environ['RUNNER_TEMP'], 'memex-smoke-docs')
+          os.makedirs(docs, exist_ok=True)
+          needle = 'mac_smoke_needle'
+          with open(os.path.join(docs, needle + '.txt'), 'w', encoding='utf-8') as f:
+              f.write('macOS search needle 2026\n')
+
+          def call(path, payload=None):
+              headers = {'Sec-Fetch-Site': 'same-origin'}
+              data = None
+              if payload is not None:
+                  data = json.dumps(payload, ensure_ascii=False).encode('utf-8')
+                  headers['Content-Type'] = 'application/json'
+              req = urllib.request.Request(base + path, data=data, headers=headers)
+              with urllib.request.urlopen(req, timeout=15) as r:
+                  return json.loads(r.read().decode('utf-8'))
+
+          out = call('/api/update', {'targets': [docs]})
+          assert out.get('ok') is True, out
+          state = ''
+          for _ in range(40):
+              st = call('/api/status')
+              state = str(st.get('state') or '')
+              if state != 'busy':
+                  break
+              time.sleep(1)
+          assert state != 'busy', 'index still busy'
+          res = call('/api/files?q=' + needle)
+          names = [str(x.get('n') or '') for x in (res.get('items') or [])]
+          assert any(needle in n for n in names), names
+          print('macOS frozen search smoke OK:', names[:3])
+          PY
           kill $pid 2>/dev/null || true
 
       - name: ad-hoc 签名 + dmg
