@@ -35,6 +35,7 @@ JSON 字段：
 import base64
 import binascii
 import json
+import sys
 import time
 import zlib
 
@@ -318,6 +319,27 @@ def hwid():
     """
     import hashlib
     parts = []
+    if sys.platform == 'darwin':
+        # macOS 没有注册表和 C: 卷序列号。IOPlatformUUID + 硬件序列号同样
+        # 是「同一台机器稳定、换机就变」，ioreg 是系统自带工具，不需要额外依赖。
+        try:
+            import re
+            import subprocess
+            out = subprocess.check_output(
+                ['/usr/sbin/ioreg', '-rd1', '-c', 'IOPlatformExpertDevice'],
+                text=True, timeout=5)
+            m = re.search(r'"IOPlatformUUID"\s*=\s*"([^"]+)"', out)
+            if m:
+                parts.append(m.group(1))
+            m = re.search(r'"IOPlatformSerialNumber"\s*=\s*"([^"]+)"', out)
+            if m:
+                parts.append(m.group(1))
+            if not parts:
+                parts.append(subprocess.check_output(
+                    ['/usr/sbin/sysctl', '-n', 'kern.uuid'],
+                    text=True, timeout=5).strip())
+        except Exception:
+            pass
     try:
         import winreg
         k = winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE,
