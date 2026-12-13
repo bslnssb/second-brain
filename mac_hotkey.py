@@ -251,10 +251,14 @@ class MacHotkey:
         if now - self._last_fire.get(which, 0.0) < FIRE_COOLDOWN:
             return
         self._last_fire[which] = now
+        cb = self.on_summon if which == 'summon' else self.on_detail
         try:
-            if which == 'summon':
-                self.on_summon()
-            else:
-                self.on_detail()
-        except Exception as e:
-            self.log('hotkey 回调失败：%r' % (e,))
+            # 轮询线程不是主线程；窗口 show/activate 必须回主线程，
+            # 否则 macOS 会卡住或直接忽略。
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(cb)
+        except Exception:
+            try:
+                cb()
+            except Exception as e:
+                self.log('hotkey 回调失败：%r' % (e,))
