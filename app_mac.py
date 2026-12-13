@@ -29,6 +29,15 @@ BASE_PORT = 8765
 PORT_TRIES = 12
 IDLE_SLEEP = 3600
 
+# macOS 打包后 OpenSSL 没有系统证书链：必须在 import brain / 发任何 HTTPS
+# 请求之前把 certifi / /etc/ssl/cert.pem 指给 SSL。否则翻译、网搜、更新
+# 全部 CERTIFICATE_VERIFY_FAILED，表现就是「所有引擎都无结果」。
+try:
+    from plat import certs as _certs
+    _CA_BUNDLE = _certs.install()
+except Exception:
+    _CA_BUNDLE = ''
+
 
 def _log(msg: str) -> None:
     line = '[memex-mac] %s' % msg
@@ -394,6 +403,8 @@ def _open_window(url: str) -> None:
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
+    if not argv or '--pdf-worker' not in argv:
+        _log('ca bundle: %s' % (_CA_BUNDLE or '(system default)'))
     # 打包后 pdf_ipc 会用同一个 .app 二进制拉 PDF 子进程：
     #   Memex --pdf-worker 127.0.0.1:<port> <token>
     # 必须在 argparse 之前截住，否则会被当成未知参数直接退出。

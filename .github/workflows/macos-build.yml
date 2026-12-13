@@ -26,7 +26,7 @@ jobs:
     name: build ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
     env:
-      MAC_VERSION: '0.9.90'
+      MAC_VERSION: '0.9.91'
     strategy:
       fail-fast: false
       matrix:
@@ -170,7 +170,7 @@ jobs:
 
           ping = load('ping')
           assert ping['app'] == 'second-brain'
-          assert ping.get('ver') == 'v0.9.90', ping.get('ver')
+          assert ping.get('ver') == 'v0.9.91', ping.get('ver')
           assert ping.get('platform') == 'darwin', ping.get('platform')
           assert 'state' in load('status')
           assert load('stats').get('ok') is True
@@ -233,7 +233,7 @@ jobs:
 
           ping = load('ping')
           assert ping['app'] == 'second-brain'
-          assert ping.get('ver') == 'v0.9.90', ping.get('ver')
+          assert ping.get('ver') == 'v0.9.91', ping.get('ver')
           assert ping.get('platform') == 'darwin', ping.get('platform')
           assert 'state' in load('status')
           assert load('stats').get('ok') is True

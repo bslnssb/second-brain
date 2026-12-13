@@ -19,7 +19,7 @@ hiddenimports = []
 
 # 与 Windows 共用的核心包；pywebview 在 mac 走 Cocoa/WKWebView，
 # 不需要 pythonnet / clr_loader。
-for pkg in ('rapidocr', 'omegaconf', 'pypdfium2', 'webview', 'onnxruntime'):
+for pkg in ('rapidocr', 'omegaconf', 'pypdfium2', 'webview', 'onnxruntime', 'certifi'):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
@@ -30,7 +30,14 @@ for pkg in ('rapidocr', 'omegaconf', 'pypdfium2', 'webview', 'onnxruntime'):
 hiddenimports += [
     'webview.platforms.cocoa',
     'objc', 'Foundation', 'AppKit', 'WebKit', 'Quartz', 'Security',
-    'ApplicationServices', 'UniformTypeIdentifiers', 'Cocoa',
+    'ApplicationServices', 'CoreServices',
+    'ApplicationServices.ApplicationServices',
+    'ApplicationServices.HIServices',
+    'ApplicationServices.HIServices.AXAttributeConstants',
+    'ApplicationServices.HIServices.AXUIElement',
+    'ApplicationServices.HIServices.AXValue',
+    'ApplicationServices.HIServices.functions',
+    'UniformTypeIdentifiers', 'Cocoa',
 ]
 
 # 根目录单文件模块（延迟 import，PyInstaller 收不到）
@@ -43,6 +50,7 @@ hiddenimports += [
     'apprank', 'data_sources', 'audio_probe', 'app_entries', 'sys_apps',
     'doc_render', 'quick_switch', 'boot_guard', 'capacity_watchdog',
     'defaults', 'hygiene', 'tuning', 'winpath', 'plat', 'plat.paths', 'plat.shell',
+    'plat.certs',
     'mac_hotkey',
     'selftest',
     # 这些是 brain 在函数里延迟 import 的，静态分析收不到
@@ -132,8 +140,8 @@ app = BUNDLE(
     info_plist={
         'CFBundleName': 'Memex',
         'CFBundleDisplayName': 'Memex',
-        'CFBundleShortVersionString': '0.9.90',
-        'CFBundleVersion': '0.9.90',
+        'CFBundleShortVersionString': '0.9.91',
+        'CFBundleVersion': '0.9.91',
         'LSMinimumSystemVersion': '12.0',
         'NSHighResolutionCapable': True,
         'NSRequiresAquaSystemAppearance': False,

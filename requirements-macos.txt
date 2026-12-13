@@ -16,3 +16,9 @@ pyclipper==1.4.0
 omegaconf==2.4.0
 pillow==13.0.0
 pyinstaller==6.22.3
+# macOS 打包后 OpenSSL 没有系统证书链，必须自带 CA 包；
+# 否则翻译/网搜的所有 HTTPS 请求都会 CERTIFICATE_VERIFY_FAILED。
+certifi>=2024.8.30
+# AXIsProcessTrusted / 辅助功能授权提示在 ApplicationServices 框架里。
+# pywebview 只装 Cocoa，不会带这个；缺了双击 Ctrl/Alt 永远拿不到全局按键。
+pyobjc-framework-ApplicationServices>=10.3

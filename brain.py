@@ -114,6 +114,13 @@ import subprocess
 
 import sys
 
+# macOS 源码/打包运行都要在第一次 HTTPS 之前装好 CA；app_mac 已经装过时 setdefault 不覆盖。
+try:
+    from plat import certs as _certs
+    _certs.install()
+except Exception:
+    pass
+
 _B = sys.modules[__name__]   # 传给私有 pro_api 的能力上下文
 
 import threading
@@ -135,7 +142,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.90'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.91'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
