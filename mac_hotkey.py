@@ -2,16 +2,19 @@
 """macOS 全局双击修饰键（P6g）。
 
 Windows 的 hotkey.py 依赖低级键盘钩子和 RegisterHotKey，macOS 没有对应实现。
-这里用 AppKit 的全局事件监视器，只做 Memex 真正需要的手感：
+这里用「系统键态轮询」实现，不需要辅助功能权限：
 
     double_ctrl  双击 Control  → 唤出主窗并聚焦搜索
     double_alt   双击 Option   → 唤出主窗（详细搜索）
 
-不安装辅助功能权限时，macOS 不会把全局按键交给应用，监视器拿不到事件；
-start() 会主动弹一次系统授权提示，设置页也给出状态。
+CGEventSourceKeyState 只读取当前修饰键是否按下，不监听具体按键，
+所以不会被 TCC/辅助功能权限卡住。Ctrl+Space / Alt+Space 这种组合键
+仍需全局事件监视器，那条路径才要求辅助功能授权。
 """
 from __future__ import annotations
 
+import ctypes
+import threading
 import time
 import traceback
 
@@ -19,8 +22,12 @@ CONTROL_CODES = (59, 62)      # 左 / 右 Control
 OPTION_CODES = (58, 61)       # 左 / 右 Option
 SPACE_CODE = 49
 
+COMMAND_CODES = (55, 54)
+SHIFT_CODES = (56, 60)
+
 DOUBLE_GAP = 0.48             # 两次按下之间最长间隔
 FIRE_COOLDOWN = 0.35
+POLL_INTERVAL = 0.025         # 25ms 轮询，双击手感足够，CPU 几乎为零
 
 
 class MacHotkey:
@@ -31,6 +38,9 @@ class MacHotkey:
         self.summon_mode = 'double_ctrl'
         self.detail_mode = 'double_alt'
         self._monitor = None
+        self._poll_thread = None
+        self._poll_stop = threading.Event()
+        self._poll_api = None
         self._state = {}
         self._last_fire = {'summon': 0.0, 'detail': 0.0}
         self._permission_prompted = False
@@ -40,7 +50,13 @@ class MacHotkey:
     def start(self, summon_mode='double_ctrl', detail_mode='double_alt'):
         self.summon_mode = str(summon_mode or 'double_ctrl')
         self.detail_mode = str(detail_mode or 'double_alt')
-        self._request_permission()
+        # 双击 Control / Option 不需要辅助功能权限：直接轮询系统键态。
+        # 只有 Ctrl+Space / Alt+Space 这种「组合键」才必须走全局事件监视器。
+        need_ax = any(m in ('ctrl_space', 'alt_space')
+                      for m in (self.summon_mode, self.detail_mode))
+        self._start_polling()
+        if need_ax:
+            self._request_permission()
         try:
             from AppKit import (
                 NSEvent,
@@ -50,14 +66,71 @@ class MacHotkey:
             mask = int(NSEventMaskFlagsChanged) | int(NSEventMaskKeyDown)
             self._monitor = NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(
                 mask, self._on_event)
-            self.log('hotkey monitor installed: %r trusted=%r' % (self._monitor, self._trusted))
-            return {'ok': self._monitor is not None, 'trusted': self._trusted}
+            self.log('hotkey monitor installed: %r trusted=%r polling=%r' % (
+                self._monitor, self._trusted, self._polling()))
+            return {'ok': True, 'trusted': self._trusted, 'polling': self._polling()}
         except Exception as e:
             self.log('hotkey monitor 安装失败：%r' % (e,))
             self.log(traceback.format_exc())
-            return {'ok': False, 'trusted': self._trusted, 'err': str(e)}
+            return {'ok': self._polling(), 'trusted': self._trusted,
+                    'polling': self._polling(), 'err': str(e)}
+
+    def _polling(self) -> bool:
+        return bool(self._poll_thread is not None and self._poll_thread.is_alive())
+
+    def _start_polling(self):
+        if self._polling():
+            return
+        try:
+            cg = ctypes.CDLL(
+                '/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices')
+            cg.CGEventSourceKeyState.restype = ctypes.c_bool
+            cg.CGEventSourceKeyState.argtypes = [ctypes.c_int, ctypes.c_uint16]
+            self._poll_api = cg
+        except Exception as e:
+            self.log('hotkey polling 初始化失败：%r' % (e,))
+            return
+        self._poll_stop.clear()
+        self._poll_thread = threading.Thread(
+            target=self._poll_loop, name='memex-hotkey-poll', daemon=True)
+        self._poll_thread.start()
+        self.log('hotkey polling started (no Accessibility needed)')
+
+    def _poll_loop(self):
+        codes = CONTROL_CODES + OPTION_CODES + COMMAND_CODES + SHIFT_CODES
+        while not self._poll_stop.is_set():
+            states = {}
+            try:
+                for code in codes:
+                    states[code] = bool(self._poll_api.CGEventSourceKeyState(0, code))
+            except Exception as e:
+                self.log('hotkey polling 读取失败：%r' % (e,))
+                time.sleep(0.5)
+                continue
+            now = time.monotonic()
+            for code in CONTROL_CODES + OPTION_CODES:
+                down = states.get(code, False)
+                if down:
+                    # 带 Shift/Cmd 的组合键不当作「单独双击修饰键」，避免误触。
+                    if code in CONTROL_CODES:
+                        others = any(states.get(c) for c in
+                                     OPTION_CODES + COMMAND_CODES + SHIFT_CODES)
+                    else:
+                        others = any(states.get(c) for c in
+                                     CONTROL_CODES + COMMAND_CODES + SHIFT_CODES)
+                    if others:
+                        continue
+                self._modifier(code, down, now)
+            time.sleep(POLL_INTERVAL)
 
     def stop(self):
+        self._poll_stop.set()
+        if self._poll_thread is not None:
+            try:
+                self._poll_thread.join(timeout=1.0)
+            except Exception:
+                pass
+            self._poll_thread = None
         try:
             if self._monitor is not None:
                 from AppKit import NSEvent
@@ -73,7 +146,8 @@ class MacHotkey:
         if detail is not None:
             self.detail_mode = str(detail or 'double_alt')
         self.log('hotkey modes: summon=%s detail=%s' % (self.summon_mode, self.detail_mode))
-        return {'ok': True, 'trusted': self._trusted, 'monitor': self._monitor is not None}
+        return {'ok': True, 'trusted': self._trusted, 'monitor': self._monitor is not None,
+                'polling': self._polling()}
 
     def status(self):
         # 用户可能刚在系统设置里把 Memex 勾上；每次查询都重新读一次，
@@ -87,6 +161,7 @@ class MacHotkey:
             'ok': True,
             'trusted': bool(self._trusted),
             'monitor': self._monitor is not None,
+            'polling': self._polling(),
             'summon': self.summon_mode,
             'detail': self.detail_mode,
         }

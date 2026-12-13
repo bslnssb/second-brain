@@ -1526,17 +1526,17 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   const [hkMsg, setHkMsg] = useState<{ ok: boolean; text: string } | null>(null)
   /* P6i：macOS 辅助功能状态。启动时 trusted 常是 false，用户去系统设置勾上后
      必须能立刻变绿，否则他会以为双击永远坏了。pywebview 桥直接读原生状态。 */
-  const [hkStatus, setHkStatus] = useState<{ trusted: boolean; monitor: boolean } | null>(null)
+  const [hkStatus, setHkStatus] = useState<{ trusted: boolean; monitor: boolean; polling?: boolean } | null>(null)
   useEffect(() => {
     if (!open || !isMac) return
     let stopped = false
     const read = async () => {
       try {
         const api = (window as unknown as {
-          pywebview?: { api?: { hotkey_status?: () => Promise<{ trusted?: boolean; monitor?: boolean }> } }
+          pywebview?: { api?: { hotkey_status?: () => Promise<{ trusted?: boolean; monitor?: boolean; polling?: boolean }> } }
         }).pywebview?.api
         const st = await api?.hotkey_status?.()
-        if (!stopped && st) setHkStatus({ trusted: !!st.trusted, monitor: !!st.monitor })
+        if (!stopped && st) setHkStatus({ trusted: !!st.trusted, monitor: !!st.monitor, polling: !!st.polling })
       } catch { /* 浏览器预览没有桥 */ }
     }
     void read()
@@ -2565,41 +2565,47 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   <div className="flex items-center gap-2">
                     <span
                       className={`inline-block h-2 w-2 rounded-full ${
-                        hkStatus?.trusted ? 'bg-emerald-500' : 'bg-amber-500'
+                        (hkStatus?.trusted || hkStatus?.polling) ? 'bg-emerald-500' : 'bg-amber-500'
                       }`}
                     />
                     <span className="text-[13px] font-medium text-ink">
-                      {hkStatus?.trusted ? t('hotkey_mac_status_on') : t('hotkey_mac_status_off')}
+                      {(hkStatus?.trusted || hkStatus?.polling)
+                        ? t('hotkey_mac_status_on')
+                        : t('hotkey_mac_status_off')}
                     </span>
                   </div>
-                  <div className="mt-1 text-[13px] leading-5 text-sub">{t('hotkey_mac_perm')}</div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() => {
-                        try {
-                          const api = (window as unknown as { pywebview?: { api?: { open_accessibility?: () => void } } }).pywebview?.api
-                          api?.open_accessibility?.()
-                        } catch { /* 浏览器预览没有桥 */ }
-                      }}
-                      className="rounded-md border border-line bg-bg/60 px-3 py-1.5 text-[12px] text-ink transition-colors hover:border-accent hover:text-accent"
-                    >
-                      {t('hotkey_mac_open_perm')}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={async () => {
-                        try {
-                          const api = (window as unknown as { pywebview?: { api?: { hotkey_status?: () => Promise<{ trusted?: boolean; monitor?: boolean }> } } }).pywebview?.api
-                          const st = await api?.hotkey_status?.()
-                          if (st) setHkStatus({ trusted: !!st.trusted, monitor: !!st.monitor })
-                        } catch { /* 浏览器预览没有桥 */ }
-                      }}
-                      className="rounded-md border border-line bg-bg/60 px-3 py-1.5 text-[12px] text-sub transition-colors hover:border-accent hover:text-accent"
-                    >
-                      {t('hotkey_mac_recheck')}
-                    </button>
+                  <div className="mt-1 text-[13px] leading-5 text-sub">
+                    {hkStatus?.polling ? t('hotkey_mac_polling_note') : t('hotkey_mac_perm')}
                   </div>
+                  {!hkStatus?.polling && (
+                    <div className="mt-2 flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          try {
+                            const api = (window as unknown as { pywebview?: { api?: { open_accessibility?: () => void } } }).pywebview?.api
+                            api?.open_accessibility?.()
+                          } catch { /* 浏览器预览没有桥 */ }
+                        }}
+                        className="rounded-md border border-line bg-bg/60 px-3 py-1.5 text-[12px] text-ink transition-colors hover:border-accent hover:text-accent"
+                      >
+                        {t('hotkey_mac_open_perm')}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          try {
+                            const api = (window as unknown as { pywebview?: { api?: { hotkey_status?: () => Promise<{ trusted?: boolean; monitor?: boolean; polling?: boolean }> } } }).pywebview?.api
+                            const st = await api?.hotkey_status?.()
+                            if (st) setHkStatus({ trusted: !!st.trusted, monitor: !!st.monitor, polling: !!st.polling })
+                          } catch { /* 浏览器预览没有桥 */ }
+                        }}
+                        className="rounded-md border border-line bg-bg/60 px-3 py-1.5 text-[12px] text-sub transition-colors hover:border-accent hover:text-accent"
+                      >
+                        {t('hotkey_mac_recheck')}
+                      </button>
+                    </div>
+                  )}
                 </section>
 
                 {hkMsg && (

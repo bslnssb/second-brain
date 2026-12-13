@@ -29,6 +29,62 @@ BASE_PORT = 8765
 PORT_TRIES = 12
 IDLE_SLEEP = 3600
 
+_MENU_INSTALLED = False
+
+
+def _install_menu() -> None:
+    """给 pywebview 补一个原生主菜单。
+
+    macOS 上没有菜单就没有 Cmd+Q / Cmd+C / Cmd+V 的响应链：
+    用户按 Cmd+Q 没反应，只能右键 Dock 退出。这里只补最小可用集。
+    """
+    global _MENU_INSTALLED
+    if _MENU_INSTALLED:
+        return
+    try:
+        from AppKit import NSApp, NSMenu, NSMenuItem
+
+        main_menu = NSMenu.alloc().init()
+
+        app_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(APP_NAME, None, '')
+        main_menu.addItem_(app_item)
+        app_menu = NSMenu.alloc().init()
+        app_item.setSubmenu_(app_menu)
+        quit_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+            '退出 Memex', 'terminate:', 'q')
+        quit_item.setTarget_(NSApp)
+        app_menu.addItem_(quit_item)
+
+        edit_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('编辑', None, '')
+        main_menu.addItem_(edit_item)
+        edit_menu = NSMenu.alloc().initWithTitle_('编辑')
+        edit_item.setSubmenu_(edit_menu)
+        for title, action, key in (
+            ('撤销', 'undo:', 'z'),
+            ('重做', 'redo:', 'Z'),
+            ('剪切', 'cut:', 'x'),
+            ('复制', 'copy:', 'c'),
+            ('粘贴', 'paste:', 'v'),
+            ('全选', 'selectAll:', 'a'),
+        ):
+            edit_menu.addItem_(
+                NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, key))
+
+        window_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('窗口', None, '')
+        main_menu.addItem_(window_item)
+        window_menu = NSMenu.alloc().initWithTitle_('窗口')
+        window_item.setSubmenu_(window_menu)
+        window_menu.addItem_(
+            NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('关闭窗口', 'performClose:', 'w'))
+        window_menu.addItem_(
+            NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('最小化', 'performMiniaturize:', 'm'))
+
+        NSApp.setMainMenu_(main_menu)
+        _MENU_INSTALLED = True
+        _log('native menu installed')
+    except Exception as e:
+        _log('native menu 安装失败：%r' % (e,))
+
 # macOS 打包后 OpenSSL 没有系统证书链：必须在 import brain / 发任何 HTTPS
 # 请求之前把 certifi / /etc/ssl/cert.pem 指给 SSL。否则翻译、网搜、更新
 # 全部 CERTIFICATE_VERIFY_FAILED，表现就是「所有引擎都无结果」。
@@ -330,7 +386,20 @@ class MacApi:
         return False
 
     def restart_app(self):
-        return {'ok': False, 'err': 'macOS 第一版请在 Dock 退出后重开'}
+        """设置里的「立即重启」在 Mac 上也要真的能用。"""
+        try:
+            import subprocess
+            app_path = '/Applications/Memex.app'
+            if not os.path.exists(app_path):
+                exe = os.path.realpath(sys.executable)
+                idx = exe.find('/Contents/MacOS/')
+                app_path = exe[:idx] if idx > 0 else '/Applications/Memex.app'
+            subprocess.Popen(['open', '-n', app_path])
+            threading.Timer(0.6, lambda: os._exit(0)).start()
+            return {'ok': True}
+        except Exception as e:
+            _log('重启失败：%r' % (e,))
+            return {'ok': False, 'err': str(e)}
 
 
 def _open_window(url: str) -> None:
@@ -362,6 +431,7 @@ def _open_window(url: str) -> None:
 
             def _do():
                 try:
+                    _install_menu()
                     NSApp.setActivationPolicy_(0)  # NSApplicationActivationPolicyRegular
                     NSApp.activateIgnoringOtherApps_(True)
                     for w in NSApp.windows():
