@@ -358,6 +358,10 @@ def _open_window(url: str) -> None:
                     for w in NSApp.windows():
                         try:
                             if w.title() == APP_NAME:
+                                # pywebview 的 WindowHost.canBecomeKeyWindow 读
+                                # 这个 Python 属性；显式置 True，避免某些版本
+                                # 初始化顺序导致窗口永远不能成为 key。
+                                w.focus = True
                                 w.makeKeyAndOrderFront_(None)
                         except Exception:
                             pass
