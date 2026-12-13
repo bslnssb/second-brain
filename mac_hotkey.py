@@ -57,6 +57,13 @@ class MacHotkey:
         self._start_polling()
         if need_ax:
             self._request_permission()
+        if not need_ax:
+            # 双击修饰键只走轮询。不要再装全局 NSEvent monitor：
+            # 一是没授权时它收不到事件，二是授权后它会和轮询同时更新
+            # _modifier 状态机，造成双击偶尔只算一次/完全不触发。
+            self.log('hotkey poll-only mode (double modifier, no Accessibility)')
+            return {'ok': self._polling(), 'trusted': self._trusted,
+                    'polling': self._polling(), 'monitor': False}
         try:
             from AppKit import (
                 NSEvent,
@@ -98,11 +105,26 @@ class MacHotkey:
 
     def _poll_loop(self):
         codes = CONTROL_CODES + OPTION_CODES + COMMAND_CODES + SHIFT_CODES
+        first = True
+        last_state_log = 0.0
         while not self._poll_stop.is_set():
             states = {}
             try:
                 for code in codes:
                     states[code] = bool(self._poll_api.CGEventSourceKeyState(0, code))
+                if first:
+                    self.log('hotkey polling ready: ctrl=%r alt=%r' % (
+                        states.get(59) or states.get(62),
+                        states.get(58) or states.get(61)))
+                    first = False
+                now0 = time.monotonic()
+                downs = [n for n, cs in (
+                    ('ctrl', CONTROL_CODES), ('alt', OPTION_CODES),
+                    ('cmd', COMMAND_CODES), ('shift', SHIFT_CODES))
+                    if any(states.get(c) for c in cs)]
+                if downs and now0 - last_state_log > 1.0:
+                    last_state_log = now0
+                    self.log('modifier state down: %s' % (','.join(downs),))
             except Exception as e:
                 self.log('hotkey polling 读取失败：%r' % (e,))
                 time.sleep(0.5)
@@ -227,12 +249,15 @@ class MacHotkey:
             if st['press'] and st['release'] and (now - st['release']) <= DOUBLE_GAP \
                     and (now - st['press']) <= DOUBLE_GAP * 2:
                 st['press'] = 0.0
+                self.log('double modifier detected: code=%s' % (code,))
                 self._fire_for_modifier(code)
             else:
                 st['press'] = now
+                self.log('modifier down: code=%s' % (code,))
         elif (not down) and st['down']:
             st['down'] = False
             st['release'] = now
+            self.log('modifier up: code=%s' % (code,))
 
     def _fire_for_modifier(self, code):
         if code in CONTROL_CODES:
@@ -249,8 +274,10 @@ class MacHotkey:
     def _fire(self, which):
         now = time.monotonic()
         if now - self._last_fire.get(which, 0.0) < FIRE_COOLDOWN:
+            self.log('hotkey fire suppressed (cooldown): %s' % (which,))
             return
         self._last_fire[which] = now
+        self.log('hotkey fire: %s' % (which,))
         cb = self.on_summon if which == 'summon' else self.on_detail
         try:
             # 轮询线程不是主线程；窗口 show/activate 必须回主线程，

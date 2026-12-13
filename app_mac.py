@@ -231,6 +231,7 @@ class MacApi:
             return {'ok': False, 'err': str(e)}
 
     def _show_main(self, focus_search=False):
+        _log('show main: focus_search=%r' % (focus_search,))
         try:
             self.window.show()
         except Exception:
@@ -239,18 +240,46 @@ class MacApi:
             self.window.restore()
         except Exception:
             pass
+        # pywebview 的 show()/restore() 只保证窗口“可见”，不保证成为 key window。
+        # 双击热键从后台唤出时必须显式 makeKeyAndOrderFront，否则会出现
+        # “菜单栏已经变成 Memex、窗口却还在别的 App 后面”的情况。
         try:
             from AppKit import NSApp
-            NSApp.activateIgnoringOtherApps_(True)
-        except Exception:
-            pass
-        if focus_search:
             try:
-                self.window.evaluate_js(
-                    "var el=document.querySelector('input[data-memex-search]');"
-                    "if(el){el.focus();el.select();}")
-            except Exception as e:
-                _log('聚焦搜索框失败：%r' % (e,))
+                NSApp.unhide_(None)
+            except Exception:
+                pass
+            NSApp.activateIgnoringOtherApps_(True)
+            for w in NSApp.windows():
+                try:
+                    if w.title() == APP_NAME:
+                        w.focus = True
+                        w.makeKeyAndOrderFront_(None)
+                        try:
+                            w.orderFrontRegardless()
+                        except Exception:
+                            pass
+                        break
+                except Exception:
+                    pass
+        except Exception as e:
+            _log('主窗置前失败：%r' % (e,))
+        if focus_search:
+            # evaluate_js 在窗口刚被 makeKey 时可能阻塞主线程；放到下一轮
+            # runloop 再执行，保证“唤出窗口”本身先完成，不被 JS 卡住。
+            def _focus_search():
+                try:
+                    self.window.evaluate_js(
+                        "var el=document.querySelector('input[data-memex-search]');"
+                        "if(el){el.focus();el.select();}")
+                    _log('搜索框已聚焦')
+                except Exception as e:
+                    _log('聚焦搜索框失败：%r' % (e,))
+            try:
+                from PyObjCTools import AppHelper
+                AppHelper.callLater(0.08, _focus_search)
+            except Exception:
+                _focus_search()
 
     def set_summon_mode(self, mode):
         if self.hotkey is None:
