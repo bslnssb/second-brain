@@ -610,6 +610,19 @@ def _breadcrumb():
         return []
 
 
+def _fail_counts():
+    """第 543 项：本次运行里被静默吞掉的异常按位置汇总。
+
+    没有这一项，`except: pass` 就是纯黑洞 —— 用户说「有时候不太对」，
+    报告里只有崩溃栈，看不出「截图预热失败了 37 次」这种事。
+    """
+    try:
+        import breadcrumb
+        return breadcrumb.fail_summary(12)
+    except Exception:
+        return []
+
+
 def build(where, exc_type, exc, tb, include_paths=False):
     try:
         trace = ''.join(traceback.format_exception(exc_type, exc, tb))
@@ -630,6 +643,8 @@ def build(where, exc_type, exc, tb, include_paths=False):
         'sig': _signature(kind, where, clean_trace),
         'count': 1,
         'breadcrumb': _breadcrumb(),
+        # 第 543 项：本次运行里被静默吞掉的异常（位置 + 次数），让「悄悄失败」可见
+        'fail_counts': _fail_counts(),
         # 第 288 项：体检结论（20 条判定）跟着报告一起走，只读快照、不重测
         'check': _env_check_block(),
         'env': {

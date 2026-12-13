@@ -25,6 +25,8 @@ jobs:
   build:
     name: build ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
+    env:
+      MAC_VERSION: '0.9.86'
     strategy:
       fail-fast: false
       matrix:
@@ -83,6 +85,17 @@ jobs:
         run: |
           python -m unittest tests.test_plat_382 -v
           python -m unittest tests.test_ocr_accel -v
+          python - <<'PY'
+          # 首启索引 0 条的回归门禁：macOS 必须能给出至少一个真实扫描根，
+          # 不能又是 Windows 盘符循环返回空。
+          import os
+          import plat.paths
+          roots = plat.paths.scan_roots()
+          assert roots, 'macOS scan_roots() 为空'
+          assert all(os.path.isdir(p) for p in roots), roots
+          assert os.path.abspath(os.path.expanduser('~')) in roots, roots
+          print('macOS scan roots:', roots)
+          PY
 
       - name: 全量单测（report-only，先收集 mac 缺口）
         continue-on-error: true
@@ -139,7 +152,8 @@ jobs:
 
           ping = load('ping')
           assert ping['app'] == 'second-brain'
-          assert ping.get('ver')
+          assert ping.get('ver') == 'v0.9.86', ping.get('ver')
+          assert ping.get('platform') == 'darwin', ping.get('platform')
           assert 'state' in load('status')
           assert load('stats').get('ok') is True
           assert isinstance(load('files').get('items'), list)
@@ -201,7 +215,8 @@ jobs:
 
           ping = load('ping')
           assert ping['app'] == 'second-brain'
-          assert ping.get('ver')
+          assert ping.get('ver') == 'v0.9.86', ping.get('ver')
+          assert ping.get('platform') == 'darwin', ping.get('platform')
           assert 'state' in load('status')
           assert load('stats').get('ok') is True
           assert isinstance(load('files').get('items'), list)
@@ -255,14 +270,14 @@ jobs:
         run: |
           codesign --force --deep --sign - dist/Memex.app
           codesign --verify --deep --strict --verbose=2 dist/Memex.app || true
-          hdiutil create -volname Memex -srcfolder dist/Memex.app -ov -format UDZO "dist/Memex-macOS-${{ matrix.arch }}.dmg"
+          hdiutil create -volname Memex -srcfolder dist/Memex.app -ov -format UDZO "dist/Memex-v${MAC_VERSION}-macOS-${{ matrix.arch }}.dmg"
           ls -lh dist/*.dmg
 
       - name: 上传 dmg
         uses: actions/upload-artifact@v4
         with:
-          name: Memex-macOS-${{ matrix.arch }}
-          path: dist/Memex-macOS-${{ matrix.arch }}.dmg
+          name: Memex-v${{ env.MAC_VERSION }}-macOS-${{ matrix.arch }}
+          path: dist/Memex-v${{ env.MAC_VERSION }}-macOS-${{ matrix.arch }}.dmg
           if-no-files-found: error
           retention-days: 30
 

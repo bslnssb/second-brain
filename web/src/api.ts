@@ -4,6 +4,8 @@ export type Stats = { files: number; docs: number }
 /** 官方地址由后端下发（写在 brain.py 里、跟着 exe 编译），前端只负责显示 */
 export type Ping = {
   ver: string
+  /** darwin / win32 / linux；macOS 版据此隐藏 Windows 专属入口 */
+  platform?: string
   dir?: string
   fallback?: boolean
   repo?: string
@@ -17,7 +19,13 @@ export type Ping = {
 export type ScopeInfo = {
   include_dirs: string[]
   exclude_dirs: string[]
+  /** 第 537 项：正文范围模式。auto=默认全盘（只维护排除清单），list=老的白名单 */
+  body_scope?: 'auto' | 'list'
+  /** auto 时的扫描根个数（盘数），用来显示「全部 8 个盘」 */
+  body_roots?: number
   drives: [string, number][]
+  /** 第 540 项：盘符 -> 卷标（没起名字的盘为空串，界面回退显示盘符） */
+  labels?: Record<string, string>
   top: [string, number][]
   files: number
   docs: number
@@ -54,6 +62,8 @@ export type Settings = {
   /** 主题配色 id（第 191 项）：真值以 localStorage.sb_palette 为准 */
   palette?: string
   lang?: string
+  /** 第 511 项：用户是否在设置里主动选过语言（还原备份时按它决定要不要认 sb_lang） */
+  lang_user?: boolean
   compat?: boolean
   /** 第 462 项 P2：true = 隐藏托盘图标 */
   tray_hidden?: boolean
@@ -107,6 +117,11 @@ export type Settings = {
   sb_time?: boolean
   /** 第 338 项：左栏类型后面那列条数（默认关）；也是老配置缺键时按 false 处理 */
   sb_counts?: boolean
+  /** 第 565 项：左栏「大小」筛选（默认关，设置 → 左栏 打开） */
+  sb_size?: boolean
+  /** 第 565 项返工：这组字怎么排 —— 'range' 只写区间 / 'word' 只写短词 /
+   *  'both' 短词 + 右侧灰色区间（默认）。缺键当 'both' */
+  sb_size_style?: 'range' | 'word' | 'both'
   /** 第 386 项：详情栏默认展开（默认关 = 原来那条窄栏）；缺键同样按 false 处理 */
   dtl_expand?: boolean
   /** 第 387 项：结果列表行高（px），设置里可选 6 / 14 / 22；缺键按 14 */
@@ -408,11 +423,17 @@ export type SaveScopeResult = {
   exclude_dirs?: string[]
   dropped?: string[]
 }
-export const saveConfig = (include_dirs: string[], exclude_dirs: string[]) =>
+export const saveConfig = (include_dirs: string[] | null, exclude_dirs: string[], body_scope?: string) =>
   api<SaveScopeResult>('/api/config', {
     method: 'POST',
     headers: { 'Sec-Fetch-Site': 'same-origin' },
-    body: JSON.stringify({ include_dirs, exclude_dirs }),
+    // 第 537 项：include_dirs 传 null 表示「别动这一项」—— auto 模式下界面只改
+    // 排除清单，不能顺手把用户以前显式加过的目录清空。
+    body: JSON.stringify({
+      ...(include_dirs ? { include_dirs } : {}),
+      exclude_dirs,
+      ...(body_scope ? { body_scope } : {}),
+    }),
   })
 
 /** 打开官方地址：后端有白名单（只认本仓库），桌面端会用系统浏览器打开 */
@@ -433,8 +454,21 @@ export const getTimeline = (days = 14, kind = 'all') => {
   return api<{ days: number; groups: TimelineGroup[] }>(`/api/timeline?${qs.toString()}`)
 }
 export const getSettings = () => api<Settings>('/api/settings')
-export const saveSettings = (patch: Settings) =>
-  api<{ ok: boolean }>('/api/settings', { method: 'POST', body: JSON.stringify(patch) })
+
+/** 第 511 项：保存设置失败要把**后端给的原因**带出来。
+ *  原来走 api()，非 2xx 只抛 `/api/settings 400`，而设置页又把错误 catch 掉 ——
+ *  用户看到的就是「点了没反应」。现在读错误体里的 err，抛出去的 Error.message
+ *  直接就是能给人看的那句话（比如「网址里缺少 {query}」）。 */
+export const saveSettings = async (patch: Settings) => {
+  const r = await fetch('/api/settings', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(patch),
+  })
+  const d = (await r.json().catch(() => ({}))) as { ok?: boolean; err?: string }
+  if (!r.ok || d.ok === false) throw new Error(String(d.err || `/api/settings ${r.status}`))
+  return d as { ok: boolean }
+}
 
 /** 第 477 项：恢复默认设置。后端只重置界面/行为/热键/搜索/代理，
  *  保留 AI 密钥、数据来源 Token、语言和窗口位置。 */
@@ -537,9 +571,19 @@ export type TranslateItem = { engine: string; text: string; extra?: string }
 export type TranslateData = { ok: boolean; src?: string; tgt?: string; text?: string; results: TranslateItem[] }
 export const translateText = (text: string, to: string = 'auto', from: string = 'auto') =>
   api<TranslateData>('/api/translate', { method: 'POST', body: JSON.stringify({ text, to, from }) })
-export const getAutostart = () => api<{ on: boolean }>('/api/autostart')
+export type AutostartState = {
+  on: boolean
+  run_on?: boolean
+  admin_on?: boolean
+  source?: 'run' | 'admin' | ''
+  cmd?: string
+  ok?: boolean
+  pending?: boolean
+  err?: string
+}
+export const getAutostart = () => api<AutostartState>('/api/autostart')
 export const setAutostart = (on: boolean) =>
-  api<{ ok: boolean; on: boolean }>('/api/autostart', { method: 'POST', body: JSON.stringify({ on }) })
+  api<AutostartState>('/api/autostart', { method: 'POST', body: JSON.stringify({ on }) })
 
 /** 打开：桌面版走原生桥（.exe/.lnk 只有它放行），浏览器里退回 HTTP /open */
 export async function openPath(p: string): Promise<boolean> {

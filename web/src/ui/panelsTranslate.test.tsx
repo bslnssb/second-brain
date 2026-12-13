@@ -31,14 +31,14 @@ function engineButton(name: string, state: 'on' | 'off') {
 }
 
 describe('TranslateSection 引擎开关', () => {
-  it('缺省时只开前四个引擎（第 346 项）', () => {
+  it('缺省时只开前四个引擎（第 346 项 / 第 570 项）', () => {
     render(<TranslateSection {...baseProps} engines={[]} onEngines={vi.fn()} />)
-    // 默认开：Google / MyMemory / 腾讯 / 有道
-    for (const key of ['te_google', 'te_mymemory', 'te_tencent', 'te_youdao']) {
+    // 默认开：Google / MyMemory / 有道 / 百度（腾讯那家第 570 项已删除）
+    for (const key of ['te_google', 'te_mymemory', 'te_youdao', 'te_baidu']) {
       expect(engineButton(t(key), 'on')).toBeTruthy()
     }
-    // 默认关：后面这几个（没填密钥的自带密钥引擎 + 两家词典）
-    for (const key of ['te_baidu', 'te_iciba', 'te_deepseek', 'te_deepl', 'te_openai']) {
+    // 默认关：金山 + 五家自带密钥
+    for (const key of ['te_iciba', 'te_google_api', 'te_deepseek', 'te_deepl', 'te_openai', 'te_baidu_api']) {
       expect(engineButton(t(key), 'off')).toBeTruthy()
     }
   })

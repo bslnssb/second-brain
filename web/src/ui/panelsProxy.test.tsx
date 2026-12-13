@@ -80,4 +80,88 @@ describe('ProxySection（网络代理）', () => {
     })
     expect(await screen.findByText(t('proxy_test_bad'))).toBeTruthy()
   })
+
+  /* ── 第 511 项：切模式不再立刻落盘 ───────────────────────────────
+     原来点「自定义」马上写 proxy_mode=custom，而地址还是上一次留下的
+     （本机就是 127.0.0.1:9）—— 那一瞬间整个应用直接断网。 */
+  it('第 511 项：点「自定义」不立刻保存，只给提示', async () => {
+    mockFetch({ ok: true })
+    const onSave = vi.fn()
+    render(<ProxySection mode="system" host="127.0.0.1" port={9} onSave={onSave} />)
+    fireEvent.click(await screen.findByText(t('proxy_custom')))
+    expect(onSave).not.toHaveBeenCalled()
+    expect(screen.getByText(t('proxy_need_save'))).toBeTruthy()
+  })
+
+  it('第 511 项：点「SOCKS」「PAC」同样不立刻保存', async () => {
+    mockFetch({ ok: true })
+    const onSave = vi.fn()
+    render(<ProxySection mode="system" host="127.0.0.1" port={9} onSave={onSave} />)
+    fireEvent.click(await screen.findByText(t('proxy_socks')))
+    expect(onSave).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText(t('proxy_pac')))
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it('第 511 项：填好地址点「保存地址」时，模式与地址一起存', async () => {
+    mockFetch({ ok: true })
+    const onSave = vi.fn()
+    const { container } = render(
+      <ProxySection mode="system" host="127.0.0.1" port={9} onSave={onSave} />,
+    )
+    fireEvent.click(await screen.findByText(t('proxy_custom')))
+    const inputs = container.querySelectorAll('input')
+    fireEvent.change(inputs[0], { target: { value: '127.0.0.1' } })
+    fireEvent.change(inputs[1], { target: { value: '7897' } })
+    fireEvent.click(screen.getByText(t('proxy_apply')))
+    expect(onSave).toHaveBeenCalledWith({
+      proxy_mode: 'custom',
+      proxy_host: '127.0.0.1',
+      proxy_port: 7897,
+    })
+  })
+
+  it('第 511 项：PAC 模式要把模式和脚本地址一起存', async () => {
+    mockFetch({ ok: true })
+    const onSave = vi.fn()
+    render(<ProxySection mode="system" host="127.0.0.1" port={9} onSave={onSave} />)
+    fireEvent.click(await screen.findByText(t('proxy_pac')))
+    fireEvent.change(screen.getByPlaceholderText('http://127.0.0.1:7890/pac'), {
+      target: { value: 'http://127.0.0.1:7890/pac' },
+    })
+    // PAC 模式下有两个「保存地址」按钮（地址那排是禁用的），点下面那个
+    const btns = screen.getAllByText(t('proxy_apply'))
+    fireEvent.click(btns[btns.length - 1])
+    expect(onSave).toHaveBeenCalledWith({
+      proxy_mode: 'pac',
+      proxy_pac_url: 'http://127.0.0.1:7890/pac',
+    })
+  })
+
+  it('第 511 项：地址为空 / 端口非法时不落盘，只提示', async () => {
+    mockFetch({ ok: true })
+    const onSave = vi.fn()
+    const { container } = render(
+      <ProxySection mode="system" host="" port={7890} onSave={onSave} />,
+    )
+    fireEvent.click(await screen.findByText(t('proxy_custom')))
+    fireEvent.click(screen.getByText(t('proxy_apply')))
+    expect(onSave).not.toHaveBeenCalled()
+    const inputs = container.querySelectorAll('input')
+    fireEvent.change(inputs[0], { target: { value: '127.0.0.1' } })
+    fireEvent.change(inputs[1], { target: { value: '0' } })
+    fireEvent.click(screen.getByText(t('proxy_apply')))
+    expect(onSave).not.toHaveBeenCalled()
+  })
+
+  it('第 511 项：不需要地址的模式（跟随系统 / 不使用 / WPAD）仍然立刻生效', async () => {
+    mockFetch({ ok: true })
+    const onSave = vi.fn()
+    render(<ProxySection mode="custom" host="127.0.0.1" port={7897} onSave={onSave} />)
+    fireEvent.click(await screen.findByText(t('proxy_none')))
+    expect(onSave).toHaveBeenCalledWith({ proxy_mode: 'none' })
+    onSave.mockClear()
+    fireEvent.click(screen.getByText(t('proxy_wpad')))
+    expect(onSave).toHaveBeenCalledWith({ proxy_mode: 'wpad' })
+  })
 })

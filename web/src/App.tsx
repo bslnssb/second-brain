@@ -1,9 +1,11 @@
 import { Fragment, useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { baseName, dirName, fmtSize, fmtTime, mergeHits, midName, nextSortCol, setTimeFormat, SORT_KEYS, type Hit, type SortCol, type SortColState, type SortKey } from './lib/hits'
 import { parseQSyn } from './lib/qsyn'
-import { cleanArg, parseCommand, type ParsedCmd } from './lib/commands'
+import { cleanArg, parseEnabledCommand, CMD_CHANGED_EVENT, type ParsedCmd } from './lib/commands'
 import { previewOpenOnStart } from './lib/previewState'
 import { DiagnosticsModal, Preview, SettingsDrawer, SupportModal, WhyNotFoundModal } from './ui/panels'
+import { AdminBanner } from './ui/adminBanner'
+import { SafeModeBanner } from './ui/safeModeBanner'
 import type { SecId } from './ui/panels'
 import { useColResize } from './ui/useColResize'
 import { TitleBar } from './ui/titlebar'
@@ -15,12 +17,13 @@ import { SceneModal } from './ui/SceneModal'
 import { SourceHits } from './ui/SourceHits'
 import { setLang, t } from './lib/i18n'
 import { crumb } from './lib/errhook'
-import { nextKind } from './lib/sidebar'
+import { inSizeBucket, nextKind, nextSize, sizeClause, type SizeBucket, type SizeStyle } from './lib/sidebar'
 import { ContextMenu, ReverseModal, ZipToast, type MenuItem } from './ui/context'
 import { Onboarding } from './ui/onboarding'
 import { dialogJump, exportResults, getCompact, getIndexHealth, getLocaleInfo, getOcrBatch, getPage, getSettings, getWall, openPage, runCmd, savedOp, startIndexUpdate, type IndexHealth, type OcrBatchStatus, type WallState } from './api'
-import { applyPalette, hasOwnVars, paletteBgHex, paletteDark, paletteVarsOf, readPalette } from './lib/palette'
+import { applyPalette, hasOwnVars, PALETTE_IDS, paletteBgHex, paletteDark, paletteScrim, paletteTex, paletteVarsOf, readPalette } from './lib/palette'
 import { Wallpaper } from './ui/appearance'
+import { hasOrn, ThemeOrn, ThemeOrnTail } from './ui/themeOrn'
 import {
   IconApp,
   IconClock,
@@ -44,6 +47,7 @@ import {
   IconVideo,
   IconAudio,
   IconRefresh,
+  IconSize,
 } from './ui/icons'
 
 type Stats = { files: number; docs: number }
@@ -210,12 +214,23 @@ function typeLabel(row: Row) {
     第 337 项：**文件夹分组默认关** —— 用户原话「这一堆我感觉没啥用」，那 6 个顶层目录
     （按顶层目录名分出来的那几组）对日常搜索没什么帮助，改成默认不显示、设置里再开。
     第 338 项：**计数数字默认关** —— 类型后面那列 109763 / 41075…（用户要求做成开关）。 */
-const sbFromSettings = (s: { sb_types?: boolean; sb_folders?: boolean; sb_time?: boolean; sb_counts?: boolean }) => ({
+const sbFromSettings = (s: {
+  sb_types?: boolean; sb_folders?: boolean; sb_time?: boolean; sb_counts?: boolean; sb_size?: boolean
+  sb_size_style?: string
+}) => ({
   types: s.sb_types !== false,
   folders: s.sb_folders === true,
   time: s.sb_time !== false,
   counts: s.sb_counts === true,
+  /* 第 565 项：大小筛选默认**关** —— 多数搜索用不上，要的人到 设置 → 左栏 自己打开。 */
+  size: s.sb_size === true,
+  /* 第 565 项返工：这组字的三种写法在 设置 → 左栏 里点选，缺键/脏值都按 'both'。 */
+  sizeStyle: sizeStyleOf(s.sb_size_style),
 })
+
+/** 设置里存的是字符串，前端只认三种；别的一律回落到默认的「短词 + 区间」。 */
+export const sizeStyleOf = (v: string | undefined): SizeStyle =>
+  v === 'range' || v === 'word' ? v : 'both'
 
 async function api<T>(path: string, init?: RequestInit): Promise<T> {
   const r = await fetch(path, {
@@ -467,6 +482,8 @@ export default function App() {
   const [dark, setDark] = useState(false)
   /** 主题配色（第 191 项）：auto/light/dark + 12 套独立配色，全部免费 */
   const [palette, setPalette] = useState<string>(() => readPalette())
+  /** 第 511 项：settings.json 是否已经读回来（读回来之前不把本机配色报给后端） */
+  const [cfgLoaded, setCfgLoaded] = useState(false)
   /** 全局壁纸（第 191 项）：只记「开没开、多显、多糊」，图片本身由后端读本机文件 */
   const [wall, setWall] = useState<WallState>({
     on: false,
@@ -486,17 +503,20 @@ export default function App() {
   const [folder, setFolder] = useState('')
   const [facets, setFacets] = useState<Facets>({})
   const [days, setDays] = useState(0)
+  /* 第 565 项：左栏「大小」档位。空串 = 不限。 */
+  const [sizeB, setSizeB] = useState<SizeBucket>('')
   /* 第 327 项：左栏三块（类型 / 文件夹 / 时间）能不能显示，做成设置项。
      默认全开；关掉只是「不画出来」，筛选状态本身保留，重新打开还是原来那样。 */
-  const [sb, setSb] = useState({ types: true, folders: false, time: true, counts: false })
+  const [sb, setSb] = useState({ types: true, folders: false, time: true, counts: false, size: false, sizeStyle: 'both' as SizeStyle })
   /* 第 386 项：详情栏默认展开（设置 → 常规）。默认关，老行为不变。 */
   const [dtlExpand, setDtlExpand] = useState(false)
   /** 第 387 项：结果行高（px），设置里可调；默认 10 比原来的 5 松一点 */
   const [rowH, setRowH] = useState(14)
   /** 界面字号（整体缩放 %，设置 → 常规）。100 为原样；嫌详情栏文件名小就往大调 */
   const [uiZoom, setUiZoom] = useState(() => {
-    // 界面字号存本机：后端 settings.json 没有这个键（不值得为它重打 exe），
-    // 所以首屏一开始就按 localStorage 里的值渲染，避免先 100% 再跳一下。
+    // 第 511 项：界面字号现在也落 settings.json（换机 / 还原备份能跟着走）。
+    // 首屏仍先按 localStorage 里的缓存值渲染，避免先 100% 再跳一下；
+    // settings.json 读回来后以它为准（见下面 getSettings 那段）。
     const v = Number(localStorage.getItem('sb_ui_zoom'))
     return v >= 80 && v <= 200 ? v : 100
   })
@@ -514,7 +534,9 @@ export default function App() {
     const q = new URLSearchParams(location.search)
     if (q.get('panel') === 'help') return 'help'
     const sec = q.get('sec')
-    const all: SecId[] = ['general', 'appearance', 'hotkey', 'commands', 'files', 'sidebar', 'mini', 'web', 'network', 'ai', 'translate', 'help', 'about']
+    // 第 511 项：这里原来漏了 'sources'（数据来源），`?panel=settings&sec=sources`
+    // 会静默落回常规页 —— 手册深链和验收脚本都踩过。
+    const all: SecId[] = ['general', 'appearance', 'hotkey', 'commands', 'files', 'sidebar', 'mini', 'web', 'network', 'ai', 'sources', 'translate', 'help', 'about']
     return all.includes(sec as SecId) ? (sec as SecId) : undefined
   })
   /** 任何入口要「看使用帮助」都走这里：开设置 + 直接切到 help 分区 */
@@ -535,7 +557,15 @@ export default function App() {
    *  （截图里那排动作按钮全掉到搜索框下面，就是 !customTitle 的兜底分支）。
    *  Python 在 index.html 里先注入 __SB_TITLEBAR__；WebView2 里再保底为 true，
    *  只有 ping 明确回 false（系统标题栏还在）才关。 */
-  const bootTitle = (() => {
+  const bootMac = (() => {
+    try {
+      return /Mac/i.test(navigator.platform) || /Macintosh/i.test(navigator.userAgent)
+    } catch {
+      return false
+    }
+  })()
+  const [isMac, setIsMac] = useState(bootMac)
+  const bootTitle = bootMac ? false : (() => {
     try {
       const v = (window as any).__SB_TITLEBAR__
       if (typeof v === 'boolean') return v
@@ -793,7 +823,9 @@ export default function App() {
       fetch('/api/ping')
         .then((r) => r.json())
         .then((v) => {
-          if (dead || !v || typeof v.titlebar !== 'boolean') return
+          if (dead || !v) return
+          if (v.platform) setIsMac(v.platform === 'darwin')
+          if (typeof v.titlebar !== 'boolean') return
           setCustomTitle(!!v.titlebar)
         })
         .catch(() => {
@@ -808,6 +840,36 @@ export default function App() {
     }
   }, [])
 
+  // macOS 的 WKWebView 偶尔不把滚轮事件交给 overflow:auto 的 flex 子项
+  // （Windows WebView2 正常）。这里加一层兜底：如果原生滚动没动，就手动滚
+  // 最近的滚动容器；原生已经滚了就不重复。
+  useEffect(() => {
+    if (!isMac) return
+    const findScroller = (start: EventTarget | null): HTMLElement | null => {
+      let n = start instanceof HTMLElement ? start : null
+      while (n && n !== document.body) {
+        const st = getComputedStyle(n)
+        if (/(auto|scroll)/.test(st.overflowY) && n.scrollHeight > n.clientHeight + 1) return n
+        n = n.parentElement
+      }
+      return null
+    }
+    const onWheel = (e: WheelEvent) => {
+      if (e.defaultPrevented || e.ctrlKey || !e.deltaY) return
+      const el = findScroller(e.target)
+      if (!el) return
+      const before = el.scrollTop
+      window.setTimeout(() => {
+        if (Math.abs(el.scrollTop - before) > 0.5) return
+        if ((e.deltaY < 0 && el.scrollTop <= 0) ||
+            (e.deltaY > 0 && el.scrollTop >= el.scrollHeight - el.clientHeight - 1)) return
+        el.scrollTop += e.deltaY
+      }, 40)
+    }
+    window.addEventListener('wheel', onWheel, { passive: true })
+    return () => window.removeEventListener('wheel', onWheel)
+  }, [isMac])
+
   // 第 327 项：左栏那三块显不显示，是设置里存的（默认都显示）。
   // 一次性取回来即可 —— 设置里改完会同时回调 sbFromSettings，不用再拉一遍。
   useEffect(() => {
@@ -817,8 +879,17 @@ export default function App() {
         setDtlExpand(r.dtl_expand === true)
         setRowH(typeof r.row_h === 'number' ? r.row_h : 14)
         setUiZoom((cur) => (typeof r.ui_zoom === 'number' ? r.ui_zoom : cur))
+        /* 第 511 项：主题配色以 settings.json 为准。
+           原来首屏一律读 localStorage，然后下面那个 effect 立刻把它 POST 回后端 ——
+           「导入备份 / 换机」还原出来的主题会被本机旧值顶掉，用户看到「还原了但主题没变」。
+           现在后端值合法、且与本机不同，就采用后端值（localStorage 随之被 applyPalette 更新）。 */
+        const bp = String(r.palette || '')
+        if (bp && PALETTE_IDS.includes(bp) && bp !== readPalette()) {
+          setPalette(bp)
+        }
       })
       .catch(() => {})
+      .finally(() => setCfgLoaded(true))
   }, [])
 
   // 弹窗遮罩的下边界（第 189 项）：窗口最顶上那 8-9px 是 **DWM 画的 caption 带**，
@@ -922,8 +993,15 @@ export default function App() {
   const syn = useMemo(() => parseQSyn(q), [q])
 
   /* 第 493 项：关键字命令。只认完整关键字（或「关键字 + 参数」），
-     不做前缀匹配 —— 输入 s 不会突然冒出 shutdown。 */
-  const cmdNow = useMemo(() => parseCommand(q), [q])
+     不做前缀匹配 —— 输入 s 不会突然冒出 shutdown。
+     第 506 项：设置里停用的关键字不再命中命令，按普通搜索词处理。 */
+  const [cmdRev, setCmdRev] = useState(0)
+  const cmdNow = useMemo(() => parseEnabledCommand(q), [q, cmdRev])
+  useEffect(() => {
+    const bump = () => setCmdRev((x) => x + 1)
+    window.addEventListener(CMD_CHANGED_EVENT, bump)
+    return () => window.removeEventListener(CMD_CHANGED_EVENT, bump)
+  }, [])
 
   const cmdErr = useCallback((err?: string) => {
     const map: Record<string, string> = {
@@ -949,6 +1027,11 @@ export default function App() {
       if (def.confirm) {
         const key = 'cmd_confirm_' + def.confirm
         if (!window.confirm(t(key))) return
+      }
+      /* 第 506 项：cmda / psha 会弹 UAC。先把话说明白，避免用户以为
+         「点了没反应」——系统授权窗可能在另一个桌面层。 */
+      if (def.id === 'cmda' || def.id === 'psha' || def.id === 'hosts') {
+        setToast(t('cmd_uac_wait'))
       }
       try {
         if (def.id === 'opt') {
@@ -1164,13 +1247,29 @@ export default function App() {
       return ''
     }
 
-    const drop = (e: DragEvent) => {
-      e.preventDefault()
-      const p = pathOf(e)
-      if (p) {
-        setReverse(p)
-        return
+    /* 第 527 项：WebView2 里 HTML5 拖进来的文件**没有** File.path（Chromium 早删了
+       这个非标准字段），text/uri-list 在资源管理器拖拽时也常常是空的 —— 于是任何
+       本地文件拖进来都掉进「拿不到完整路径」。真路径只有宿主知道：把 File 对象交给
+       chrome.webview.postMessageWithAdditionalObjects，主进程从 AdditionalObjects
+       里读 CoreWebView2File.Path，再回调 window.__memexDrop。2 秒没等到（旧运行时 /
+       浏览器降级）才退回原生选择框，别让用户白等。 */
+    type DropWin = Window & {
+      __memexDrop?: (paths: string[]) => void
+      chrome?: {
+        webview?: {
+          postMessageWithAdditionalObjects?: (name: string, objs: unknown) => void
+        }
       }
+    }
+    const dwin = window as DropWin
+    let dropTimer: number | null = null
+    const clearDropTimer = () => {
+      if (dropTimer !== null) {
+        window.clearTimeout(dropTimer)
+        dropTimer = null
+      }
+    }
+    const askPicker = () => {
       // 拿不到路径：让主进程弹原生文件选择框，用户选一次就好
       const api = (window as { pywebview?: { api?: { pick_file?: () => Promise<string> } } })
         .pywebview?.api
@@ -1187,9 +1286,43 @@ export default function App() {
         setToast(t('rev_pick'))
       }
     }
+    dwin.__memexDrop = (paths) => {
+      clearDropTimer()
+      const first = (paths || []).find((x) => !!x)
+      if (first) setReverse(first)
+      else askPicker()
+    }
+
+    const drop = (e: DragEvent) => {
+      e.preventDefault()
+      const p = pathOf(e)
+      if (p) {
+        clearDropTimer()
+        setReverse(p)
+        return
+      }
+      const files = e.dataTransfer?.files
+      const bridge = dwin.chrome?.webview
+      if (files?.length && bridge?.postMessageWithAdditionalObjects) {
+        try {
+          clearDropTimer()
+          bridge.postMessageWithAdditionalObjects('FilesDropped', files)
+          dropTimer = window.setTimeout(() => {
+            dropTimer = null
+            askPicker()
+          }, 2000)
+          return
+        } catch {
+          /* 桥接失败就落回选择框 */
+        }
+      }
+      askPicker()
+    }
     window.addEventListener('dragover', over)
     window.addEventListener('drop', drop)
     return () => {
+      clearDropTimer()
+      delete dwin.__memexDrop
       window.removeEventListener('dragover', over)
       window.removeEventListener('drop', drop)
     }
@@ -1214,6 +1347,9 @@ export default function App() {
   // 只报 id 是不够的：用户自定义变量、auto 跟随系统深浅，id 都表达不出来。
   // 截图翻译卡片（snip_card）历史上就吃过这个亏 —— 选了绿主题卡片还是白的。
   useEffect(() => {
+    // 第 511 项：设置还没读回来之前**不要**往上报配色 —— 否则本机 localStorage 里的
+    // 旧主题会先把后端刚还原的那份覆盖掉（见上面采用后端值的那段）。
+    if (!cfgLoaded) return
     const mq = window.matchMedia('(prefers-color-scheme: dark)')
     const push = () => {
       const systemDark = mq.matches
@@ -1229,7 +1365,7 @@ export default function App() {
     push()
     mq.addEventListener('change', push)
     return () => mq.removeEventListener('change', push)
-  }, [palette])
+  }, [palette, cfgLoaded])
 
   // 深色变化同步系统标题栏（第 45 项）。React 主界面从没接过这个桥——旧模板时代
   // 标题栏能跟着变深，换 React 后一直靠后端启动时读 settings.json 兜底；
@@ -1284,7 +1420,7 @@ export default function App() {
     const my = ++seq.current
     /* 第 493 项：整串就是一条关键字命令时不查文件 —— 输入 cmd 不是为了找
        名叫 cmd 的文件；结果区只留一条「按 Enter 执行」的提示。 */
-    if (parseCommand(q)) {
+    if (parseEnabledCommand(q)) {
       setBusy(false)
       setRows([])
       setPicked(0)
@@ -1324,7 +1460,12 @@ export default function App() {
           extConflict = !effExts.length
         }
         const filesQ = extConflict ? '' : effExts.length ? `${noExtQ} ext:${effExts.join(',')}` : q
-        const bodyQ = scope === 'body' ? `${q} content:` : q
+        /* 第 565 项：左栏选了大小档位 → 一并翻译成 `size:` 交给后端。
+           只在前端过滤前 200 条的话，「视频 >1GB」得到的是「前 200 条里的大视频」，
+           不是真正最大的那些 —— 这条和上面 ext: 是同一个理由。 */
+        const sClause = sizeClause(sizeB)
+        const filesQ2 = sClause ? `${filesQ} ${sClause}`.trim() : filesQ
+        const bodyQ = (scope === 'body' ? `${q} content:` : q) + (sClause ? ` ${sClause}` : '')
         /* 第 327 项：左栏点「文件夹」走 /api/dirs —— 目录在 dirs 表，
            以前这条路照样查 files 表，于是数字 41072、点进去一片空白。 */
         const dirMode = kind === 'dir'
@@ -1339,7 +1480,7 @@ export default function App() {
                   )
                 : Promise.resolve({ items: [] as Row[], st: '', busy: false }))
             : api<{ items: Row[]; st: string; busy?: boolean }>(
-                `/api/files?q=${encodeURIComponent(filesQ)}&n=200&s=${sort}` +
+                `/api/files?q=${encodeURIComponent(filesQ2)}&n=200&s=${sort}` +
                   (folder ? `&pf=${encodeURIComponent(folder)}` : '') +
                   (scope === 'name' ? '&sem=0' : ''),
               ),
@@ -1400,7 +1541,7 @@ export default function App() {
       }
     }, 120)
     return () => clearTimeout(timer)
-  }, [q, sort, reload, scope, kind, subType, folder, sortCol])
+  }, [q, cmdRev, sort, reload, scope, kind, subType, folder, sortCol, sizeB])
 
   /* 第 324 项：左栏计数。跟着关键词走（用户改词后 PDF 25 变成 3，点进去才对得上），
      但要防抖 + 只在停手后才发 —— 每敲一个字都跑一次全库 GROUP BY 是浪费。
@@ -1436,9 +1577,11 @@ export default function App() {
         if (!exts.includes(e)) return false
       }
       if (days > 0 && (!r.m || r.m < cutoff)) return false
+      // 第 565 项：大小档位（后端已按 size: 筛过，这里是兜底：目录 / 正文命中没有大小）。
+      if (!inSizeBucket(r.s, sizeB)) return false
       return true
     })
-  }, [rows, kind, days, subType, folder])
+  }, [rows, kind, days, subType, folder, sizeB])
 
   /* 第 388 项：列表里每行都要知道「从这行往后还剩几条正文命中」，原来在 map 里对每行
      先切一段数组再过滤（200 行 ≈ 两万次切片 + 过滤），每次重渲染都跑一遍。
@@ -1604,6 +1747,26 @@ export default function App() {
           return
         }
       }
+      // 第 521 项：主窗一打开焦点就在搜索框，typing 守卫把 ↑/↓ 全吃了 ——
+      // 打完字按 ↓ 毫无反应，必须先拿鼠标点一下列表才生效。这里给搜索框开个
+      // 例外（和 Ctrl+Enter / Ctrl+G 一个待遇）：焦点不离开输入框，选中的同时
+      // 还能接着打字。
+      if (
+        typing &&
+        (e.key === 'ArrowDown' || e.key === 'ArrowUp') &&
+        !e.ctrlKey && !e.altKey && !e.metaKey && !e.isComposing &&
+        (e.target as HTMLElement) === qEl.current &&
+        // atOpen 是输入 @ 弹出的类型/文件夹面板：那个面板自己吃 ↑/↓，
+        // 这里必须让开，否则一边选补全项一边把结果列表也带着滚。
+        !atOpen && !menu && !panel && !reverse && shown.length
+      ) {
+        e.preventDefault()
+        const step = e.key === 'ArrowDown' ? 1 : -1
+        const next = Math.min(shown.length - 1, Math.max(0, curIdx + step))
+        setPicked(next)
+        setPickP(shown[next]?.p || '')
+        return
+      }
       if (typing) return
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'x') {
         // 第 468 项 P3：Ctrl+X 真正剪切文件（不是复制路径文本），
@@ -1646,7 +1809,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [shown, picked, pickP, cycleSort, panel, menu, reverse, pastedImg, previewImgOpen])
+  }, [shown, picked, pickP, cycleSort, panel, menu, reverse, pastedImg, previewImgOpen, atOpen])
 
   const menuItems = (row: Row | { p: string; b?: string; snip?: string }): MenuItem[] => {
     const p = row.p
@@ -1825,6 +1988,16 @@ export default function App() {
 
   const n = (v: number) => v.toLocaleString()
 
+  // 第 329 项：配色自带底纹（角上一团光斑 + 细颗粒），铺在根容器最底下。
+  // 壁纸开着时让位给壁纸 —— 两层图叠一起没有意义，而且壁纸是用户明确选的那张。
+  // 第 568 项：四套「有图案」的主题不再铺满图，改成纯色底 + 侧栏脚上一块小景
+  // （`ui/themeOrn.tsx`）。位置得挑「结果到不了」的地方：主窗一进来就铺 200 条
+  // 最近结果，原来那个「空状态才画」的条件等于永远不画（用户实测：图全都不显示）。
+  // 也不能为它单开一条 —— 窗口是按内容长高的，多一条就是从列表里抢一条。
+  const tex = paletteTex(palette)
+  const texScrim = paletteScrim(palette)
+  const orn = hasOrn(palette) ? palette : ''
+
   // 第 362 项：壁纸按界面生效范围铺 —— 设置抽屉里不想见就关掉，不影响详情搜索。
   const inDrawer = panel === 'settings' || panel === 'about'
   const showWall = wall.on && (inDrawer ? wall.scope_settings : wall.scope_main)
@@ -1844,8 +2017,32 @@ export default function App() {
       <div
         key={langTick}
         className={`relative z-10 flex h-full flex-col bg-bg text-ink${showWall ? ' wall-on' : ''}`}
-        style={showWall ? { background: 'transparent' } : undefined}
+        style={
+          showWall
+            ? { background: 'transparent' }
+            : tex
+              ? {
+                  backgroundImage:
+                    texScrim > 0
+                      ? `linear-gradient(rgb(var(--sb-bg) / ${texScrim}), rgb(var(--sb-bg) / ${texScrim})), url("${tex}")`
+                      : `url("${tex}")`,
+                  backgroundSize: 'cover',
+                  backgroundPosition: 'center',
+                  backgroundRepeat: 'no-repeat',
+                }
+              // 有矢量小景的主题：底色就是底色，只在顶部薄薄一层 accent 光，
+              // 让窗口上沿有一点空气感（0.05 的浓度，截图里几乎看不出是色块）
+              : orn
+                ? {
+                    backgroundImage:
+                      'linear-gradient(180deg, rgb(var(--sb-accent) / 0.05), rgb(var(--sb-accent) / 0) 240px)',
+                  }
+                : undefined
+        }
       >
+      {/* 第 568 项：小景的位置挪进了详情栏底部（见下面 `pv && !activeRow` 那个 aside）。
+          原来贴在这里的 absolute 版本只在「列表空着」时画，而主窗一进来就是 200 条
+          最近结果 —— 一次都不会露头，等于没做。 */}
       {/* 自绘标题栏（第 180 项）：只有 /api/ping.titlebar 为真才画 —— 那时 Python
           已经把系统标题栏摘掉了，画不出来就是没有标题栏的死窗口 */}
       {customTitle && (
@@ -2128,7 +2325,7 @@ export default function App() {
           <IconHelp size={15} />
         </button>
         {/* 快搜：有自绘标题栏时它已经在标题栏里，这里不重复（第 180 项） */}
-        {!customTitle && (
+        {!customTitle && !isMac && (
           <button
             data-act="snip"
             onClick={triggerSnipPure}
@@ -2139,7 +2336,7 @@ export default function App() {
             <IconSnip size={15} />
           </button>
         )}
-        {!customTitle && (
+        {!customTitle && !isMac && (
           <button
             data-act="clipboard"
             onClick={() => setClipOpen(true)}
@@ -2161,7 +2358,7 @@ export default function App() {
             <IconTranslate size={15} />
           </button>
         )}
-        {!customTitle && (
+        {!customTitle && !isMac && (
           <button
             data-act="mini"
             onClick={openMini}
@@ -2209,6 +2406,12 @@ export default function App() {
         </button>
         </div>
       </header>
+
+      {/* 第 532 项：普通权限时的「满血提示」—— 一次性、可延后、可永久闭嘴 */}
+      <AdminBanner />
+
+      {/* 第 571 项：连续启动失败后的安全模式说明（只在安全模式那一次出现） */}
+      <SafeModeBanner />
 
       {/* 语法提示：只在写了语法时出现，避免平时占地方 */}
       {(syn.ext || syn.days || syn.size[0] != null || syn.size[1] != null || syn.excl.length > 0 || syn.folder) && (
@@ -2357,7 +2560,64 @@ export default function App() {
             })}
           </>
         )}
+        {/* 第 565 项：大小筛选（默认关，设置 → 左栏 打开）。四档够用：
+            找大视频/压缩包清理磁盘是它的主场；再细分只是多读两行字。
+            这组字怎么排是用户在 设置 → 左栏 里点选的（三种形态 + 关闭）：
+            'range' 只写区间，最准但比「压缩包」长一截；'word' 只写小/中/大/超大，
+            齐整但没人知道分界；'both' 短词在左、灰色区间靠右对齐 —— 默认这版，
+            既不参差也不含糊。 */}
+        {sb.size && (
+          <>
+            <div className="mx-1.5 mt-2.5 border-t border-line pb-1.5 pt-2.5 text-[12px] text-sub">{t('size')}</div>
+            {([
+              ['', t('size_all'), ''],
+              ['lt1m', t('size_sz_s'), t('size_lt1m')],
+              ['m1_100', t('size_sz_m'), t('size_1m_100m')],
+              ['g100_1', t('size_sz_l'), t('size_100m_1g')],
+              ['gt1g', t('size_sz_xl'), t('size_gt1g')],
+            ] as const).map(([k, label, range]) => {
+              const active = sizeB === k
+              const form = sb.sizeStyle
+              const only = form === 'range' ? range || label : label
+              return (
+                <button
+                  key={k || 'all'}
+                  title={range ? `${label} ${range}` : undefined}
+                  onClick={() => setSizeB(nextSize(sizeB, k))}
+                  className={`mb-1 flex w-full items-center gap-2.5 rounded-md px-2 py-1.5 text-left text-[13.5px] ${
+                    active ? 'bg-card text-ink' : 'text-sub hover:text-ink'
+                  }`}
+                >
+                  <span className={active ? 'text-accent' : ''}>
+                    <IconSize size={16} />
+                  </span>
+                  {form === 'both' && range ? (
+                    <>
+                      <span className="min-w-0 flex-1 truncate">{label}</span>
+                      <span className={`shrink-0 text-right text-[11px] tabular-nums ${active ? 'text-sub' : 'opacity-60'}`}>
+                        {range}
+                      </span>
+                    </>
+                  ) : (
+                    <span className="min-w-0 flex-1 truncate">{only}</span>
+                  )}
+                </button>
+              )
+            })}
+          </>
+        )}
         </div>
+        {/* 第 569 项：侧栏脚的一幅小画。位置在「类型/时间」滚动区之外、设置之上 ——
+            这块本来就是栏脚的空白，画钉在这儿不抢列表一行。窗口矮（<680px）时整幅隐掉，
+            小屏优先保功能。 */}
+        {orn && !showWall && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none mb-0.5 hidden h-[56px] w-full shrink-0 [@media(min-height:680px)]:block"
+          >
+            <ThemeOrnTail id={orn} />
+          </div>
+        )}
         {/* 第 376 项：底部这一颗不参与滚动，钉在侧栏底部 —— 任何窗口高度下都点得到「设置」。
             2026-11-21 用户反馈：「使用帮助」「关于」都并进设置抽屉了（设置里左侧导航
             有独立的 help / about 两页），侧栏再各放一颗等于同一个东西开两个门，
@@ -2678,6 +2938,18 @@ export default function App() {
           </div>
           <div className="text-[11px] leading-5">{t('preview_hint')}</div>
           <div className="mt-2 text-[11px] leading-5">{t('preview_hint2')}</div>
+          {/* 第 568/569 项：还没选文件时的详情栏 —— 上面两行灰提示靠顶，底下整片是空的，
+              图就种在栏底。mt-auto + flex-1 吃掉的只是这段本来就空着的位置，不多占一像素。 */}
+          {orn && !showWall && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none mt-auto flex min-h-0 flex-1 items-end justify-center pt-4"
+            >
+              <div className="h-full max-h-[300px] w-full">
+                <ThemeOrn id={orn} align="center" />
+              </div>
+            </div>
+          )}
         </aside>
       )}
       {pv && activeRow && (
@@ -2685,6 +2957,7 @@ export default function App() {
           row={activeRow!}
           q={syn.q || q}
           defaultExpand={dtlExpand}
+          orn={showWall ? '' : orn}
           onClose={() => setPv(false)}
           onOpen={() => openRow(activeRow!.p)}
           onReveal={async () => {
@@ -2723,6 +2996,7 @@ export default function App() {
           setPanel(null)
           setSettingsSec(undefined)
         }}
+        isMac={isMac}
         onOpenWhy={() => setWhyOpen(true)}
         onReplayTour={() => setTourReplay(Date.now())}
         palette={palette}
@@ -2750,6 +3024,8 @@ export default function App() {
             folders: p.sb_folders !== undefined ? p.sb_folders : cur.folders,
             time: p.sb_time !== undefined ? p.sb_time : cur.time,
             counts: p.sb_counts !== undefined ? p.sb_counts : cur.counts,
+            size: p.sb_size !== undefined ? p.sb_size : cur.size,
+            sizeStyle: p.sb_size_style !== undefined ? sizeStyleOf(p.sb_size_style) : cur.sizeStyle,
           }))
         }}
       />

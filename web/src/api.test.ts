@@ -71,6 +71,23 @@ describe('api.ts', () => {
     expect(init.method).toBe('POST')
   })
 
+  it('第 511 项：saveSettings 失败要抛出后端给的原因（不能只给状态码）', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () =>
+      reply({ ok: false, k: 'e_bad_web_search', err: '有搜索引擎没保存：「X」的网址里缺少 {query}' }, false, 400),
+    ))
+    await expect(saveSettings({ web_search: [] })).rejects.toThrow('缺少 {query}')
+  })
+
+  it('第 511 项：saveSettings 200 但 ok=false 也要抛', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => reply({ ok: false, err: '写盘失败' }, true, 200)))
+    await expect(saveSettings({ row_h: 14 })).rejects.toThrow('写盘失败')
+  })
+
+  it('第 511 项：saveSettings 成功照常返回', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => reply({ ok: true })))
+    await expect(saveSettings({ ui_zoom: 120 })).resolves.toEqual({ ok: true })
+  })
+
   it('openUrl 只在后端明确 ok 时返回 true', async () => {
     const fn = vi.fn(async () => reply({ ok: false }))
     vi.stubGlobal('fetch', fn)

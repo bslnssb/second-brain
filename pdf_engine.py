@@ -13,8 +13,20 @@ get_pixmap / search_for / get_text），调用方 `import pdf_engine as pymupdf`
 坐标口径：PyMuPDF 的 Rect 是左上原点 y 向下，PDFium 的 charbox 是左下原点，这里统一换算。
 """
 import io
+import os
 
-import pypdfium2 as pdfium
+_PDFIUM = None
+
+
+def _pdfium():
+    """第 525 项：pypdfium2 改成延迟导入 —— 主进程只要 import 了它，pdfium.dll 就进了
+    自己的地址空间，隔离就只剩一半。现在只有进程内兜底路径会真正加载它。"""
+    global _PDFIUM
+    if _PDFIUM is None:
+        import pypdfium2 as pdfium
+        _PDFIUM = pdfium
+    return _PDFIUM
+
 
 __all__ = ['open', 'Matrix', 'Rect', 'Pixmap', 'Page', 'Doc']
 
@@ -207,7 +219,7 @@ class Doc:
         if not self.needs_pass:
             return True
         try:
-            self._d = pdfium.PdfDocument(self.path, password=str(password or ''))
+            self._d = _pdfium().PdfDocument(self.path, password=str(password or ''))
             self.needs_pass = False
             self._password = password
             return True
@@ -281,7 +293,38 @@ def _is_encrypted(path):
         return False
 
 
+def _want_ipc():
+    """第 525 项：默认把 PDFium 放到子进程里跑。
+
+    `MEMEX_PDF_INPROC=1` 强制进程内（子进程自己、以及排查白屏/卡死时用）；
+    `MEMEX_PDF_IPC=0` 同效。子进程起不来时 pdf_ipc 会记 broken，这边自动退回进程内，
+    不会因为 IPC 挂了就整块 PDF 功能不可用。"""
+    if os.environ.get('MEMEX_PDF_INPROC') == '1':
+        return False
+    if os.environ.get('MEMEX_PDF_IPC') == '0':
+        return False
+    return True
+
+
 def open(path, password=None):
+    """打开 PDF。默认走子进程（崩了不带走主程序），失败/被禁用时退回进程内。"""
+    if _want_ipc():
+        try:
+            import pdf_ipc
+            if pdf_ipc._LOG_SINK is None:
+                try:
+                    import app_window
+                    pdf_ipc.set_logger(app_window._log)
+                except Exception:
+                    pass
+            if not pdf_ipc.disabled():
+                return pdf_ipc.open(path, password=password)
+        except Exception:
+            pass                    # 起不来就这一次用进程内，别把 PDF 功能一起废掉
+    return _open_local(path, password=password)
+
+
+def _open_local(path, password=None):
     """对齐 pymupdf.open 的语义：
 
     - 正常文件 → Doc；
@@ -289,8 +332,9 @@ def open(path, password=None):
     - 真损坏/读不了 → 抛异常（调用方的 except 分支照旧走「损坏」）。
     """
     try:
-        d = (pdfium.PdfDocument(str(path), password=password)
-             if password is not None else pdfium.PdfDocument(str(path)))
+        p = _pdfium()
+        d = (p.PdfDocument(str(path), password=password)
+             if password is not None else p.PdfDocument(str(path)))
         return Doc(d, path, needs_pass=False, password=password)
     except Exception as e:
         if _is_encrypted(path):

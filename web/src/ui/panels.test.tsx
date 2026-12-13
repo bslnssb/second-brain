@@ -514,9 +514,10 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
   }
 
   /** 设置抽屉打开时拉 settings/autostart/stats/config 四个接口；config 给出可渲染的 scope */
-  function mockSettingsFetch(diag?: unknown) {
+  function mockSettingsFetch(diag?: unknown, autostart?: unknown) {
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const u = String(input)
+      if (u.includes('/api/autostart')) return reply(autostart ?? {})
       if (u.includes('/api/config')) {
         return reply({
           exists: true, include_dirs: [], exclude_dirs: [], docs: 0,
@@ -553,6 +554,47 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     // 默认页是常规设置：界面语言行在；文件搜索页的「索引范围」卡片不在
     expect(screen.getByText(t('lang_label'))).toBeTruthy()
     expect(screen.queryByText(t('scope_title'))).toBeNull()
+  })
+
+  it('常规「开机启动」识别管理员计划任务，并显示真实来源（第 573 项）', async () => {
+    mockSettingsFetch(undefined, { on: true, run_on: false, admin_on: true, source: 'admin' })
+    render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('lang_label'))
+    expect(await screen.findByText(t('adm_boot_on'))).toBeTruthy()
+    const toggle = screen.getByRole('switch', { name: t('boot_start') })
+    expect(toggle.getAttribute('aria-checked')).toBe('true')
+  })
+
+  it('设置备份不再误挂「范围书签」标题，书签收进文件搜索高级（第 509 项）', async () => {
+    mockSettingsFetch()
+    render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('lang_label'))
+    // 设置备份必须用自己的标题，不能再显示成「范围书签」
+    expect(screen.getByText(t('bk_title'))).toBeTruthy()
+    // 常规页不再出现范围书签
+    expect(screen.queryByText(t('bm_title'))).toBeNull()
+
+    // 文件搜索页默认也看不到；展开「高级」后才出现
+    fireEvent.click(screen.getByText(t('nav_files')))
+    await screen.findByText(t('scope_title'))
+    expect(screen.queryByText(t('bm_title'))).toBeNull()
+    fireEvent.click(screen.getByText(t('ex_adv')))
+    expect(await screen.findByText(t('bm_title'))).toBeTruthy()
+  })
+
+  it('使用帮助有内置完整手册入口，点开用本地 iframe，不跳豆包域名（第 510 项）', async () => {
+    mockSettingsFetch()
+    const { container } = render(<SettingsDrawer {...drawerProps} startSec="help" />)
+    expect(await screen.findByText(t('help_manual'))).toBeTruthy()
+    expect(screen.getByText(t('help_manual_tip'))).toBeTruthy()
+    const open = container.querySelector('[data-manual-open]') as HTMLButtonElement
+    expect(open).toBeTruthy()
+    fireEvent.click(open)
+    const modal = document.querySelector('[data-manual-modal]') as HTMLElement
+    expect(modal).toBeTruthy()
+    const frame = modal.querySelector('iframe') as HTMLIFrameElement
+    expect(frame.getAttribute('src')).toContain('manual.html')
+    expect(frame.getAttribute('src')).not.toContain('doubao.link')
   })
 
   it('匿名使用统计开关可切换并预览（第 494 项）', async () => {
@@ -600,7 +642,9 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     await screen.findByText(t('nav_general'))
     fireEvent.click(screen.getByText(t('nav_files')))
     expect(await screen.findByText(t('ai_sem_title'))).toBeTruthy()
-    expect(screen.getByText(t('section_search'))).toBeTruthy()
+    /* 第 544 项：语义检索收进文件搜索页的「搜索」层，原来那个 section_search
+       小标题已随分层撤掉，改认页内分段栏上的「搜索」这一格。 */
+    expect(screen.getByText(t('filesub_search'))).toBeTruthy()
     expect(container.querySelector('[data-semantic]')).not.toBeNull()
 
     fireEvent.click(screen.getByText(t('nav_ai')))
@@ -626,6 +670,10 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     await screen.findByText(t('nav_general'))
     fireEvent.click(screen.getByText(t('nav_commands')))
     expect(await screen.findByText(t('cmd_intro'))).toBeTruthy()
+    // 第 506 项：Listary 式三列表头
+    expect(screen.getByText(t('cmd_col_keyword'))).toBeTruthy()
+    expect(screen.getByText(t('cmd_col_command'))).toBeTruthy()
+    expect(screen.getByText(t('cmd_col_enabled'))).toBeTruthy()
     const rows = container.querySelectorAll('[data-cmd-row]')
     expect(rows.length).toBe(COMMANDS.length)
     for (const c of COMMANDS) {
@@ -633,6 +681,44 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     }
     expect(screen.getByText(t('cmd_desc_shutdown'))).toBeTruthy()
     expect(screen.getAllByText(t('cmd_badge_confirm')).length).toBeGreaterThan(0)
+  })
+
+  it('命令页勾选框能停用再启用（第 506 项）', async () => {
+    localStorage.removeItem('sb_cmd_disabled')
+    mockSettingsFetch()
+    const { container } = render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('nav_general'))
+    fireEvent.click(screen.getByText(t('nav_commands')))
+    await screen.findByText(t('cmd_intro'))
+    const box = () => container.querySelector('[data-cmd-toggle="cmda"]') as HTMLElement
+    expect(box().getAttribute('aria-checked')).toBe('true')
+    fireEvent.click(box())
+    expect(box().getAttribute('aria-checked')).toBe('false')
+    fireEvent.click(box())
+    expect(box().getAttribute('aria-checked')).toBe('true')
+    localStorage.removeItem('sb_cmd_disabled')
+  })
+
+  it('第 511 项：保存设置失败要显示后端给的原因（原来静默吞掉，点了没反应）', async () => {
+    mockSettingsFetch()
+    const inner = globalThis.fetch as unknown as (i: RequestInfo | URL, init?: RequestInit) => Promise<Response>
+    const errText = '有搜索引擎没保存：「X」的网址里缺少 {query}'
+    vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input).includes('/api/settings') && init?.method === 'POST') {
+        return { ok: false, status: 400, json: async () => ({ ok: false, k: 'e_bad_web_search', err: errText }) } as unknown as Response
+      }
+      return inner(input, init)
+    }))
+    const { container } = render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('nav_general'))
+    fireEvent.click(screen.getByText(t('nav_appearance')))
+    await screen.findByText(t('ui_zoom'))
+    const zoomBtn = Array.from(container.querySelectorAll('button'))
+      .find((b) => (b.textContent || '').trim() === '110%')
+    fireEvent.click(zoomBtn!)
+    // 提示条必须出现，且带后端原话（不是只有状态码）
+    const alert = await screen.findByRole('alert')
+    expect(alert.textContent).toContain('缺少 {query}')
   })
 
   it('常规设置底部提供恢复默认设置（第 477 项）', async () => {    mockSettingsFetch()
@@ -643,24 +729,64 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     expect(screen.getByText(t('reset_settings_tip'))).toBeTruthy()
   })
 
-  it('左栏显示：开启项排在关闭项前面（第 464 项）', async () => {
+  /* 第 522 项：14 个分区、几百个选项，找一项只能一节节点；加搜索框后
+     输入关键词，导航栏直接变成命中列表，点一条就切过去并闪一下。 */
+  it('设置搜索：输入关键词定位到具体设置项，点一条切分区（第 522 项）', async () => {
+    mockSettingsFetch()
+    render(<SettingsDrawer {...drawerProps} />)
+    await screen.findByText(t('nav_general'))
+    const box = screen.getByPlaceholderText(t('set_search_ph'))
+    const rowH = t('row_h')
+    fireEvent.change(box, { target: { value: rowH } })
+    // 导航变成命中列表：外观分区下挂着这条设置
+    const hit = await screen.findByText(rowH)
+    expect(screen.getByText(t('nav_appearance'))).toBeTruthy()
+    fireEvent.click(hit)
+    // 切到外观页：主题配色那一段在
+    expect(await screen.findByText(t('ap_theme'))).toBeTruthy()
+    // 英文键名也能搜（中文界面里搜 proxy）
+    fireEvent.change(screen.getByPlaceholderText(t('set_search_ph')), { target: { value: 'proxy' } })
+    expect(await screen.findByText(t('nav_network'))).toBeTruthy()
+    // 搜不到时给一句人话，而不是空白导航
+    fireEvent.change(screen.getByPlaceholderText(t('set_search_ph')), { target: { value: 'zzz不存在' } })
+    expect(await screen.findByText(t('set_search_none'))).toBeTruthy()
+  })
+
+  /* 第 464 项原来是「开项排前」；第 522 项实测点完开关整行跳走、想反悔还得重新找，
+     改成固定顺序。这里真点一下开关，确认位置不动。 */
+  it('左栏显示：顺序固定，点开关不会跳位（第 522 项，撤销第 464 项的排序）', async () => {
     mockSettingsFetch()
     render(<SettingsDrawer {...drawerProps} />)
     await screen.findByText(t('nav_general'))
     fireEvent.click(screen.getByText(t('nav_sidebar')))
     await screen.findByText(t('sb_group'))
-    const order = [t('sb_types'), t('sb_time'), t('sb_folders'), t('sb_counts')]
-      .map((k) => screen.getByText(k))
-    for (let i = 0; i < order.length - 1; i += 1) {
-      expect(order[i].compareDocumentPosition(order[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+    const titles = [t('sb_types'), t('sb_folders'), t('sb_time'), t('sb_counts')]
+    const snapshot = () => titles.map((k) => screen.getByText(k))
+    const check = (nodes: HTMLElement[]) => {
+      for (let i = 0; i < nodes.length - 1; i += 1) {
+        expect(nodes[i].compareDocumentPosition(nodes[i + 1]) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy()
+      }
     }
+    check(snapshot())
+    // 点「文件夹分组」的开关（默认关 → 开），顺序必须原样不动
+    fireEvent.click(screen.getByRole('switch', { name: t('sb_folders_label') }))
+    await waitFor(() =>
+      expect(screen.getByRole('switch', { name: t('sb_folders_label') }).getAttribute('aria-checked')).toBe('true'),
+    )
+    check(snapshot())
   })
 
-  it('行高设置旁有实时示例，点「宽松」立刻撑到 22px（第 415 项）', async () => {
+  it('行高设置旁有实时示例，点「宽松」立刻撑到 22px（第 415 / 507 项）', async () => {
     mockSettingsFetch()
     const { container } = render(<SettingsDrawer {...drawerProps} />)
     await screen.findByText(t('nav_general'))
-    const sampleName = screen.getByText(t('row_h_sample_name'))
+    // 第 507 项：行高从常规搬到外观
+    expect(screen.queryByText(t('row_h_sample_name'))).toBeNull()
+    expect(screen.queryByText(t('ui_zoom'))).toBeNull()
+    fireEvent.click(screen.getByText(t('nav_appearance')))
+    const sampleName = await screen.findByText(t('row_h_sample_name'))
+    expect(screen.getByText(t('ap_display'))).toBeTruthy()
+    expect(screen.getByText(t('ui_zoom'))).toBeTruthy()
     const padded = sampleName.parentElement as HTMLElement
     expect(padded.style.paddingTop).toBe('14px')
     expect(screen.getByText(t('row_h_sample_size').replace('{h}', '14').replace('{t}', '64'))).toBeTruthy()
@@ -933,13 +1059,15 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     expect(document.querySelector('img[src="/web/websearch-demo.gif"]')).toBeNull()
   })
 
-  it('弹窗样式只剩方案1：固定展示，没有可切换的下拉框', async () => {
+  it('弹窗样式只剩方案1：一句说明，没有下拉框、也没有假选项行（第 245 / 522 项）', async () => {
     mockSettingsFetch()
     render(<SettingsDrawer {...drawerProps} />)
     await screen.findByText(t('nav_general'))
     fireEvent.click(screen.getByText(t('nav_mini')))
-    expect(await screen.findByText(t('qs_style'))).toBeTruthy()
-    expect(screen.getByText(t('qs_style_1'))).toBeTruthy()
+    const note = await screen.findByText(t('qs_style_note').replace('{v}', t('qs_style_1')))
+    expect(note.textContent || '').toContain(t('qs_style_1'))
+    // 第 522 项：原来那行带边框的「假下拉框」也没了，不再有 qs_style 标题行
+    expect(screen.queryByText(t('qs_style'))).toBeNull()
     expect(screen.queryByText('方案2 · 紧凑表（像 Listary）')).toBeNull()
     const sels = document.querySelectorAll('select')
     expect(sels.length).toBe(1)
@@ -948,19 +1076,26 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     )
   })
 
-  it('自带密钥卡片能开官方教程 + 用草稿测试连接（第 422 项）', async () => {
+  it('引擎行就地展开配置：连接地址 + 密钥 + 测试连接（第 422 / 570 项）', async () => {
     const calls: string[] = []
+    const specs = [
+      { id: 'google_api', base_default: 'https://translation.googleapis.com', path: '/language/translate/v2', url: 'https://translation.googleapis.com/language/translate/v2' },
+      { id: 'deepseek', base_default: 'https://api.deepseek.com', path: '/chat/completions', url: 'https://api.deepseek.com/chat/completions' },
+      { id: 'deepl', base_default: 'https://api.deepl.com', path: '/v2/translate', url: 'https://api.deepl.com/v2/translate' },
+      { id: 'openai', base_default: 'https://api.openai.com/v1', path: '/chat/completions', url: 'https://api.openai.com/v1/chat/completions' },
+      { id: 'baidu_api', base_default: 'https://fanyi-api.baidu.com', path: '/api/trans/vip/translate', url: 'https://fanyi-api.baidu.com/api/trans/vip/translate' },
+    ]
     vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
       const u = String(input)
       if (u.includes('/api/byok/test')) {
         calls.push('test')
-        return reply({ ok: true, code: 'ok', ms: 88, detail: 'deepseek-chat' })
+        return reply({ ok: true, code: 'ok', ms: 88, detail: 'deepseek-chat', url: 'https://api.deepseek.com/chat/completions' })
       }
       if (u.includes('/api/byok/guide')) {
         calls.push(u)
         return reply({ ok: true })
       }
-      if (u.includes('/api/byok')) return reply({ ok: true, ready: {}, masked: {} })
+      if (u.includes('/api/byok')) return reply({ ok: true, ready: {}, masked: {}, specs })
       if (u.includes('/api/config')) {
         return reply({
           exists: true, include_dirs: [], exclude_dirs: [], docs: 0,
@@ -977,19 +1112,26 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     render(<SettingsDrawer {...drawerProps} />)
     await screen.findByText(t('nav_general'))
     fireEvent.click(screen.getByRole('button', { name: t('nav_translate') }))
-    expect(await screen.findByText(t('trans_byok_title'))).toBeTruthy()
-    fireEvent.click(screen.getByText(t('trans_byok_title')).closest('button')!)
 
-    // 五张卡都要有「获取密钥 / 官方教程」入口；点 DeepSeek 的获取密钥走固定映射
-    const getKeys = screen.getAllByRole('button', { name: new RegExp(t('byok_get_key')) })
-    expect(getKeys.length).toBe(5)
-    fireEvent.click(getKeys[1])
+    // 第 570 项：不再有第二块「自带密钥」卡；五家密钥引擎各自在引擎行里带一个「配置」
+    expect(screen.queryByText(t('trans_byok_title'))).toBeNull()
+    const cfgs = screen.getAllByRole('button', { name: new RegExp(` ${t('te_cfg')}$`) })
+    expect(cfgs.length).toBe(5)
+
+    // 点 DeepSeek 那行的配置 → 就地展开：连接地址栏 + 请求地址预览 + 获取密钥 / 官方教程
+    fireEvent.click(screen.getAllByRole('button', { name: new RegExp(` ${t('te_cfg')}$`) })[1])
+    const baseInput = await screen.findByLabelText(`${t('te_deepseek')} ${t('te_field_base')}`)
+    expect((baseInput as HTMLInputElement).value).toBe('')
+    expect(screen.getByText(t('te_req_line').replace('{url}', 'https://api.deepseek.com/chat/completions'))).toBeTruthy()
+
+    // 官方教程 / 获取密钥 走固定映射，前端不传 URL
+    fireEvent.click(screen.getByRole('button', { name: new RegExp(t('byok_get_key')) }))
     await waitFor(() => expect(calls.some((u) => u.includes('p=deepseek') && u.includes('k=keys'))).toBe(true))
 
-    // 草稿不必先保存，直接测 DeepSeek（第二个密码框）
+    // 草稿不必先保存，直接测
     const pins = document.querySelectorAll<HTMLInputElement>('input[type="password"]')
-    fireEvent.change(pins[1], { target: { value: 'sk-draft-123' } })
-    fireEvent.click(screen.getAllByRole('button', { name: t('byok_test') })[1])
+    fireEvent.change(pins[0], { target: { value: 'sk-draft-123' } })
+    fireEvent.click(screen.getByRole('button', { name: t('byok_test') }))
     expect(await screen.findByText(new RegExp(t('byok_test_ok')))).toBeTruthy()
     expect(calls).toContain('test')
   })

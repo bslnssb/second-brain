@@ -28,6 +28,27 @@ except Exception:                                     # pragma: no cover
     _metrics = None
 
 
+# 第 564 项：程序自己模拟的 Alt/Ctrl 轻点（抢前台用的「Alt 解锁」）会被自己的
+# 低级键盘钩子当成真按键。开机后前台被通知区占着时，抢前台会连着失败 → 连补两下
+# Alt → 钩子判成「双击 Alt」→ 详情页自己弹出来；show_main 再抢前台失败、再补 Alt，
+# 于是连弹三次（debug.log 15:01:40/41/42 三条 detail hotkey 就是这么来的）。
+# 注入前调一下 `self_key_inject()`，钩子在随后这小段时间里**不认带「模拟」标记的按键**
+# （LLKHF_INJECTED=0x10）。真实的物理按键不带这个标记，双击热键照常可用；
+# 别的软件模拟的按键也只是在这 0.6 秒内不参与双击计数。
+_INJECT_IGNORE_SEC = 0.6
+_ignore_injected_until = 0.0
+
+
+def self_key_inject(seconds=_INJECT_IGNORE_SEC):
+    """接下来的 seconds 秒内，本钩子忽略「模拟按键」。自己 keybd_event/SendInput 之前调。"""
+    global _ignore_injected_until
+    _ignore_injected_until = time.monotonic() + max(0.0, float(seconds))
+
+
+def _is_own_inject(kb, now):
+    return bool(kb.flags & 0x10) and now < _ignore_injected_until
+
+
 def _hk(status, mode=None, err=''):
     if _metrics is None:
         return
@@ -293,6 +314,10 @@ class GlobalHotkey:
                 now = time.monotonic()
                 mode = self.mode
 
+                if mode in ('double_ctrl', 'double_alt') and _is_own_inject(kb, now):
+                    # 第 564 项：自己模拟的 Alt/Ctrl 轻点不参与双击判定，也不改状态机
+                    return user32.CallNextHookEx(None, nCode, wParam, lParam)
+
                 if mode == 'alt_space':
                     # Alt+Space 检测
                     if vk == VK_SPACE and wParam in (WM_KEYDOWN, WM_SYSKEYDOWN):
@@ -536,8 +561,3 @@ def start_chord(callback, spec, hotkey_id=HOTKEY_ID):
         LAST_ERROR = 'bad-chord:%s' % e
         raise
     return ChordHotkey(callback, canon, mods, vk, hotkey_id=hotkey_id).start()
-
-
-def start_double_ctrl(callback, gap=0.5):
-    """向下兼容旧接口。"""
-    return start_hotkey(callback, mode='double_ctrl', gap=gap)

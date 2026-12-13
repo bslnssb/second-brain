@@ -123,6 +123,13 @@ def build_script(app, exe, keep_data=True, wait=4):
         'timeout /t %d /nobreak >nul 2>nul' % max(1, int(wait)),
         'taskkill /F /IM %s.exe >nul 2>nul' % APP_NAME,
         'timeout /t 2 /nobreak >nul 2>nul',
+        # 第 561 项：不删这个 ONLOGON 任务，卸载后每次登录都会去拉起一个不存在的 exe。
+        # 任务的 ACL 只给 Administrators 删除权限，普通权限 schtasks /Delete 会拒绝访问，
+        # 所以查得到才弹一次 UAC，用提权 schtasks 删；没有任务就完全不打扰。
+        'schtasks /Query /TN MemexAdminAutostart >nul 2>nul && '
+        'powershell -NoProfile -Command "Start-Process schtasks.exe '
+        '-ArgumentList \'/Delete\',\'/TN\',\'MemexAdminAutostart\',\'/F\' '
+        '-Verb RunAs -WindowStyle Hidden -Wait" >nul 2>nul',
         'reg delete "HKCU\\%s" /v %s /f >nul 2>nul' % (RUN_KEY, RUN_VALUE),
         'reg delete "HKCU\\%s" /f >nul 2>nul' % UN_KEY,
     ]

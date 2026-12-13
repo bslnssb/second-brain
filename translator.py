@@ -35,6 +35,7 @@ import urllib.parse
 import urllib.request
 
 import netproxy            # 第 299 项：代理只留一份
+import netretry            # 第 571 项：瞬时断连重试只留一份判断
 
 # 第 277 项：可选依赖。没有这个模块（单测/独立脚本）时只是不计数，功能照常。
 try:
@@ -132,8 +133,15 @@ def _opener(force=False):
 
 
 def _open(req, timeout=_TIMEOUT):
-    """统一出口：所有引擎请求都从这里出去，才吃得到代理设置。"""
-    return netproxy.urlopen(req, timeout=timeout)
+    """统一出口：所有引擎请求都从这里出去，才吃得到代理设置。
+
+    第 571 项：连接被重置 / 读超时 / 502-503 这类瞬时故障，自动再试一次
+    （0.35s 起步、上限 1.2s，带抖动）。401/403/429 不重试 —— 那是对方明确答复，
+    再试只会把用户的配额撞得更狠；翻译自己的冷却机制才是那类错误的解法。
+    """
+    return netretry.call(
+        lambda: netproxy.urlopen(req, timeout=timeout),
+        attempts=2, base=0.35, cap=1.2, jitter=0.15, label='translate')
 
 # ------------------------------------------------ 第 271 项：限流自救
 # 一次聚合最多等这么久（到点就返回已完成的，慢的留在后台自己超时）。
@@ -411,42 +419,13 @@ def _fetch_mymemory(text, src_lang, tgt_lang):
     return None
 
 
-_TENCENT_LANG = {
-    'zh-CN': 'zh', 'zh': 'zh', 'en': 'en', 'ja': 'ja', 'ko': 'ko', 'de': 'de',
-    'fr': 'fr', 'es': 'es', 'pt': 'pt', 'ru': 'ru', 'ar': 'ar', 'th': 'th',
-    'it': 'it', 'vi': 'vi',
-}
-
-
-def _fetch_tencent(text, src_lang, tgt_lang):
-    """腾讯交互翻译（transmart，网页免密钥接口，国内可直连）。
-
-    第 295 项补的第三家整句引擎：Google 不通、MyMemory 偶尔限流时，
-    国内用户至少还有这家的整句译文。请求体要求 `source.text_list`（数组）。
-    """
-    try:
-        body = json.dumps({
-            'header': {'fn': 'auto_translation',
-                       'client_key': 'browser-chrome-110.0.0.0-20250506-0-1-1-0-0'},
-            'type': 'plain', 'model_category': 'normal',
-            # 源语种同样交给接口自己判（判错了它会翻出完全不相干的句子）
-            'source': {'lang': 'auto', 'text_list': [text.strip()]},
-            'target': {'lang': _TENCENT_LANG.get(tgt_lang, 'zh')},
-        }).encode('utf-8')
-        req = urllib.request.Request('https://transmart.qq.com/api/imt', data=body,
-                                     headers={'Content-Type': 'application/json',
-                                              'User-Agent': _UA})
-        with _open(req, timeout=_TIMEOUT) as resp:
-            data = json.loads(resp.read().decode('utf-8'))
-        arr = data.get('auto_translation') or []
-        out = str((arr[0] if isinstance(arr, list) and arr else '') or '').strip()
-        if out:
-            if looks_echo(text, out):
-                return {'engine': '腾讯交互翻译', 'echo': True}
-            return {'engine': '腾讯交互翻译', 'text': out, 'extra': '国内直连'}
-    except Exception:
-        pass
-    return None
+# 第 570 项：**腾讯交互翻译（transmart）已于 2026 年下线**，实测两路都不通：
+#   · `transmart.qq.com` 三个公共 DNS（223.5.5.5 / 119.29.29.29 / 8.8.8.8）都解析到
+#     106.53.144.102，但 80/443 两个端口 TCP 全部超时（15s），不是被墙而是主机没服务；
+#   · 走本机代理再试，仍然是 SSL 握手失败；`fanyi.qq.com` 首页已经变成 COS 的
+#     `MethodNotAllowed` 错误页（735 字节），说明整个网页翻译产品都撤了。
+# 留着它只会出现「设置里亮着、翻的时候被跳过」的僵尸引擎，所以整条移除（见 ENGINES）。
+# 用户要腾讯就走腾讯云 TMT（需 SecretId/SecretKey），那是另一套签名接口，本轮不接。
 
 
 def _fetch_youdao_dict(text, src_lang, tgt_lang):
@@ -550,7 +529,79 @@ BYOK_REQUIRED = {
     'openai': ('key',),
     'baidu_api': ('appid', 'secret'),
 }
-BYOK_FIELDS = ('key', 'model', 'appid', 'secret')
+BYOK_FIELDS = ('key', 'model', 'appid', 'secret', 'base')
+
+# 第 569 项：连接地址。用户原话 ——「需要配置密钥的那些，肯定不是只是配置个密钥就能连上了，
+# 还要有连接的格式，但没有编辑格式的地方」。之前只有 key / model 两个框，OpenAI 与 DeepSeek
+# 甚至把 base URL 硬塞在「模型」栏里（注释写着「把 model 栏当 base 用」），等于让用户猜格式。
+# 现在每家一个独立的「连接地址」栏：留空 = 官方地址，填了就用填的（自建网关 / 代理 / 中转站）。
+# 路径也写在这里，前端据此显示「请求：POST {base}/xxx」，用户一眼能对上官方文档。
+BYOK_BASES = {
+    'google_api': 'https://translation.googleapis.com',
+    'deepseek': 'https://api.deepseek.com',
+    'deepl': '',            # 空 = 按 key 后缀自动挑 api-free / api
+    'openai': 'https://api.openai.com/v1',
+    'baidu_api': 'https://fanyi-api.baidu.com',
+}
+BYOK_PATHS = {
+    'google_api': '/language/translate/v2',
+    'deepseek': '/chat/completions',
+    'deepl': '/v2/translate',
+    'openai': '/chat/completions',
+    'baidu_api': '/api/trans/vip/translate',
+}
+
+
+def _join_url(base, path):
+    """把「连接地址」和「接口路径」拼起来。用户可能把整条地址粘进来
+    （`https://x/v1/chat/completions`），这时不要再拼一遍路径。"""
+    b = str(base or '').strip().rstrip('/')
+    if not b:
+        return ''
+    p = str(path or '')
+    if p and b.endswith(p):
+        return b
+    return b + p
+
+
+def byok_base(pid, cfg=None):
+    """这家实际请求的完整地址（含路径）。DeepL 免费版按 key 后缀自动挑域名。"""
+    cfg = cfg if cfg is not None else (byok_cfg().get(pid) or {})
+    base = str(cfg.get('base') or '').strip()
+    if not base:
+        base = default_base(pid, cfg.get('key') or '')
+    return _join_url(base, BYOK_PATHS.get(pid, ''))
+
+
+def default_base(pid, key=''):
+    """「连接地址」留空时用的官方地址。DeepL 按 key 后缀自动挑免费/付费域名。"""
+    if pid == 'deepl':
+        return ('https://api-free.deepl.com'
+                if str(key or '').strip().endswith(':fx')
+                else 'https://api.deepl.com')
+    return BYOK_BASES.get(pid, '')
+
+
+def byok_specs(cfg=None):
+    """给设置页的完整说明：哪几项要填、默认地址、接口路径、现在实际会打哪条地址。
+
+    第 570 项起前端不再自己拼地址 —— 它显示什么，后端就请求什么，两边同一份。"""
+    cfg = cfg or byok_cfg()
+    out = []
+    for pid in BYOK_IDS:
+        item = cfg.get(pid) or {}
+        out.append({
+            'id': pid,
+            'name': BYOK_SPECS[pid]['name'],
+            'note': BYOK_SPECS[pid]['note'],
+            'required': list(BYOK_REQUIRED[pid]),
+            'base': str(item.get('base') or ''),
+            'base_default': default_base(pid, item.get('key') or ''),
+            'path': BYOK_PATHS.get(pid, ''),
+            'url': byok_base(pid, item),
+        })
+    return out
+
 
 # 第 422 项：每张密钥卡的「获取密钥 / 官方教程」入口。
 # 只在后端按 provider id 映射固定官方地址，前端不能传任意 URL —— 这条路由会真的
@@ -640,12 +691,11 @@ def _fetch_deepseek(text, src_lang, tgt_lang):
     cfg = (byok_cfg().get('deepseek') or {})
     if not cfg.get('key'):
         return _byok_skip('deepseek')
-    base = (cfg.get('model') and '') or 'https://api.deepseek.com'
-    model = cfg.get('model') or 'deepseek-chat'
-    if cfg.get('model', '').startswith('http'):
-        # 兼容自定义 base：把 model 栏当 base 用，模型退回默认（省得再加一个输入框）
-        base = cfg.get('model').rstrip('/')
-        model = 'deepseek-chat'
+    model = 'deepseek-chat'
+    raw = (cfg.get('model') or '').strip()
+    if raw and not raw.startswith('http'):
+        model = raw
+    url = byok_base('deepseek', dict(cfg, base=(cfg.get('base') or (raw if raw.startswith('http') else ''))))
     tgt = _LANG_CN.get(tgt_lang, tgt_lang)
     src = '原文' if (not src_lang or src_lang == 'auto') else _LANG_CN.get(src_lang, src_lang)
     body = {
@@ -662,7 +712,7 @@ def _fetch_deepseek(text, src_lang, tgt_lang):
         'stream': False,
     }
     req = urllib.request.Request(
-        base + '/chat/completions', data=json.dumps(body).encode('utf-8'),
+        url, data=json.dumps(body).encode('utf-8'),
         headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg['key'],
                  'User-Agent': _UA})
     with _open(req, timeout=_BYOK_TIMEOUT) as resp:
@@ -681,17 +731,17 @@ def _fetch_deepseek(text, src_lang, tgt_lang):
 
 
 def _fetch_deepl(text, src_lang, tgt_lang):
-    """DeepL 官方 API。key 以 `:fx` 结尾的是免费版，必须走 api-free 域名。"""
+    """DeepL 官方 API。key 以 `:fx` 结尾的是免费版，必须走 api-free 域名（也能手动填地址）。"""
     cfg = (byok_cfg().get('deepl') or {})
     key = cfg.get('key') or ''
     if not key:
         return _byok_skip('deepl')
-    host = 'https://api-free.deepl.com' if key.endswith(':fx') else 'https://api.deepl.com'
+    url = byok_base('deepl', cfg)
     form = {'text': text, 'target_lang': _DEEPL_CODE.get(tgt_lang, 'EN')}
     if src_lang and src_lang != 'auto' and src_lang in _DEEPL_CODE:
         form['source_lang'] = _DEEPL_CODE[src_lang]
     req = urllib.request.Request(
-        host + '/v2/translate', data=urllib.parse.urlencode(form).encode('utf-8'),
+        url, data=urllib.parse.urlencode(form).encode('utf-8'),
         headers={'Authorization': 'DeepL-Auth-Key ' + key, 'User-Agent': _UA,
                  'Content-Type': 'application/x-www-form-urlencoded'})
     with _open(req, timeout=_BYOK_TIMEOUT) as resp:
@@ -723,7 +773,7 @@ def _fetch_google_api(text, src_lang, tgt_lang):
     if src_lang and src_lang != 'auto' and sl:
         form['source'] = sl
     req = urllib.request.Request(
-        'https://translation.googleapis.com/language/translate/v2',
+        byok_base('google_api', cfg),
         data=urllib.parse.urlencode(form).encode('utf-8'),
         headers={'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': _UA})
     try:
@@ -751,18 +801,16 @@ def _fetch_google_api(text, src_lang, tgt_lang):
 def _fetch_openai(text, src_lang, tgt_lang):
     """任意 OpenAI 兼容的 chat/completions（OpenAI / 硅基流动 / Kimi / 火山方舟…）。
 
-    model 栏的用法和 DeepSeek 一样：填模型名就用官方域名，填 http 开头的就把它当 base。
+    连接地址走 `base` 栏；老配置里把地址塞在「模型」栏的写法继续兼容。
     """
     cfg = (byok_cfg().get('openai') or {})
     if not cfg.get('key'):
         return _byok_skip('openai')
-    base = 'https://api.openai.com/v1'
     model = 'gpt-4o-mini'
     raw = (cfg.get('model') or '').strip()
-    if raw.startswith('http'):
-        base = raw.rstrip('/')
-    elif raw:
+    if raw and not raw.startswith('http'):
         model = raw
+    url = byok_base('openai', dict(cfg, base=(cfg.get('base') or (raw if raw.startswith('http') else ''))))
     tgt = _LANG_CN.get(tgt_lang, tgt_lang)
     src = '原文' if (not src_lang or src_lang == 'auto') else _LANG_CN.get(src_lang, src_lang)
     body = {
@@ -779,7 +827,7 @@ def _fetch_openai(text, src_lang, tgt_lang):
         'stream': False,
     }
     req = urllib.request.Request(
-        base + '/chat/completions', data=json.dumps(body).encode('utf-8'),
+        url, data=json.dumps(body).encode('utf-8'),
         headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg['key'],
                  'User-Agent': _UA})
     with _open(req, timeout=_BYOK_TIMEOUT) as resp:
@@ -813,7 +861,7 @@ def _fetch_baidu_api(text, src_lang, tgt_lang):
         'appid': appid, 'salt': salt, 'sign': sign,
     }
     req = urllib.request.Request(
-        'https://fanyi-api.baidu.com/api/trans/vip/translate',
+        byok_base('baidu_api', cfg),
         data=urllib.parse.urlencode(form).encode('utf-8'),
         headers={'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': _UA})
     with _open(req, timeout=_BYOK_TIMEOUT) as resp:
@@ -897,10 +945,19 @@ def _byok_test_fail(exc, cfg=None):
             raw = ''
         detail = _byok_redact_detail(_byok_detail_from_body(raw, str(exc.reason or '')), cfg)
         low = detail.lower()
-        if exc.code in (401, 403):
+        # 第 570 项：地址填错要独立成一类 —— 404/405、DeepL 的 "Wrong endpoint"、
+        # 网关回的 "no route" 都是「连接格式不对」，不是密钥不对，提示得能分开。
+        if exc.code in (404, 405) or 'wrong endpoint' in low or 'no route' in low \
+                or 'unknown host' in low or 'name or service not known' in low:
+            code = 'url'
+        elif exc.code in (401, 403):
             code = 'auth'
         elif exc.code in (402, 429, 456):
             code = 'quota'
+        elif exc.code == 400 and any(
+                k in low for k in ('api key', 'api-key', 'key not valid', 'credential',
+                                   'permission', 'not authorized', 'unauthorized', 'invalid key')):
+            code = 'auth'
         elif exc.code == 400 and any(k in low for k in ('model', 'deployment', 'not exist', 'not found')):
             code = 'model'
         else:
@@ -923,7 +980,7 @@ def _byok_test_fail(exc, cfg=None):
 def _test_google_api(cfg):
     form = {'q': 'hello', 'target': 'zh-CN', 'format': 'text', 'key': cfg.get('key') or ''}
     req = urllib.request.Request(
-        'https://translation.googleapis.com/language/translate/v2',
+        byok_base('google_api', cfg),
         data=urllib.parse.urlencode(form).encode('utf-8'),
         headers={'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': _UA})
     data = _byok_test_json(req)
@@ -934,13 +991,11 @@ def _test_google_api(cfg):
 
 
 def _test_deepseek(cfg):
-    base = 'https://api.deepseek.com'
     model = 'deepseek-chat'
     raw = (cfg.get('model') or '').strip()
-    if raw.startswith('http'):
-        base = raw.rstrip('/')
-    elif raw:
+    if raw and not raw.startswith('http'):
         model = raw
+    url = byok_base('deepseek', dict(cfg, base=(cfg.get('base') or (raw if raw.startswith('http') else ''))))
     body = {
         'model': model,
         'messages': [{'role': 'user', 'content': 'Reply with exactly: OK'}],
@@ -949,7 +1004,7 @@ def _test_deepseek(cfg):
         'stream': False,
     }
     req = urllib.request.Request(
-        base + '/chat/completions', data=json.dumps(body).encode('utf-8'),
+        url, data=json.dumps(body).encode('utf-8'),
         headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg['key'],
                  'User-Agent': _UA})
     data = _byok_test_json(req)
@@ -960,10 +1015,9 @@ def _test_deepseek(cfg):
 
 def _test_deepl(cfg):
     key = cfg.get('key') or ''
-    host = 'https://api-free.deepl.com' if key.endswith(':fx') else 'https://api.deepl.com'
     form = {'text': 'hello', 'target_lang': 'ZH'}
     req = urllib.request.Request(
-        host + '/v2/translate', data=urllib.parse.urlencode(form).encode('utf-8'),
+        byok_base('deepl', cfg), data=urllib.parse.urlencode(form).encode('utf-8'),
         headers={'Authorization': 'DeepL-Auth-Key ' + key, 'User-Agent': _UA,
                  'Content-Type': 'application/x-www-form-urlencoded'})
     data = _byok_test_json(req)
@@ -973,13 +1027,11 @@ def _test_deepl(cfg):
 
 
 def _test_openai(cfg):
-    base = 'https://api.openai.com/v1'
     model = 'gpt-4o-mini'
     raw = (cfg.get('model') or '').strip()
-    if raw.startswith('http'):
-        base = raw.rstrip('/')
-    elif raw:
+    if raw and not raw.startswith('http'):
         model = raw
+    url = byok_base('openai', dict(cfg, base=(cfg.get('base') or (raw if raw.startswith('http') else ''))))
     body = {
         'model': model,
         'messages': [{'role': 'user', 'content': 'Reply with exactly: OK'}],
@@ -988,7 +1040,7 @@ def _test_openai(cfg):
         'stream': False,
     }
     req = urllib.request.Request(
-        base + '/chat/completions', data=json.dumps(body).encode('utf-8'),
+        url, data=json.dumps(body).encode('utf-8'),
         headers={'Content-Type': 'application/json', 'Authorization': 'Bearer ' + cfg['key'],
                  'User-Agent': _UA})
     data = _byok_test_json(req)
@@ -1006,7 +1058,7 @@ def _test_baidu_api(cfg):
     sign = hashlib.md5((appid + text + salt + secret).encode('utf-8')).hexdigest()
     form = {'q': text, 'from': 'en', 'to': 'zh', 'appid': appid, 'salt': salt, 'sign': sign}
     req = urllib.request.Request(
-        'https://fanyi-api.baidu.com/api/trans/vip/translate',
+        byok_base('baidu_api', cfg),
         data=urllib.parse.urlencode(form).encode('utf-8'),
         headers={'Content-Type': 'application/x-www-form-urlencoded', 'User-Agent': _UA})
     data = _byok_test_json(req)
@@ -1052,14 +1104,18 @@ def byok_test(provider, fields=None):
     if missing:
         return {'ok': False, 'code': 'empty', 'detail': ','.join(missing)}
     t0 = time.monotonic()
+    # 第 570 项：把「这次实际打的地址」一并回给界面 —— 测试失败时用户要能看到
+    # 到底 POST 到哪儿去了（不带头里的密钥，地址本身不敏感）。
+    url = byok_base(pid, cfg)
     try:
         detail = _BYOK_TESTERS[pid](cfg)
     except Exception as e:
         out = _byok_test_fail(e, cfg)
         out['ms'] = int((time.monotonic() - t0) * 1000)
+        out['url'] = url
         return out
     return {'ok': True, 'code': 'ok', 'ms': int((time.monotonic() - t0) * 1000),
-            'detail': detail}
+            'detail': detail, 'url': url}
 
 
 # ------------------------------------------------ 引擎注册表（第 268 项）
@@ -1069,7 +1125,9 @@ def byok_test(provider, fields=None):
 ENGINES = [
     {'id': 'google',    'name': 'Google 翻译',   'note': '全球 14 语',  'since': 268},
     {'id': 'mymemory',  'name': 'MyMemory',      'note': '全球记忆库',   'since': 268},
-    {'id': 'tencent',   'name': '腾讯交互翻译',   'note': '国内直连',    'since': 295},
+    # 第 570 项：'tencent'（腾讯交互翻译）已整条移除 —— transmart 主机 80/443 全不通，
+    # 产品页也下线了，详情见上面 _fetch_tencent 原位置那段注释。老配置里的 'tencent'
+    # 由 migrate_570 静默丢掉，不会在设置页留下勾不上也关不掉的幽灵项。
     {'id': 'youdao',    'name': '有道词典',       'note': '词库释义',    'since': 268},
     {'id': 'baidu',     'name': '百度词典',       'note': '权威词释',    'since': 268},
     {'id': 'iciba',     'name': '金山词霸',       'note': '权威词典',    'since': 268},
@@ -1080,14 +1138,17 @@ ENGINES = [
     {'id': 'openai',    'name': 'OpenAI 兼容',   'note': '自带密钥',    'since': 279},
 ]
 # 当前"版本号"= 最近一次新增引擎的项号。用户保存勾选时会把它写进 trans_engines_ver。
-ENGINE_VER = 295
+# 第 570 项只**下掉**了 tencent（since 295，原最大值）、没新增引擎，
+# 所以这里跟着表里最大的 since 回到 279 —— 老配置的 295 只会让「自动补新引擎」更保守。
+ENGINE_VER = 279
 _SINCE = {e['id']: int(e.get('since') or 0) for e in ENGINES}
 ENGINE_IDS = [e['id'] for e in ENGINES]
 
-# 第 346 项：**默认只开前四个**（Google / MyMemory / 腾讯 / 有道）。
-# 一上来十一引擎全开，用户看到的是一屏结果、等的是最慢那家；后五个「自带密钥」
+# 第 346 项：**默认只开前四个**（Google / MyMemory / 有道 / 百度）。
+# 一上来全引擎开，用户看到的是一屏结果、等的是最慢那家；五家「自带密钥」
 # 的更没意义 —— 没填密钥本来就打不通。用户要更多，去设置里一个个点亮。
-DEFAULT_ENGINES = ['google', 'mymemory', 'tencent', 'youdao']
+# 第 570 项：腾讯那家没了，第三个默认位换成百度（认识词，整句靠前两家）。
+DEFAULT_ENGINES = ['google', 'mymemory', 'youdao', 'baidu']
 
 
 def migrate_346(st):
@@ -1097,8 +1158,8 @@ def migrate_346(st):
     十来个引擎的清单 —— 打开设置页看到满屏绿灯，翻译时等最慢那家。
     这里只动**一次**（写 `trans_engines_346` 标记），之后用户的任何调整都按原样尊重。
 
-    判定「从没动过」：五家常用免密钥引擎（google/mymemory/tencent/youdao/baidu）
-    全在清单里 —— 真关过一家的人会缺其中至少一个，那种保持原样。
+    判定「从没动过」：五家常用免密钥引擎（google/mymemory/youdao/baidu + 已下线的
+    tencent 任一组合里那四家全在）—— 真关过一家的人会缺其中至少一个，那种保持原样。
     配好密钥的 BYOK 引擎保留（他已经花过成本）；没密钥的 BYOK 一律收起。
 
     返回 (新的 settings 副本, 是否改动过)。
@@ -1109,7 +1170,7 @@ def migrate_346(st):
     saved = normalize_engines(st.get('trans_engines')) if st.get('trans_engines') else []
     keep = list(saved) if saved else []
     looks_untouched = all(k in saved for k in
-                          ('google', 'mymemory', 'tencent', 'youdao', 'baidu'))
+                          ('google', 'mymemory', 'youdao', 'baidu'))
     if looks_untouched or not saved:
         out = list(DEFAULT_ENGINES)
         try:
@@ -1163,7 +1224,6 @@ def _engine_id_of(name):
 _ENGINE_FETCHERS = {
     'google': _fetch_google,
     'mymemory': _fetch_mymemory,
-    'tencent': _fetch_tencent,
     'youdao': _fetch_youdao_dict,
     'baidu': _fetch_baidu_sug,
     'iciba': _fetch_iciba_dict,
@@ -1202,6 +1262,13 @@ def active_engines(st=None):
     for eid in ENGINE_IDS:
         if eid not in chosen and _SINCE.get(eid, 0) > ver:
             chosen.append(eid)
+    # 第 570 项：tencent 下线前，老默认四家是 google/mymemory/tencent/youdao。
+    # 那份配置里 tencent 被丢掉后只剩三家，等于用户平白少一家整句引擎 ——
+    # 只在「剩下的正好是默认四家去掉 tencent」这一种情形下补回 baidu（现在的默认第四家），
+    # 其他组合一律尊重用户原样，不做任何扩编。
+    raw = [str(x or '').strip().lower() for x in (saved or [])]
+    if 'tencent' in raw and set(chosen) == {'google', 'mymemory', 'youdao'}:
+        chosen.append('baidu')
     return chosen
 
 

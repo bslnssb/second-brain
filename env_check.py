@@ -548,7 +548,10 @@ def _probe_translate(deep=False):
     deep=False 时不发任何网络请求（启动时跑这个不该占带宽）；
     但冷却状态是内存里的，读它不花钱，所以常规体检也能报「Google 正在冷却」。
     """
-    out = {'engines': [], 'ok_n': 0, 'n': 0, 'usable': True, 'byok': []}
+    # 第 572 项：light 模式**不发网络请求**，ok_n 必须是 None 而不是 0。
+    # 以前写 0，judge 里 `ok_n is not None` 成立，每次开机都记一条
+    # 「聚合翻译全部不可达（0/5）」的假 FAIL —— 实测五家全都好好的。
+    out = {'engines': [], 'ok_n': None, 'n': 0, 'usable': True, 'byok': []}
     health = {}
     try:
         import translator
@@ -1603,7 +1606,10 @@ def judge(info, lang='zh'):
     tr = info.get('translate') or {}
     if tr and not tr.get('err'):
         eng = [x for x in tr.get('engines') or [] if not x.get('byok')]
-        if tr.get('ok_n') is not None:
+        # 第 572 项：没有一条真实探测结果（全是 None）时不做可达性判断
+        _probed = [x for x in eng if x.get('ok') is not None]
+        _all_unprobed = bool(eng) and not _probed
+        if tr.get('ok_n') is not None and not _all_unprobed:
             ok_n = int(tr.get('ok_n') or 0)
             n = int(tr.get('n') or 0)
             bad = [x['id'] for x in eng if x.get('ok') is False]

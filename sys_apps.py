@@ -213,9 +213,9 @@ def match(q, lang='zh', limit=5):
         return []
     hits = []
     for e in ENTRIES:
-        path = _target(e)
-        if not path:
-            continue
+        # 先看别名，命中才去解析路径。老写法对每个条目都先 _target()，
+        # 等于每次搜索都跑 20 多次 shutil.which / isfile；普通中文查询
+        # 根本不会命中系统程序，这 3~5ms 全是白花。别名不命中直接跳过。
         tier = None
         for a in _aliases(e, lang):
             if a == nq:
@@ -225,6 +225,9 @@ def match(q, lang='zh', limit=5):
                 if tier is None or tier > 1:
                     tier = 1
         if tier is None:
+            continue
+        path = _target(e)
+        if not path:
             continue
         hits.append((tier, -len(display_name(e, lang)), e, path))
     hits.sort(key=lambda t: (t[0], t[1]))

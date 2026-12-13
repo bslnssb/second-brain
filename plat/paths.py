@@ -37,6 +37,38 @@ def _home() -> str:
     return os.path.expanduser('~')
 
 
+def scan_roots(plat: str | None = None, home: str | None = None) -> list[str]:
+    """macOS 默认扫描根。
+
+    不能学 Windows 循环 C:–Z:：macOS 没有盘符，返回空就是首启「索引 0 条」的根因。
+    macOS 的「固定盘」等价物是用户主目录 + /Applications + /Volumes 下的外接卷。
+    主目录只扫一次，Library 由 scan_docs 的 SKIP_DIRS 排掉；不把 `/` 当根，
+    否则会去扫系统目录，既慢又全是噪声。
+    """
+    if platform_name(plat) != MAC:
+        return []
+    h = os.path.abspath(home or _home())
+    out: list[str] = []
+
+    def push(p: str) -> None:
+        if p and os.path.isdir(p):
+            q = os.path.normpath(p)
+            if q not in out:
+                out.append(q)
+
+    push(h)
+    push('/Applications')
+    push(os.path.join(h, 'Applications'))
+    try:
+        for name in sorted(os.listdir('/Volumes')):
+            if name.startswith('.') or name in ('Macintosh HD', 'Macintosh HD - Data'):
+                continue
+            push(os.path.join('/Volumes', name))
+    except OSError:
+        pass
+    return out
+
+
 def data_dir(plat: str | None = None, env: dict | None = None, install: str | None = None) -> str:
     """数据目录。Windows 保持现状（= 程序目录），只有 mac/linux 走系统约定。"""
     name = platform_name(plat)

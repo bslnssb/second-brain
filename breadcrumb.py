@@ -105,6 +105,42 @@ def add(action, **kv):
         return False
 
 
+# ---- 静默失败登记（第 543 项：修复必须留观测点） ---------------------------
+# 全项目有五百多处 `except: pass`。它们保证程序不崩，但也让「某个功能一直在
+# 悄悄失败」永远不出现在任何日志里 —— 用户只能说「有时候不太对」，我们只能说
+# 「没看到报错」。这里给一个极低成本的出口：不打印、不抛、不刷盘，只计数并进
+# 面包屑；异常报告会把 non-zero 的项整段附上。
+FAIL_COUNTS = {}
+
+
+def fail(where, exc=None):
+    """登记一次被吞掉的异常。where 用短枚举（'snip_prewarm'），别传路径。"""
+    try:
+        w = str(where or '')[:32] or 'unknown'
+        with _CTX['lock']:
+            FAIL_COUNTS[w] = FAIL_COUNTS.get(w, 0) + 1
+            n = FAIL_COUNTS[w]
+        # 只在第 1 次和每 20 次记面包屑，避免高频失败把环形缓冲冲干净
+        if n == 1 or n % 20 == 0:
+            add('fail', w=w, n=n)
+        if exc is not None and n == 1:
+            # 第一次带上异常类型名，够定位是哪一类问题（不落完整堆栈）
+            add('failx', w=w, t=type(exc).__name__)
+        return n
+    except Exception:
+        return 0
+
+
+def fail_summary(limit=12):
+    """异常报告用：返回 [(where, count)]，按次数降序。"""
+    try:
+        with _CTX['lock']:
+            rows = sorted(FAIL_COUNTS.items(), key=lambda kv: -kv[1])
+        return rows[:limit]
+    except Exception:
+        return []
+
+
 def _tick():
     try:
         persist()

@@ -57,6 +57,7 @@ import {
   checkUpdate,
   clearLicense,
   copyText,
+  openPath,
   openUrl,
   pickFolder,
   saveConfig,
@@ -67,11 +68,13 @@ import { baseName, dayLabel, dirName, fmtSize, fmtTime, midName, shortPath } fro
 // 第 332 项：详情灯箱 ← → 先翻页、翻到头才换文件
 import { resolveStep } from '../lib/paging'
 import { IconCheck, IconClose, IconCoffee, IconDoc, IconFile, IconFolder, IconFolderSearch, IconGear, IconGlobe, IconHelp, IconImage, IconInfo, IconKeyboard, IconList, IconMini, IconPlug, IconRobot, IconTerminal, IconTranslate, IconZip } from './icons'
-import { CMD_GROUP_LABEL, COMMANDS, type CmdGroup } from '../lib/commands'
+import { CMD_GROUP_LABEL, COMMANDS, disabledCommands, setCommandEnabled, type CmdGroup } from '../lib/commands'
 import { AiSection } from './AiSection'
+import { ThemeOrn } from './themeOrn'
 import { DataSources } from './DataSources'
-import { FileTypesSection } from './fileTypes'
+import { FileTypesSection, UsnSection } from './fileTypes'
 import { SemanticSettings } from './SemanticSettings'
+import { OcrAccelSettings } from './OcrAccelSettings'
 import { PerfPanel } from './perf'
 import { Maintenance } from './maintenance'
 import { AppearanceSection, Wallpaper } from './appearance'
@@ -93,6 +96,8 @@ import {
   type SlideText,
 } from './docview'
 import { DocViewModal } from './docmodal'
+/* 第 522 项：设置搜索用的「分区 -> 文案键」表，由 tmp/gen_set_keys.py 生成 */
+import { SET_KEYS } from './setKeys'
 
 /* ---------------------------------- 设置 ---------------------------------- */
 
@@ -122,6 +127,8 @@ type Props = {
   /** 第 358 项：「使用帮助」页里的两个按钮 —— 为什么搜不到 / 重看新手教程 */
   onOpenWhy?: () => void
   onReplayTour?: () => void
+  /** macOS：隐藏 Windows 专属分区/开关，不画“点了没反应”的按钮 */
+  isMac?: boolean
   /** 第 327 项：任何设置一落盘就回调一次，主界面据此立刻更新（左栏三块开关要用） */
   onSettings?: (p: Settings) => void
 }
@@ -155,6 +162,8 @@ export function ProxySection({
   const [now, setNow] = useState<{ mode?: string; url?: string; system?: string } | null>(null)
   const [msg, setMsg] = useState('')
   const [bad, setBad] = useState(false)
+  /** 第 511 项：只是提示（还没落盘 / 还没填完），不是成功也不是失败 —— 用中性色 */
+  const [hint, setHint] = useState(false)
   const [busy, setBusy] = useState(false)
 
   const load = () => {
@@ -175,8 +184,22 @@ export function ProxySection({
     setPac(pacUrl || '')
   }, [mode, host, port, pacUrl])
 
+  /** 第 511 项：切模式**不再立刻落盘**。
+   *  原来点一下「自定义」就立刻把 proxy_mode=custom 写进 settings.json，而地址还是
+   *  上一次留下的（本机就是 127.0.0.1:9）—— 那一瞬间整个应用直接断网。
+   *  现在：需要填地址的模式（自定义 / SOCKS / PAC）只切界面，等点「保存地址」时
+   *  把**模式和地址一起**存；不需要地址的模式（跟随系统 / 不使用 / WPAD）仍然立刻生效。 */
+  const NEED_ADDR = ['custom', 'socks', 'pac']
+
   const pick = (id: string) => {
     setM(id)
+    setBad(false)
+    if (NEED_ADDR.includes(id)) {
+      setHint(true)
+      setMsg(t('proxy_need_save'))
+      return
+    }
+    setHint(false)
     setMsg('')
     onSave({ proxy_mode: id })
     window.setTimeout(load, 500)
@@ -184,10 +207,26 @@ export function ProxySection({
 
   const apply = () => {
     if (m === 'pac') {
-      onSave({ proxy_pac_url: pac.trim() })
+      if (!pac.trim()) {
+        setBad(true)
+        setHint(false)
+        setMsg(t('proxy_need_save'))
+        return
+      }
+      onSave({ proxy_mode: 'pac', proxy_pac_url: pac.trim() })
     } else {
-      onSave({ proxy_host: h.trim(), proxy_port: Number(p) || 7890 })
+      const port = Number(p) || 0
+      if (!h.trim() || port < 1 || port > 65535) {
+        setBad(true)
+        setHint(false)
+        setMsg(t('proxy_need_save'))
+        return
+      }
+      onSave({ proxy_mode: m, proxy_host: h.trim(), proxy_port: port })
     }
+    setBad(false)
+    setHint(false)
+    setMsg('')
     window.setTimeout(load, 500)
   }
 
@@ -195,6 +234,7 @@ export function ProxySection({
     if (busy) return
     setBusy(true)
     setMsg('')
+    setHint(false)
     try {
       const r = await fetch('/api/proxy/test', {
         method: 'POST',
@@ -366,7 +406,11 @@ export function ProxySection({
           <div
             role="status"
             className={`mt-2 rounded-md border px-3 py-2 text-[12.5px] leading-5 ${
-              bad ? 'border-red-400/40 bg-red-500/5 text-red-500' : 'border-green-500/40 bg-green-500/5 text-green-600'
+              bad
+                ? 'border-red-400/40 bg-red-500/5 text-red-500'
+                : hint
+                  ? 'border-line bg-bg/60 text-sub'
+                  : 'border-green-500/40 bg-green-500/5 text-green-600'
             }`}
           >
             {msg}
@@ -419,8 +463,8 @@ const transLangOptions = () => [
 const TRANS_ENGINES = [
   { id: 'google', nameKey: 'te_google', noteKey: 'te_google_note' },
   { id: 'mymemory', nameKey: 'te_mymemory', noteKey: 'te_mymemory_note' },
-  // 第 295 项：Google 国内直连不通时，用户至少还有这家整句引擎（免密钥、直连可用）
-  { id: 'tencent', nameKey: 'te_tencent', noteKey: 'te_tencent_note' },
+  // 第 570 项：'tencent'（腾讯交互翻译）整条移除 —— 官方 transmart 主机 80/443 全不通、
+  // 产品页也变成错误页了。留一行「永远被跳过」的引擎比少一家更糟，老配置由后端静默丢弃。
   { id: 'youdao', nameKey: 'te_youdao', noteKey: 'te_youdao_note' },
   { id: 'baidu', nameKey: 'te_baidu', noteKey: 'te_baidu_note' },
   { id: 'iciba', nameKey: 'te_iciba', noteKey: 'te_iciba_note' },
@@ -455,17 +499,57 @@ function extraLabel(r: { extra?: string; extra_code?: string }): string {
   return r.extra_code ? t(`tx_${r.extra_code}`) : (r.extra || '')
 }
 
-/** 第 274 项：自带密钥卡片的字段定义（后端 /api/byok 的 specs 与此对应）。
- *  第 278 项：名称/提示/字段标签全部走 i18n。 */
+/** 第 274 项：自带密钥的字段定义（后端 /api/byok 的 specs 与此对应）。
+ *  第 278 项：名称/提示/字段标签全部走 i18n。
+ *  第 570 项：连接地址（base）单独渲染成一栏，不再挤进 model；model 恢复成「模型名」。 */
 const BYOK_FORMS = [
   { id: 'google_api', nameKey: 'te_google_api', hintKey: 'byok_hint_google', fields: [{ k: 'key', labelKey: 'te_field_api_key' }] },
-  { id: 'deepseek', nameKey: 'te_deepseek', hintKey: 'te_deepseek_hint', fields: [{ k: 'key', labelKey: 'te_field_api_key' }] },
+  { id: 'deepseek', nameKey: 'te_deepseek', hintKey: 'te_deepseek_hint', fields: [{ k: 'key', labelKey: 'te_field_api_key' }, { k: 'model', labelKey: 'te_field_model', def: 'deepseek-chat' }] },
   { id: 'deepl', nameKey: 'te_deepl', hintKey: 'byok_hint_deepl', fields: [{ k: 'key', labelKey: 'te_field_api_key' }] },
-  { id: 'openai', nameKey: 'te_openai', hintKey: 'byok_hint_openai', fields: [{ k: 'key', labelKey: 'te_field_api_key' }, { k: 'model', labelKey: 'te_field_model' }] },
+  { id: 'openai', nameKey: 'te_openai', hintKey: 'byok_hint_openai', fields: [{ k: 'key', labelKey: 'te_field_api_key' }, { k: 'model', labelKey: 'te_field_model', def: 'gpt-4o-mini' }] },
   { id: 'baidu_api', nameKey: 'te_baidu_api', hintKey: 'byok_hint_baidu', fields: [{ k: 'appid', labelKey: 'te_field_appid' }, { k: 'secret', labelKey: 'byok_field_secret' }] },
 ]
 
-/** 第 422 项：一张密钥卡的测试状态。code 由后端给，界面负责翻成当前语言。 */
+/** 第 570 项：后端 /api/byok 下发的每家连接信息 —— 界面按它显示「请求：POST …」，
+ *  跟 translator.byok_base() 是同一份口径，不在这边另编一套地址。 */
+type ByokSpec = {
+  id: string
+  base?: string
+  base_default?: string
+  path?: string
+  url?: string
+  required?: string[]
+}
+
+/** 与 translator._join_url 同规则：去尾斜杠；已经带着 path 就不再拼一次。 */
+export function joinUrl(base: string, path: string): string {
+  const b = String(base || '').trim().replace(/\/+$/, '')
+  if (!b) return ''
+  const p = String(path || '').trim()
+  if (!p) return b
+  if (b.endsWith(p)) return b
+  return b + (p.startsWith('/') ? p : '/' + p)
+}
+
+/** 第 570 项：界面上那条「请求：POST …」。留空就落回官方默认地址，
+ *  DeepL 按 key 后缀挑免费/付费域名 —— 和后端 byok_base 一致。 */
+export function byokPreviewUrl(
+  id: string,
+  spec: ByokSpec | undefined,
+  draftBase: string,
+  savedBase: string,
+  key: string
+): string {
+  let b = String(draftBase || '').trim() || String(savedBase || '').trim()
+  if (!b && id === 'deepl') {
+    b = String(key || '').trim().endsWith(':fx') ? 'https://api-free.deepl.com' : 'https://api.deepl.com'
+  }
+  if (!b) b = spec?.base_default || ''
+  return joinUrl(b, spec?.path || '')
+}
+
+/** 第 422 项：一张密钥卡的测试状态。code 由后端给，界面负责翻成当前语言。
+ *  第 570 项：多了 url —— 这次到底 POST 到哪条地址（失败时最有用）。 */
 type ByokTestState = {
   busy: boolean
   ok?: boolean
@@ -473,6 +557,7 @@ type ByokTestState = {
   ms?: number
   status?: number
   detail?: string
+  url?: string
 }
 
 /** 第 422 项：测试失败时把后端 code 翻成人话；原始细节只作为补充，密钥永不回显。 */
@@ -484,6 +569,7 @@ function byokErrText(st: ByokTestState): string {
     : st.code === 'model' ? 'byok_err_model'
     : st.code === 'network' ? 'byok_err_network'
     : st.code === 'timeout' ? 'byok_err_timeout'
+    : st.code === 'url' ? 'byok_err_path'
     : st.code === 'bad' ? 'byok_err_bad'
     : 'byok_err_http'
   let text = t(key)
@@ -518,20 +604,33 @@ export function TranslateSection({
   const [saveBusy, setSaveBusy] = useState('')
   /** 第 422 项：每张卡的「测试连接」状态（成功/失败/进行中），不落盘。 */
   const [byokTest, setByokTest] = useState<Record<string, ByokTestState>>({})
-  /** 第 346 项：自带密钥那五张卡默认折叠 —— 绝大多数人不会填，摆出来只是刷屏。
-   *  有任意一家已经配好密钥时自动展开（他要改/要清空，得看得见）。 */
-  const [byokOpen, setByokOpen] = useState(false)
+  /** 第 570 项：每家的连接信息（默认地址 / 接口路径），由 /api/byok 下发。
+   *  原来前端自己拼地址，填了中转站就对不上 —— 现在显示与请求同一份。 */
+  const [byokSpecs, setByokSpecs] = useState<Record<string, ByokSpec>>({})
+  /** 第 570 项：不再有「第二块密钥卡」，改成引擎行内的展开态（点「配置」开）。
+   *  已配好密钥的那几家自动展开，省得用户找不到自己填的地址。 */
+  const [byokPanels, setByokPanels] = useState<Record<string, boolean>>({})
   const byokReadyCount = Object.values(byokReady || {}).filter(Boolean).length
-  // 已经配好任意一家密钥 → 自动展开（用户要改/要清空，不能藏在折叠里）
   useEffect(() => {
-    if (byokReadyCount > 0) setByokOpen(true)
+    if (byokReadyCount <= 0) return
+    setByokPanels((prev) => {
+      const next = { ...prev }
+      for (const [id, ok] of Object.entries(byokReady || {})) if (ok) next[id] = true
+      return next
+    })
+    // byokReady 是父级每次渲染的新对象，只跟「配好几家」这个数走
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [byokReadyCount])
 
   useEffect(() => {
     fetch('/api/byok')
       .then((r) => r.json())
       .then((d) => {
-        if (d?.ok) setByokMasked(d.masked || {})
+        if (!d?.ok) return
+        setByokMasked(d.masked || {})
+        const map: Record<string, ByokSpec> = {}
+        for (const s of (Array.isArray(d.specs) ? d.specs : []) as ByokSpec[]) map[s.id] = s
+        setByokSpecs(map)
       })
       .catch(() => {})
   }, [])
@@ -547,6 +646,11 @@ export function TranslateSection({
       const d = await res.json()
       if (d?.ok) {
         setByokMasked(d.masked || {})
+        if (Array.isArray(d.specs)) {
+          const map: Record<string, ByokSpec> = {}
+          for (const s of d.specs as ByokSpec[]) map[s.id] = s
+          setByokSpecs(map)
+        }
         setByokDraft((prev) => ({ ...prev, [id]: {} }))
         // 后端会把配好的这家自动加进 trans_engines；这里同步一下，省得等轮询
         if (!clear && d.ready?.[id] && !enabledIds.includes(id)) {
@@ -583,6 +687,8 @@ export function TranslateSection({
           ms: typeof d?.ms === 'number' ? d.ms : undefined,
           status: typeof d?.status === 'number' ? d.status : undefined,
           detail: typeof d?.detail === 'string' ? d.detail : '',
+          // 第 570 项：后端回的是「它真打的那条地址」，不是前端猜的
+          url: typeof d?.url === 'string' ? d.url : '',
         },
       }))
     } catch {
@@ -700,188 +806,249 @@ export function TranslateSection({
           </div>
         </div>
 
-        {/* 第 268 项：逐引擎开关。原来是五个"已启用"死卡片，一次翻译五个都打，
-            慢的时候用户只能干等 —— 现在点一下就关，每次只请求勾上的那几个。 */}
+        {/* 第 268 项：逐引擎开关。第 570 项：把「引擎网格」和「自带密钥」两块并成一块 ——
+            点每行的「配置」就地展开连接地址 + 密钥 + 实际请求地址，不再有第二份重复列表。 */}
         <div className="rounded-lg border border-line bg-card p-4">
           <div className="text-[14px] font-medium text-ink">{t('trans_engines')}</div>
-          <div className="text-[12.5px] text-sub mt-0.5">{t('trans_engines_tip')}</div>
-          <div className="mt-3 grid grid-cols-2 sm:grid-cols-3 gap-2.5 text-[12.5px]">
+          <div className="text-[12.5px] text-sub mt-0.5 leading-5">{t('trans_engines_tip')}</div>
+          <div className="mt-3 space-y-1.5 text-[12.5px]">
             {TRANS_ENGINES.map((e) => {
               const on = onSet.has(e.id)
               const isLast = on && enabledIds.length === 1
               const nm = t(e.nameKey)
-              return (
-                <button
-                  key={e.id}
-                  type="button"
-                  onClick={() => toggle(e.id)}
-                  disabled={isLast}
-                  aria-pressed={on}
-                  aria-label={`${nm} ${on ? 'on' : 'off'}`}
-                  title={isLast ? t('trans_engines_tip') : nm}
-                  className={`flex items-center gap-2 p-2 rounded border text-left transition-colors ${
-                    on
-                      ? 'border-line/60 bg-bg/30 hover:border-accent/40'
-                      : 'border-line/40 bg-bg/10 hover:bg-bg/20'
-                  } ${isLast ? 'cursor-default' : 'cursor-pointer'}`}
-                >
-                  <span className={`w-2 h-2 shrink-0 rounded-full ${on ? 'bg-emerald-500' : 'bg-line'}`} />
-                  <span className={`font-medium ${on ? 'text-ink' : 'text-sub'}`}>{nm}</span>
-                  <span className={`text-[11px] ml-auto ${on ? 'text-sub' : 'text-sub/60'}`}>{t(e.noteKey)}</span>
-                  <span
-                    className={`relative ml-1 inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
-                      on ? 'bg-accent' : 'bg-line'
-                    }`}
-                  >
-                    <span
-                      className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${
-                        on ? 'left-[14px]' : 'left-0.5'
-                      }`}
-                    />
-                  </span>
-                </button>
-              )
-            })}
-          </div>
-        </div>
-
-        {/* 第 274 项：自带密钥。前五家是网页免密钥接口，额度按出口 IP 算（大家互相吃）；
-            填自己的密钥之后，请求走用户自己的账号额度，密钥只存在本机 settings.json。
-            第 346 项：这一整块默认折叠，标题行点一下展开（已有密钥时自动展开）。 */}
-        <div className="rounded-lg border border-line bg-card p-4">
-          <button
-            type="button"
-            onClick={() => setByokOpen((v) => !v)}
-            aria-expanded={byokOpen}
-            className="flex w-full items-start gap-2 text-left cursor-pointer"
-          >
-            <span className="mt-0.5 text-[12px] text-sub">{byokOpen ? '▾' : '▸'}</span>
-            <span className="min-w-0 flex-1">
-              <span className="block text-[14px] font-medium text-ink">{t('trans_byok_title')}</span>
-              {!byokOpen && (
-                <span className="mt-0.5 block text-[12.5px] text-sub leading-5">{t('trans_byok_collapsed')}</span>
-              )}
-            </span>
-            {!byokOpen && byokReadyCount > 0 && (
-              <span className="shrink-0 rounded border border-emerald-200 bg-emerald-50 px-1.5 py-0.5 text-[11px] text-emerald-700">
-                {t('trans_byok_ready_n').replace('{n}', String(byokReadyCount))}
-              </span>
-            )}
-          </button>
-          {byokOpen && (
-            <>
-              <div className="text-[12.5px] text-sub mt-0.5 leading-5">{t('trans_byok_tip')}</div>
-              <div className="mt-1 text-[11.5px] text-sub/65 leading-5">{t('byok_test_note')}</div>
-              <div className="mt-3 space-y-3">
-            {BYOK_FORMS.map((f) => {
-              const ready = !!byokReady?.[f.id]
-              const draft = byokDraft[f.id] || {}
-              const mask = byokMasked?.[f.id] || {}
-              const st = byokTest[f.id]
+              const form = BYOK_FORMS.find((f) => f.id === e.id)
+              const keyReady = !!byokReady?.[e.id]
+              const open = !!byokPanels[e.id]
+              const spec = byokSpecs[e.id]
+              const draft = byokDraft[e.id] || {}
+              const mask = byokMasked?.[e.id] || {}
+              const st = byokTest[e.id]
               const busy = !!st?.busy
-              const hasDraft = f.fields.some((fd) => !!String(draft[fd.k] || '').trim())
-              const canTest = ready || hasDraft
+              // 第 570 项：能不能点「测试连接」按这家**必填项**判断（必填项都在才允许），
+              // 只填了模型名或地址时不该给一个注定返回 empty 的按钮。
+              const requiredOk = !!form && (spec?.required || []).every(
+                (k) => !!(draft[k] || mask[k])
+              )
+              const canTest = keyReady || requiredOk
+              const preview = form
+                ? byokPreviewUrl(e.id, spec, draft.base || '', mask.base || '', draft.key || '')
+                : ''
               return (
-                <div key={f.id} className="rounded border border-line/60 bg-bg/20 p-2.5">
-                  <div className="flex items-center gap-2">
-                    <span className={`w-2 h-2 shrink-0 rounded-full ${ready ? 'bg-emerald-500' : 'bg-line'}`} />
-                    <span className="text-[13px] font-medium text-ink">{t(f.nameKey)}</span>
-                    <span className={`text-[11px] ${ready ? 'text-emerald-600' : 'text-sub/70'}`}>
-                      {ready ? t('trans_byok_ready') : t('trans_byok_empty')}
-                    </span>
-                  </div>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-5 text-sub/65">
-                    <span>{t(f.hintKey)}</span>
+                <div
+                  key={e.id}
+                  className={`rounded-md border transition-colors ${
+                    open
+                      ? 'border-accent/40 bg-bg/30'
+                      : on
+                        ? 'border-line/60 bg-bg/20'
+                        : 'border-line/40 bg-bg/10'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 px-2 py-1.5">
                     <button
                       type="button"
-                      onClick={() => openByokGuide(f.id, 'keys')}
-                      className="ml-auto text-accent hover:underline cursor-pointer"
+                      onClick={() => toggle(e.id)}
+                      disabled={isLast}
+                      aria-pressed={on}
+                      aria-label={`${nm} ${on ? 'on' : 'off'}`}
+                      title={isLast ? t('trans_engines_tip') : nm}
+                      className={`flex min-w-0 flex-1 items-center gap-2 text-left ${
+                        isLast ? 'cursor-default' : 'cursor-pointer'
+                      }`}
                     >
-                      ↗ {t('byok_get_key')}
+                      <span className={`w-2 h-2 shrink-0 rounded-full ${on ? 'bg-emerald-500' : 'bg-line'}`} />
+                      <span className={`shrink-0 font-medium ${on ? 'text-ink' : 'text-sub'}`}>{nm}</span>
+                      {form ? (
+                        <span
+                          className={`shrink-0 rounded border px-1 py-0.5 text-[10px] leading-none ${
+                            keyReady
+                              ? 'border-emerald-200 bg-emerald-50 text-emerald-700'
+                              : 'border-amber-300 bg-amber-50 text-amber-700'
+                          }`}
+                          title={keyReady ? t('trans_key_ok') : t('trans_key_missing')}
+                        >
+                          {keyReady ? t('trans_key_ok') : t('trans_key_missing')}
+                        </span>
+                      ) : null}
+                      {!form && (
+                        <span className={`ml-auto truncate text-[11px] ${on ? 'text-sub' : 'text-sub/60'}`}>
+                          {t(e.noteKey)}
+                        </span>
+                      )}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => openByokGuide(f.id, 'docs')}
-                      className="text-accent hover:underline cursor-pointer"
-                    >
-                      ↗ {t('byok_docs')}
-                    </button>
-                  </div>
-                  <div className="mt-2 flex flex-wrap items-center gap-2">
-                    {f.fields.map((fd) => (
-                      <input
-                        key={fd.k}
-                        type="password"
-                        value={draft[fd.k] ?? ''}
-                        onChange={(e) => {
-                          setByokDraft((prev) => ({ ...prev, [f.id]: { ...(prev[f.id] || {}), [fd.k]: e.target.value } }))
-                          // 改了输入，上一次的测试结论就过期了
-                          setByokTest((prev) => {
-                            if (!prev[f.id]) return prev
-                            const next = { ...prev }
-                            delete next[f.id]
-                            return next
-                          })
-                        }}
-                        placeholder={
-                          mask[fd.k]
-                            ? `${t('trans_byok_placeholder')} ${mask[fd.k]}`
-                            : `${t(fd.labelKey)}`
-                        }
-                        className="flex-1 min-w-[140px] rounded-md border border-line bg-bg/50 px-2.5 py-1.5 text-[12.5px] text-ink outline-none focus:border-accent"
-                      />
-                    ))}
-                    <button
-                      type="button"
-                      onClick={() => testByok(f.id)}
-                      disabled={busy || saveBusy === f.id || !canTest}
-                      className="flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-medium rounded-md border border-line/70 bg-bg/40 text-ink hover:bg-bg/60 disabled:opacity-50 disabled:cursor-default transition-colors cursor-pointer"
-                    >
-                      {busy && <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-ink/20 border-t-ink" />}
-                      <span>{busy ? t('byok_testing') : t('byok_test')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => saveByok(f.id, false)}
-                      disabled={saveBusy === f.id}
-                      className="px-3 py-1.5 text-[12.5px] font-medium bg-accent text-white rounded-md hover:opacity-90 disabled:opacity-50 transition-opacity cursor-pointer"
-                    >
-                      {saveBusy === f.id ? '…' : t('trans_byok_save')}
-                    </button>
-                    {ready && (
+                    {form && (
                       <button
                         type="button"
-                        onClick={() => saveByok(f.id, true)}
-                        className="px-2.5 py-1.5 text-[12px] text-sub hover:text-ink rounded-md border border-line/60 cursor-pointer"
+                        onClick={() => setByokPanels((prev) => ({ ...prev, [e.id]: !prev[e.id] }))}
+                        aria-expanded={open}
+                        aria-label={`${nm} ${open ? t('te_cfg_hide') : t('te_cfg')}`}
+                        className={`shrink-0 rounded border px-1.5 py-0.5 text-[11px] cursor-pointer transition-colors ${
+                          open ? 'border-accent/50 text-accent' : 'border-line/60 text-sub hover:text-ink'
+                        }`}
                       >
-                        {t('trans_byok_clear')}
+                        {open ? t('te_cfg_hide') : t('te_cfg')} {open ? '▴' : '▾'}
                       </button>
                     )}
-                  </div>
-                  {st && !st.busy && (
-                    <div
-                      aria-live="polite"
-                      className={`mt-1.5 text-[11.5px] leading-5 break-words ${
-                        st.ok ? 'text-emerald-600' : 'text-rose-600'
-                      }`}
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={on}
+                      onClick={() => toggle(e.id)}
+                      disabled={isLast}
+                      aria-label={`${nm} switch`}
+                      className={`relative inline-flex h-4 w-7 shrink-0 items-center rounded-full transition-colors ${
+                        isLast ? 'cursor-default' : 'cursor-pointer'
+                      } ${on ? 'bg-accent' : 'bg-line'}`}
                     >
-                      {st.ok ? (
-                        <span>
-                          ✓ {t('byok_test_ok')}
-                          {typeof st.ms === 'number' ? ` · ${st.ms} ms` : ''}
-                          {st.detail ? ` · ${st.detail}` : ''}
+                      <span
+                        className={`absolute top-0.5 h-3 w-3 rounded-full bg-white transition-all ${
+                          on ? 'left-[14px]' : 'left-0.5'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                  {form && open && (
+                    <div className="border-t border-line/50 px-2.5 pb-2.5 pt-2">
+                      {/* 第 570 项：先讲清这家要什么、去哪儿拿，再给连接地址 */}
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] leading-5 text-sub/65">
+                        <span>{t(form.hintKey)}</span>
+                        <button
+                          type="button"
+                          onClick={() => openByokGuide(e.id, 'keys')}
+                          className="ml-auto text-accent hover:underline cursor-pointer"
+                        >
+                          ↗ {t('byok_get_key')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openByokGuide(e.id, 'docs')}
+                          className="text-accent hover:underline cursor-pointer"
+                        >
+                          ↗ {t('byok_docs')}
+                        </button>
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <input
+                          type="text"
+                          value={draft.base ?? ''}
+                          onChange={(ev) => {
+                            setByokDraft((prev) => ({
+                              ...prev,
+                              [e.id]: { ...(prev[e.id] || {}), base: ev.target.value },
+                            }))
+                            setByokTest((prev) => {
+                              if (!prev[e.id]) return prev
+                              const next = { ...prev }
+                              delete next[e.id]
+                              return next
+                            })
+                          }}
+                          placeholder={mask.base ? mask.base : `${t('te_field_base')} · ${t('te_base_ph')}`}
+                          aria-label={`${nm} ${t('te_field_base')}`}
+                          className="min-w-[200px] flex-1 rounded-md border border-line bg-bg/50 px-2.5 py-1.5 text-[12px] text-ink outline-none focus:border-accent"
+                        />
+                        <span className="text-[11px] leading-5 text-sub/55">
+                          {t('te_base_default')} {spec?.base_default || '—'}
                         </span>
-                      ) : (
-                        <span>✕ {t('byok_test_fail')} · {byokErrText(st)}</span>
+                      </div>
+                      <div className="mt-1 text-[11px] leading-5 text-sub/55">{t('te_base_tip')}</div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        {form.fields.map((fd) => (
+                          <input
+                            key={fd.k}
+                            type="password"
+                            value={draft[fd.k] ?? ''}
+                            onChange={(ev) => {
+                              setByokDraft((prev) => ({
+                                ...prev,
+                                [e.id]: { ...(prev[e.id] || {}), [fd.k]: ev.target.value },
+                              }))
+                              setByokTest((prev) => {
+                                if (!prev[e.id]) return prev
+                                const next = { ...prev }
+                                delete next[e.id]
+                                return next
+                              })
+                            }}
+                            placeholder={
+                              mask[fd.k]
+                                ? `${t('trans_byok_placeholder')} ${mask[fd.k]}`
+                                : fd.def
+                                  ? `${t(fd.labelKey)} · ${fd.def}`
+                                  : t(fd.labelKey)
+                            }
+                            aria-label={`${nm} ${t(fd.labelKey)}`}
+                            className="min-w-[150px] flex-1 rounded-md border border-line bg-bg/50 px-2.5 py-1.5 text-[12px] text-ink outline-none focus:border-accent"
+                          />
+                        ))}
+                      </div>
+                      {/* 第 570 项：把「这次真会打的地址」摆出来 —— 地址错和密钥错能一眼分开 */}
+                      <div className="mt-1.5 break-all rounded bg-bg/40 px-2 py-1 text-[11px] leading-5 text-sub/75">
+                        {t('te_req_line').replace('{url}', preview || '—')}
+                      </div>
+                      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => testByok(e.id)}
+                          disabled={busy || saveBusy === e.id || !canTest}
+                          className="flex items-center gap-1.5 px-3 py-1.5 text-[12.5px] font-medium rounded-md border border-line/70 bg-bg/40 text-ink hover:bg-bg/60 disabled:opacity-50 disabled:cursor-default transition-colors cursor-pointer"
+                        >
+                          {busy && (
+                            <span className="inline-block h-3 w-3 animate-spin rounded-full border-2 border-ink/20 border-t-ink" />
+                          )}
+                          <span>{busy ? t('byok_testing') : t('byok_test')}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => saveByok(e.id, false)}
+                          disabled={saveBusy === e.id}
+                          className="px-3 py-1.5 text-[12.5px] font-medium bg-accent text-white rounded-md hover:opacity-90 disabled:opacity-50 transition-opacity cursor-pointer"
+                        >
+                          {saveBusy === e.id ? '…' : t('trans_byok_save')}
+                        </button>
+                        {keyReady && (
+                          <button
+                            type="button"
+                            onClick={() => saveByok(e.id, true)}
+                            className="px-2.5 py-1.5 text-[12px] text-sub hover:text-ink rounded-md border border-line/60 cursor-pointer"
+                          >
+                            {t('trans_byok_clear')}
+                          </button>
+                        )}
+                      </div>
+                      {st && !st.busy && (
+                        <div
+                          aria-live="polite"
+                          className={`mt-1.5 text-[11.5px] leading-5 break-words ${
+                            st.ok ? 'text-emerald-600' : 'text-rose-600'
+                          }`}
+                        >
+                          {st.ok ? (
+                            <span>
+                              ✓ {t('byok_test_ok')}
+                              {typeof st.ms === 'number' ? ` · ${st.ms} ms` : ''}
+                              {st.detail ? ` · ${st.detail}` : ''}
+                            </span>
+                          ) : (
+                            <span>
+                              ✕ {t('byok_test_fail')} · {byokErrText(st)}
+                            </span>
+                          )}
+                          {st.url ? (
+                            <span className="mt-0.5 block text-[10.5px] leading-4 text-sub/60 break-all">
+                              POST {st.url}
+                            </span>
+                          ) : null}
+                        </div>
                       )}
+                      <div className="mt-1 text-[10.5px] leading-4 text-sub/50">{t('byok_test_note')}</div>
                     </div>
                   )}
                 </div>
               )
             })}
-              </div>
-            </>
-          )}
+          </div>
+          <div className="mt-2.5 text-[11.5px] leading-5 text-sub/65">{t('trans_byok_tip')}</div>
         </div>
 
         {/* 实时翻译测试卡片 */}
@@ -956,9 +1123,53 @@ export function TranslateSection({
 }
 
 
+/* 第 541 项：网络搜索引擎行首放真图标。
+   图片是打包前抓下来的品牌 favicon（`web/public/se/*.png`，32×32，共 12 个），
+   跟着 dist 一起进安装包，运行时零联网 —— 不能在设置页去拉 favicon 服务。
+   认不出的域名（用户自己加的引擎）落成「首字母色块」；img 万一加载失败，
+   onError 把自己藏起来，底下那块色块就露出来，不会留一个破图图标。 */
+const ENGINE_ICONS: [string, string][] = [
+  ['baidu.com', 'baidu'],
+  ['taobao.com', 'taobao'],
+  ['douyin.com', 'douyin'],
+  ['xiaohongshu.com', 'xiaohongshu'],
+  ['bilibili.com', 'bilibili'],
+  ['google.com', 'google'],
+  ['youtube.com', 'youtube'],
+  ['tiktok.com', 'tiktok'],
+  ['bing.com', 'bing'],
+  ['yandex.com', 'yandex'],
+  ['wikipedia.org', 'wikipedia'],
+  ['github.com', 'github'],
+]
+
+/** 按域名查图标文件（`zh.wikipedia.org` / `search.bilibili.com` 这类子域也算）。 */
+function engineIcon(url: string): string {
+  let host = ''
+  try {
+    host = new URL(url).hostname.toLowerCase()
+  } catch {
+    return ''
+  }
+  if (!host) return ''
+  for (const [dom, file] of ENGINE_ICONS) {
+    if (host === dom || host.endsWith('.' + dom)) return file
+  }
+  return ''
+}
+
+const BADGE_COLORS = ['#3b82f6', '#ef4444', '#f59e0b', '#10b981', '#8b5cf6', '#ec4899', '#0ea5e9', '#f97316']
+
+/** 同一条引擎每次进来颜色要一样，所以按标题取散列，不用随机数。 */
+function badgeColor(title: string): string {
+  let h = 0
+  for (let i = 0; i < title.length; i += 1) h = (h * 31 + title.charCodeAt(i)) % 997
+  return BADGE_COLORS[h % BADGE_COLORS.length]
+}
+
 /* 第 203 项：网络搜索。关键字 + 空格切换引擎，回车由后端用系统浏览器打开。
    引擎表只存在本机 settings.json，默认一条都不联网，只有用户主动回车才打开。 */
-function WebSearchSection({
+export function WebSearchSection({
   engines, defaults, onChange,
 }: {
   engines: { key: string; title: string; url: string; enabled?: boolean }[]
@@ -979,6 +1190,8 @@ function WebSearchSection({
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
   }, [demoZoom])
+  // 第 547 项：手风琴 —— 一次只展开一行，点别的行就自动收起上一行
+  const [openRow, setOpenRow] = useState<number | null>(null)
   const upd = (i: number, field: string, val: string | boolean) => {
     const next = engines.map((e, j) => (j === i ? { ...e, [field]: val } : e))
     onChange(next)
@@ -1057,35 +1270,163 @@ function WebSearchSection({
         </div>,
         document.body,
       )}
-      {/* 第 216 项：列标题 —— 「g / b」这些关键字光看值猜不出含义，给每列表头
-          （复用输入框的占位符键，不新增 i18n 键）。 */}
-      <div className="flex items-center gap-1 text-[12px] text-sub/80">
-        <span className="w-24 shrink-0 px-3">{t('web_search_key')}</span>
-        <span className="w-40 shrink-0 px-3">{t('web_search_title')}</span>
-        <span className="min-w-0 flex-1 px-3">{t('web_search_url')}</span>
-        <span className="w-4 shrink-0" />
+      {/* 第 547 项：12 行 × 4 个输入框铺满一屏，用户说「太拥挤」。改成一行一个引擎的
+          紧凑清单：默认只露 图标 + 关键字 + 标题，点哪行就在它下面展开这一行的编辑
+          （一次只开一行，手风琴）。勾选和删除留在行尾，且不触发展开。 */}
+      <div className="mt-2 flex items-center justify-between gap-3 text-[12px] text-sub/75">
+        <span>{t('web_search_row_hint')}</span>
+        <span className="tabular-nums">{engines.length}</span>
       </div>
-      <div className="mt-1.5 space-y-3.5">
-        {engines.map((e, i) => (
-          <div key={i} className="flex items-center gap-1">
-            <input className={`${cls} w-24`} value={e.key} placeholder={t('web_search_key')}
-              onChange={(ev) => upd(i, 'key', ev.target.value)} />
-            <input className={`${cls} w-40`} value={e.title} placeholder={t('web_search_title')}
-              onChange={(ev) => upd(i, 'title', ev.target.value)} />
-            <input className={`${cls} min-w-0 flex-1`} value={e.url} placeholder={t('web_search_url')}
-              onChange={(ev) => upd(i, 'url', ev.target.value)} />
-            <input type="checkbox" className="h-4 w-4 accent-accent" checked={e.enabled !== false}
-              title={t('web_search_enable')}
-              onChange={(ev) => upd(i, 'enabled', ev.target.checked)} />
-            <button className="px-1.5 text-[16px] leading-none text-sub hover:text-ink"
-              title={t('web_search_del')}
-              onClick={() => onChange(engines.filter((_, j) => j !== i))}>×</button>
-          </div>
-        ))}
+      <div className="mt-1.5 space-y-1.5">
+        {engines.map((e, i) => {
+          const open = openRow === i
+          const icon = engineIcon(e.url)
+          const letter = (e.title || e.key || '?').trim().slice(0, 1).toUpperCase() || '?'
+          // 标题没填时拿网址的域名顶上，总比一行空白强
+          let host = ''
+          try {
+            host = new URL(e.url.replace('{query}', 'x')).hostname.replace(/^www\./, '')
+          } catch {
+            host = ''
+          }
+          return (
+            <div
+              key={i}
+              className={`overflow-hidden rounded-lg border transition-colors ${
+                open ? 'border-accent/45 bg-card/70' : 'border-line/60 bg-card/40'
+              }`}
+            >
+              <div
+                role="button"
+                tabIndex={0}
+                aria-expanded={open}
+                onClick={() => setOpenRow(open ? null : i)}
+                onKeyDown={(ev) => {
+                  if (ev.key === 'Enter' || ev.key === ' ') {
+                    ev.preventDefault()
+                    setOpenRow(open ? null : i)
+                  }
+                }}
+                className="flex cursor-pointer items-center gap-2.5 px-3 py-1.5 hover:bg-card/70 focus:outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-accent/50"
+              >
+                <span
+                  className="relative h-[18px] w-[18px] shrink-0 overflow-hidden rounded-[4px]"
+                  title={e.title || e.key}
+                  aria-hidden="true"
+                >
+                  <span
+                    className="absolute inset-0 grid place-items-center text-[10px] font-semibold leading-none text-white"
+                    style={{ background: badgeColor(e.title || e.key || '?') }}
+                  >
+                    {letter}
+                  </span>
+                  {icon && (
+                    <img
+                      src={`/web/se/${icon}.png`}
+                      alt=""
+                      width={18}
+                      height={18}
+                      className="absolute inset-0 h-full w-full bg-white object-contain"
+                      onError={(ev) => {
+                        ev.currentTarget.style.display = 'none'
+                      }}
+                    />
+                  )}
+                </span>
+                <span
+                  className={`w-[52px] shrink-0 truncate rounded bg-bg px-1.5 py-[1px] text-center font-mono text-[11.5px] ${
+                    e.key ? 'text-sub' : 'text-sub/45'
+                  }`}
+                  title={e.key || t('web_search_key')}
+                >
+                  {e.key || '—'}
+                </span>
+                <span
+                  className={`min-w-0 flex-1 truncate text-[13.5px] ${
+                    e.enabled === false ? 'text-sub/55 line-through' : 'text-ink'
+                  }`}
+                >
+                  {e.title || host || t('web_search_untitled')}
+                </span>
+                {host && e.title && (
+                  <span className="hidden min-w-0 max-w-[34%] shrink-0 truncate text-[12px] text-sub/60 sm:block">
+                    {host}
+                  </span>
+                )}
+                <input
+                  type="checkbox"
+                  className="h-4 w-4 shrink-0 accent-accent"
+                  checked={e.enabled !== false}
+                  title={t('web_search_enable')}
+                  aria-label={`${t('web_search_enable')} · ${e.title || e.key || i + 1}`}
+                  onClick={(ev) => ev.stopPropagation()}
+                  onChange={(ev) => upd(i, 'enabled', ev.target.checked)}
+                />
+                <button
+                  type="button"
+                  className="shrink-0 px-1.5 text-[16px] leading-none text-sub hover:text-ink"
+                  title={t('web_search_del')}
+                  aria-label={`${t('web_search_del')} · ${e.title || e.key || i + 1}`}
+                  onClick={(ev) => {
+                    ev.stopPropagation()
+                    setOpenRow(null)
+                    onChange(engines.filter((_, j) => j !== i))
+                  }}
+                >
+                  ×
+                </button>
+                <span
+                  className={`shrink-0 text-[10px] leading-none text-sub/60 transition-transform ${
+                    open ? 'rotate-180' : ''
+                  }`}
+                  aria-hidden="true"
+                >
+                  ▾
+                </span>
+              </div>
+              {open && (
+                <div className="grid gap-2.5 border-t border-line/50 px-3 py-3">
+                  <label className="grid gap-1">
+                    <span className="text-[12px] text-sub">{t('web_search_key')}</span>
+                    <input
+                      className={`${cls} w-40 font-mono`}
+                      value={e.key}
+                      placeholder="b"
+                      onChange={(ev) => upd(i, 'key', ev.target.value)}
+                    />
+                  </label>
+                  <label className="grid gap-1">
+                    <span className="text-[12px] text-sub">{t('web_search_title')}</span>
+                    <input
+                      className={`${cls} w-full max-w-[360px]`}
+                      value={e.title}
+                      placeholder="Baidu"
+                      onChange={(ev) => upd(i, 'title', ev.target.value)}
+                    />
+                  </label>
+                  <label className="grid gap-1">
+                    <span className="text-[12px] text-sub">{t('web_search_url')}</span>
+                    <input
+                      className={`${cls} w-full font-mono`}
+                      value={e.url}
+                      placeholder="https://example.com/s?q={query}"
+                      spellCheck={false}
+                      onChange={(ev) => upd(i, 'url', ev.target.value)}
+                    />
+                  </label>
+                </div>
+              )}
+            </div>
+          )
+        })}
       </div>
       <div className="mt-3 flex items-center gap-2">
         <button className="rounded-md border border-line px-3 py-2 text-[13px] text-sub hover:text-ink"
-          onClick={() => onChange([...engines, { key: '', title: '', url: '', enabled: true }])}>
+          onClick={() => {
+            onChange([...engines, { key: '', title: '', url: '', enabled: true }])
+            // 第 547 项：新增的那行直接展开 —— 加完不用再点一次才看得见输入框
+            setOpenRow(engines.length)
+          }}>
           + {t('web_search_add')}
         </button>
         <button
@@ -1114,31 +1455,16 @@ function WebSearchSection({
 
 /* 第 358 项：设置「使用帮助」页的分段渲染（原来 HelpModal 里的 Section 搬出来）。
    和热键页共用同一份 kbd 样式，视觉上两页看起来是一套东西。 */
-const HelpSection = (title: string, rows: [string, string][]) => (
-  <div className="min-w-0">
-    <div className="pb-2 text-[13px] font-semibold text-accent">{title}</div>
-    <div className="flex flex-col gap-1.5">
-      {rows.map(([k, v]) => (
-        <div key={k + v} className="flex items-start gap-2.5">
-          <kbd className="mt-[1px] h-6 min-w-[74px] shrink-0 rounded border border-line bg-card px-2 text-center text-[11px] leading-[22px]">
-            {k}
-          </kbd>
-          <span className="text-[12.5px] leading-6 text-ink/90">{v}</span>
-        </div>
-      ))}
-    </div>
-  </div>
-)
-
 /* 设置里的开关：常规设置与「关于 → 匿名使用统计」共用同一套外观。 */
-function Toggle({ on, onClick, label }: { on: boolean; onClick: () => void; label: string }) {
+function Toggle({ on, onClick, label, disabled }: { on: boolean; onClick: () => void; label: string; disabled?: boolean }) {
   return (
     <button
       role="switch"
       aria-checked={on}
       aria-label={label}
+      disabled={disabled}
       onClick={onClick}
-      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${on ? 'bg-accent' : 'bg-line'}`}
+      className={`relative h-6 w-11 shrink-0 rounded-full transition-colors ${on ? 'bg-accent' : 'bg-line'} ${disabled ? 'cursor-default opacity-50' : ''}`}
     >
       <span
         className={`absolute top-[3px] h-[18px] w-[18px] rounded-full bg-white transition-all ${on ? 'left-[23px]' : 'left-[3px]'}`}
@@ -1147,12 +1473,51 @@ function Toggle({ on, onClick, label }: { on: boolean; onClick: () => void; labe
   )
 }
 
-export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall, wallOn, onRefreshed, onPickSearch, currentQ, onOpenOcr, ocrRunning, onOpenSupport, startSec, onSettings, onOpenWhy, onReplayTour }: Props) {
+export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall, wallOn, onRefreshed, onPickSearch, currentQ, onOpenOcr, ocrRunning, onOpenSupport, startSec, onSettings, onOpenWhy, onReplayTour, isMac = false }: Props) {
   const [s, setS] = useState<Settings>({ hotkey: true, theme: 'auto', lang: 'zh' })
   /* 第 415 项：设置 GET 还没回来时用户就点了按钮，晚到的整包 setS 会把刚点的
      22px 覆盖回旧值。记一下「用户已经动过」，回来时只补没动过的键。 */
   const sTouched = useRef(false)
   const [auto, setAuto] = useState(false)
+  const [autoSource, setAutoSource] = useState<'run' | 'admin' | ''>('')
+  const [autoBusy, setAutoBusy] = useState(false)
+  /* 第 573 项：开机启动是「普通 Run 键 + 管理员计划任务」的总状态。
+     以前常规页只看 Run 键，计划任务接管后就显示成未勾选，用户会去补勾，
+     结果登录时多一条普通启动项。这里统一读 /api/autostart 的合并结果，
+     关的时候后端会连计划任务一起删，不留下「关了还启动」。 */
+  const applyAutostart = (r: { on?: boolean; source?: string }) => {
+    setAuto(!!r.on)
+    setAutoSource(r.source === 'admin' ? 'admin' : r.source === 'run' ? 'run' : '')
+  }
+  const loadAutostart = () =>
+    getAutostart().then(applyAutostart).catch(() => {})
+  const toggleAutostart = async () => {
+    if (autoBusy) return
+    const next = !auto
+    setAutoBusy(true)
+    setAuto(next)
+    try {
+      const r = await setAutostart(next)
+      applyAutostart(r)
+      if (r.ok === false) {
+        await loadAutostart()
+        return
+      }
+      // 计划任务删除/安装可能走 UAC，HTTP 先返回 pending；再轮询到真实状态。
+      if (r.pending || !!r.on !== next) {
+        for (let i = 0; i < 20; i++) {
+          await new Promise((resolve) => setTimeout(resolve, 1000))
+          const st = await getAutostart()
+          applyAutostart(st)
+          if (!!st.on === next) break
+        }
+      }
+    } catch {
+      await loadAutostart()
+    } finally {
+      setAutoBusy(false)
+    }
+  }
   /* 第 454 项：自定义唤出键 —— 点「自定义」进入录制态，按下组合键就保存。
      录制态用 window 捕获阶段的 keydown，避免被搜索框之类先吃掉。 */
   const [hkCap, setHkCap] = useState(false)
@@ -1168,11 +1533,16 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   const [usageShow, setUsageShow] = useState(false)
   const [usageText, setUsageText] = useState('')
   const [usageMsg, setUsageMsg] = useState('')
+  /* 第 506 项：命令页勾选框是真的能关的 —— 关掉后主窗同一关键字退回普通搜索。 */
+  const [cmdOff, setCmdOff] = useState<Set<string>>(() => disabledCommands())
   const [scopeOpen, setScopeOpen] = useState(false)
   /** 范围编辑态：以前这块只读，用户发现范围不对只能去旧界面改 */
   const [editing, setEditing] = useState(false)
   const [eDirs, setEDirs] = useState<string[]>([])
   const [eExcl, setEExcl] = useState<string[]>([])
+  /* 第 565 项之后用户追加要求：「修改应该也要能修改索引范围，而不只是能修改排除范围」。
+     所以编辑态多一个「索引全部固定盘 / 只索引指定文件夹」的选择，跟着 beginEdit 一起初始化。 */
+  const [eMode, setEMode] = useState<'auto' | 'list'>('auto')
   const [dirIn, setDirIn] = useState('')
   const [netIn, setNetIn] = useState('')
   // 第 294 项（C）：只读态的「添加网络位置」按钮要能把焦点直接落到那个输入框，
@@ -1187,6 +1557,17 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   const [diagItems, setDiagItems] = useState<PreviewDiag[]>([])
   const [diagMeta, setDiagMeta] = useState({ count: 0, concurrency: 2, active: 0, peak: 0 })
   const [resetBusy, setResetBusy] = useState(false)
+  /** 第 511 项：保存设置失败的原因（原来静默吞掉，用户只会觉得「点了没反应」） */
+  const [saveErr, setSaveErr] = useState('')
+  const [manualOpen, setManualOpen] = useState(false)
+  useEffect(() => {
+    if (!manualOpen) return
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setManualOpen(false)
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [manualOpen])
   const [scopeMsg, setScopeMsg] = useState<{ ok: boolean; text: string } | null>(null)
   // 第 294 项（E）：保存只写 scope.json，索引本身不会动；这里做「保存后一键按新范围更新」，
   // 免得用户看到「已保存」却不知道要再去维护区点一次，也免得以为加进去就能搜到。
@@ -1194,6 +1575,42 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   const updTimer = useRef<number | null>(null)
   // 第 207 项：当前所在的分类页；每次打开抽屉都回到「常规设置」
   const [sec, setSec] = useState<SecId>('general')
+  /* 第 522 项：设置页搜索框。14 个分区、几百个选项，找「行高」这种只能一节节点，
+     所以按 SET_KEYS（分区 -> 该分区出现过的文案键）把关键词落到具体分节：
+     导航栏变成结果列表，点一条切过去，并把命中那一行滚到中间闪一下。 */
+  const [sq, setSq] = useState('')
+  const [flash, setFlash] = useState<{ id: SecId; label: string; n: number } | null>(null)
+  /* 第 544 项：文件搜索页原来把 8 个区块串成一屏 —— 索引范围卡里还塞着 19 类文件表
+     和 USN 权限块，首屏要滚三屏，用户原话「太丑了」。照归一「外观」页的做法改成
+     页内分层：顶部一条分段栏，一次只铺一层，每层的东西一屏能看完。 */
+  const [fsub, setFsub] = useState<'scope' | 'types' | 'search' | 'tools'>('scope')
+  const bodyRef = useRef<HTMLDivElement | null>(null)
+
+  /* 滚到命中的那一行并闪一下边框。只认最内层的纯文本节点（标题 span），
+     再往上找一层的 Row 容器上色 —— 不碰业务 DOM 结构。
+     两个坑：① 这个 effect 必须放在 `if (!open) return null` 之前，否则抽屉一开
+     就比上一次渲染多跑一个 hook，React #310 直接把整页打成白屏；
+     ② 不能用 requestAnimationFrame —— 窗口在后台时 WebView2 会把 rAF 掐掉，
+     实测类名压根没加上（用户切回来也看不到闪）；effect 本身就在 commit 之后，
+     直接查 DOM 即可。 */
+  useEffect(() => {
+    if (!flash) return
+    const root = bodyRef.current
+    if (!root) return
+    const nodes = Array.from(root.querySelectorAll('span,div,label,b')) as HTMLElement[]
+    const hit = nodes.find((e) => !e.children.length && (e.textContent || '').trim() === flash.label)
+    if (!hit) return
+    const box = hit.closest('div') || hit
+    /* jsdom（单测环境）没有 scrollIntoView，真机 WebView2 有 —— 加个守卫，
+       不然一条单测就能把设置页打挂。 */
+    if (typeof hit.scrollIntoView === 'function') hit.scrollIntoView({ block: 'center', behavior: 'smooth' })
+    box.classList.add('set-flash')
+    const timer = window.setTimeout(() => box.classList.remove('set-flash'), 1600)
+    return () => {
+      window.clearTimeout(timer)
+      box.classList.remove('set-flash')
+    }
+  }, [flash])
   // 第 216 项：抽屉头部条 = 第二个拖动把手（与标题栏同一套逻辑）
   const drag = useTitlebarDrag()
 
@@ -1230,8 +1647,8 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     getSettings()
       .then((r) => setS((cur) => {
         const theme = localStorage.getItem('sb_theme') || r.theme || 'auto'
-        /* 界面字号落在本机（后端 settings.json 目前不认这个键，不值得为它重打 exe），
-           所以打开设置时用 localStorage 兜底，否则刚选的档位会跳回 100%。 */
+        /* 界面字号（第 511 项起也落 settings.json）：打开设置时以后端为准，
+           老配置里没有这个键才用 localStorage 兜底，否则刚选的档位会跳回 100%。 */
         const lz = Number(localStorage.getItem('sb_ui_zoom'))
         const base = {
           ...r,
@@ -1246,7 +1663,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
         return sTouched.current ? { ...base, ...cur, theme: cur.theme || theme } : { ...base, theme }
       }))
       .catch(() => {})
-    getAutostart().then((r) => setAuto(!!r.on)).catch(() => {})
+    void loadAutostart()
     getStats().then(setStats).catch(() => {})
     getUsage().then(setUsage).catch(() => {})
     // 索引范围：用户在设置里最想知道「到底扫了我哪些文件夹」，别只给一个总数
@@ -1254,9 +1671,16 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     // 每次打开设置都退回只读 + 回到第一页，避免上次没保存的草稿/页面留在界面上
     setEditing(false)
     setScopeMsg(null)
+    setCmdOff(disabledCommands())
     // 第 301 项：普通打开回「常规设置」；从「关于」入口进来直接落到关于分区。
     setSec(startSec || 'general')
   }, [open, startSec])
+
+  // macOS 没有快搜窗/全局热键/Listary 命令；深链落到这些分区时回常规页，
+  // 不能留一个导航里根本不存在的空白页。
+  useEffect(() => {
+    if (isMac && ['hotkey', 'commands', 'mini'].includes(sec)) setSec('general')
+  }, [isMac, sec])
 
   /* 第 454 项：录制组合键。纯修饰键先显示「Ctrl + …」，按到主键才提交；
      Esc 取消。校验只做前端能做的（至少 Ctrl/Alt/Win），冲突由后端注册结果说了算。 */
@@ -1411,7 +1835,16 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   const patch = (p: Settings) => {
     sTouched.current = true
     setS((cur) => ({ ...cur, ...p }))
-    saveSettings(p).catch(() => {})
+    // 第 511 项：保存失败不能静默吞掉。原来 catch(() => {}) —— 用户点了没反应，
+    // 也不知道为什么（典型：自定义搜索引擎网址里少了 {query}，后端把那条丢了）。
+    // 现在把后端给的原因显示出来，并把界面回滚到服务端真值。
+    saveSettings(p).catch((e: unknown) => {
+      setSaveErr(t('e_settings_save').replace('{e}', e instanceof Error ? e.message : String(e)))
+      window.setTimeout(() => setSaveErr(''), 9000)
+      void getSettings()
+        .then((r) => setS((cur) => ({ ...cur, ...r })))
+        .catch(() => {})
+    })
     // 第 462 项 P2：托盘开关要即时生效，不等下一次启动。
     if ('tray_hidden' in p) {
       const bridge = (window as unknown as {
@@ -1459,6 +1892,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   const beginEdit = (focusNet = false) => {
     setEDirs(cfg?.scope?.include_dirs ? [...cfg.scope.include_dirs] : [])
     setEExcl(cfg?.scope?.exclude_dirs ? [...cfg.scope.exclude_dirs] : [])
+    setEMode((cfg?.scope?.body_scope ?? 'auto') === 'list' ? 'list' : 'auto')
     setDirIn('')
     setNetIn('')
     setExclIn('')
@@ -1483,6 +1917,10 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   }
 
   const hasBridge = !!(window as unknown as { pywebview?: { api?: unknown } }).pywebview?.api
+
+  // 第 537 项：正文范围默认 auto（全盘，只维护排除清单）。老配置没有这个字段时
+  // 后端也按 auto 跑，所以这里同样以 auto 兜底，别让界面显示成「白名单」。
+  const scopeAuto = (cfg?.scope?.body_scope ?? 'auto') === 'auto'
 
   const addDir = () => {
     const v = dirIn.trim()
@@ -1563,13 +2001,15 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   }
 
   const saveScope = async () => {
-    if (!eDirs.length) {
+    // 第 537 项：auto 模式下正文默认全盘，界面上没有「文件夹清单」可填；
+    // 只有选了「只索引指定文件夹」才要求至少一个目录。
+    if (eMode === 'list' && !eDirs.length) {
       setScopeMsg({ ok: false, text: t('scope_need_one') })
       return
     }
     setSaving(true)
     try {
-      const r = await saveConfig(eDirs, eExcl)
+      const r = await saveConfig(eMode === 'list' ? eDirs : null, eExcl, eMode)
       if (!r.ok) {
         setScopeMsg({ ok: false, text: r.k ? t(r.k) : r.err || t('e_scope_save') })
         return
@@ -1616,7 +2056,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   // 第 207 项：左侧导航的六个分类。图标对齐 Listary 的习惯：
   // 常规=齿轮、外观=图片、热键=键盘、文件搜索=文件夹+放大镜、快搜窗=小窗、网络搜索=地球。
   // 第 210 项：对标 Listary 的饱满度 —— 图标 22、行高加大、侧栏加宽。
-  const NAV: { id: SecId; label: string; icon: React.ReactNode }[] = [
+  const NAV = ([
     { id: 'general', label: t('nav_general'), icon: <IconGear size={22} /> },
     { id: 'appearance', label: t('nav_appearance'), icon: <IconImage size={22} /> },
     { id: 'hotkey', label: t('nav_hotkey'), icon: <IconKeyboard size={22} /> },
@@ -1636,7 +2076,62 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     /* 第 358 项：原「使用帮助」弹窗并进设置 —— 弹窗里的语法/命令/其它操作全搬过来，
        只把和「热键」页重复的快捷键列删掉，一处维护一份。 */
     { id: 'help', label: t('help_title'), icon: <IconHelp size={22} /> },
-  ]
+  ] as { id: SecId; label: string; icon: React.ReactNode }[]).filter((n) => !isMac || !['hotkey', 'commands', 'mini'].includes(n.id))
+
+  /* 第 522 项：搜索命中。分区名或分区里任一文案（标题、说明都算）包含关键词即算命中；
+     命中项最多列 4 条，剩下的折成「还有 n 项」。 */
+  const setHits = (() => {
+    const q = sq.trim().toLowerCase()
+    if (!q) return null
+    const out: { id: SecId; label: string; icon: React.ReactNode; items: string[]; more: number }[] = []
+    for (const n of NAV) {
+      const items: string[] = []
+      const seen = new Set<string>()
+      for (const k of SET_KEYS[n.id] || []) {
+        const txt = (t(k) || '').trim()
+        if (!txt || txt === k) continue
+        /* 带 {n}/{v} 这类占位符的是数值说明（「行高 {h}px · 整行约 {t}px」），
+           出现在结果列表里既长又没信息，直接跳过；标题行优先（短的在前面）。 */
+        if (txt.includes('{')) continue
+        /* 也认英文键名：中文界面里搜 proxy / zoom / ocr 也能命中（键名是 ASCII 才算） */
+        const keyHit = /^[a-z0-9 _-]+$/.test(q) && k.toLowerCase().includes(q)
+        if (!keyHit && !txt.toLowerCase().includes(q)) continue
+        if (seen.has(txt)) continue
+        seen.add(txt)
+        items.push(txt)
+      }
+      items.sort((a, b) => a.length - b.length)
+      const labelHit = n.label.toLowerCase().includes(q)
+      if (!labelHit && !items.length) continue
+      out.push({ id: n.id, label: n.label, icon: n.icon, items: items.slice(0, 4), more: Math.max(0, items.length - 4) })
+    }
+    const about = t('about')
+    if (about.toLowerCase().includes(q) && !out.some((r) => r.id === 'about')) {
+      out.push({ id: 'about' as SecId, label: about, icon: <IconInfo size={22} />, items: [], more: 0 })
+    }
+    return out
+  })()
+
+  /* 点了搜索结果的某一条：切分区 + 记下要闪的文案。切完在 effect 里滚过去。 */
+  /* 滚动 + 闪一下的 effect 在上面（bodyRef 旁边）—— 必须早于 `if (!open) return null`。 */
+  const jumpTo = (id: SecId, label?: string) => {
+    setSec(id)
+    setFlash(label ? { id, label, n: Date.now() } : null)
+  }
+
+
+  /* 第 526 项：热键页那行「网搜关键字」过去写死 dy / xhs / g，用户改了引擎关键字
+     或停用某个引擎后这行就对不上。这里按设置里**当前启用**的引擎现拼一份；
+     一个都没启用时退回默认三家，免得显示成光秃秃的「+ 空格」。
+     引擎多的用户能启到十几家，全铺出来会把右边说明挤掉，所以 >3 家只列前三 + 省略号。 */
+  const webKeyList = ((s.web_search || []) as { key?: string; enabled?: boolean }[])
+    .filter((e) => e.enabled !== false && String(e.key || '').trim())
+    .map((e) => String(e.key).trim())
+  const webKeys = webKeyList.length
+    ? webKeyList.length > 3
+      ? webKeyList.slice(0, 3).join(' / ') + ' …'
+      : webKeyList.join(' / ')
+    : 'dy / xhs / g'
 
   // 第 494 项：匿名使用统计。开关只写一个布尔；发送在后端线程里做，
   // 界面立刻返回，不因为网络慢把设置页卡住。
@@ -1837,14 +2332,37 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
         </button>
       </div>
 
+      {/* 第 511 项：保存失败的提示条。放在头部下面、导航上面 —— 任何分区都能看到。 */}
+      {saveErr && (
+        <div
+          role="alert"
+          className="relative z-10 shrink-0 border-b border-red-400/40 bg-red-500/10 px-4 py-2 text-[12.5px] leading-5 text-red-500"
+        >
+          {saveErr}
+        </div>
+      )}
+
       <div className="relative z-10 flex min-h-0 flex-1">
         {/* 第 207 项：Listary 式左侧分类导航 —— 图标 + 名称一列，「关于」钉在最底下。
             设置项本身没动（还是改了立即生效），只是不再全部堆在一竖条里。
             第 209 项：整个设置页从右侧 680px 抽屉改成铺满标题栏以下的整个窗口。
             第 210 项：对标 Listary 的饱满侧栏 —— 加宽到 228、图标 22、行距加大、
             侧栏铺浅色底、 mt-auto 把「关于」真正钉到窗口底。 */}
-        <nav className="sb-veil flex w-[228px] shrink-0 flex-col gap-1 overflow-auto border-r border-line bg-line/30 px-3 py-3">
-          {NAV.map((n) => (
+        <nav className="sb-veil flex w-[228px] shrink-0 flex-col border-r border-line bg-line/30">
+          {/* 第 522 项：设置搜索框。原来 14 个分区只能挨个点，找「行高」「计数数字」
+              这种得翻半天；这里输入关键词，导航栏直接变成命中列表。 */}
+          <div className="shrink-0 px-3 pb-1 pt-3">
+            <input
+              value={sq}
+              onChange={(e) => setSq(e.target.value)}
+              placeholder={t('set_search_ph')}
+              aria-label={t('set_search_ph')}
+              spellCheck={false}
+              className="w-full rounded-md border border-line bg-card px-2.5 py-1.5 text-[13px] text-ink outline-none placeholder:text-sub/70 focus:border-accent"
+            />
+          </div>
+          <div className="flex min-h-0 flex-1 flex-col gap-1 overflow-auto px-3 py-3">
+          {!setHits && NAV.map((n) => (
             <button
               key={n.id}
               onClick={() => setSec(n.id)}
@@ -1857,9 +2375,48 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
               <span className="truncate">{n.label}</span>
             </button>
           ))}
+          {setHits && setHits.length === 0 && (
+            <div className="px-1 pt-2 text-[13px] leading-6 text-sub">{t('set_search_none')}</div>
+          )}
+          {setHits && setHits.map((n) => (
+            <div key={n.id}>
+              <button
+                onClick={() => jumpTo(n.id)}
+                aria-current={sec === n.id ? 'true' : undefined}
+                className={`flex w-full items-center gap-3 rounded-lg px-3 py-2 text-left text-[14px] transition-colors ${
+                  sec === n.id ? 'bg-accent/12 font-medium text-accent' : 'text-sub hover:bg-line/50 hover:text-ink'
+                }`}
+              >
+                <span className="shrink-0">{n.icon}</span>
+                <span className="truncate">{n.label}</span>
+              </button>
+              {n.items.length > 0 && (
+                <div className="mb-1 mt-0.5 flex flex-col gap-0.5 pl-9 pr-1">
+                  {n.items.map((lb) => (
+                    <button
+                      key={lb}
+                      onClick={() => jumpTo(n.id, lb)}
+                      title={lb}
+                      className="truncate rounded px-1.5 py-1 text-left text-[12.5px] leading-4 text-sub hover:bg-accent/10 hover:text-ink"
+                    >
+                      {lb}
+                    </button>
+                  ))}
+                  {n.more > 0 && (
+                    <div className="px-1.5 text-[12px] leading-4 text-sub/70">
+                      {t('set_search_more').replace('{n}', String(n.more))}
+                    </div>
+                  )}
+                </div>
+              )}
+            </div>
+          ))}
+          </div>
           {/* 第 301 项：原来这条按钮会关掉设置、弹独立的「关于」窗口；现在只是把
               设置页切到最后一个分区 —— 独立的关于页已经取消。 */}
-          <div className="mt-auto pt-2">
+          {/* 第 522 项：搜索时导航栏已经是结果列表，底部「关于」先收起来。 */}
+          {!setHits && (
+          <div className="mt-auto shrink-0 pb-3 pl-3 pr-3 pt-2">
             <div className="mb-2 border-t border-line" />
             <button
               onClick={() => setSec('about')}
@@ -1872,9 +2429,10 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
               <span className="truncate">{t('about')}</span>
             </button>
           </div>
+          )}
         </nav>
 
-        <div className="sb-veil min-w-0 flex-1 overflow-auto px-6 py-4">
+        <div ref={bodyRef} className="sb-veil min-w-0 flex-1 overflow-auto px-6 py-4">
           {/* 第 484 项：设置页铺满窗口后，内容还锁在 920 宽、贴左放，最大化时右边
               一大片空白。改成随窗口分档加宽并居中：普通窗口仍窄，宽屏才吃满。 */}
           <div className="mx-auto w-full max-w-[980px] pb-6 xl:max-w-[1120px] 2xl:max-w-[1240px]">
@@ -1896,15 +2454,17 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   ))}
                 </select>
               </Row>
-              <Row title={t('autostart')}>
+              {!isMac && (
+                <>
+              <Row
+                title={t('autostart')}
+                desc={autoSource === 'admin' ? t('adm_boot_on') : undefined}
+              >
                 <Toggle
                   label={t('boot_start')}
                   on={auto}
-                  onClick={() => {
-                    const next = !auto
-                    setAuto(next)
-                    setAutostart(next).catch(() => setAuto(!next))
-                  }}
+                  disabled={autoBusy}
+                  onClick={() => void toggleAutostart()}
                 />
               </Row>
               {/* 第 467 项：悬浮球是常驻显示开关，不属于快捷键；从热键页挪到常规设置。 */}
@@ -1918,6 +2478,8 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   onClick={() => patch({ floating_ball: !s.floating_ball })}
                 />
               </Row>
+                </>
+              )}
               {/* 第 386 项：详情栏要不要默认展开。有人就喜欢一选中就摊开看大图，
                   默认仍按原来的窄栏走，别把所有人一起改掉。 */}
               <Row title={t('dtl_expand')} tip={t('dtl_expand_tip')}>
@@ -1927,85 +2489,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   onClick={() => patch({ dtl_expand: s.dtl_expand !== true })}
                 />
               </Row>
-              {/* 第 411 项：结果列表行高。三档直接点，写进 settings.json 的 row_h，
-                  主列表立刻跟着变（用户嫌默认密密麻麻、截图看不清）。
-                  档位必须拉开：10/14 只差 8px 用户看不出来，改成 6/14/22。 */}
-              <Row title={t('row_h')} tip={t('row_h_tip')}>
-                <div className="flex flex-col items-end gap-2">
-                  <div className="flex gap-1.5">
-                    {[
-                      { v: 6, k: 'row_h_compact' },
-                      { v: 14, k: 'row_h_standard' },
-                      { v: 22, k: 'row_h_loose' },
-                    ].map((o) => (
-                      <button
-                        key={o.v}
-                        type="button"
-                        onClick={() => patch({ row_h: o.v })}
-                        className={`rounded-md border px-3 py-1.5 text-[12.5px] transition-colors ${
-                          (s.row_h ?? 14) === o.v
-                            ? 'border-accent bg-accent/10 text-accent'
-                            : 'border-line bg-card text-ink hover:border-accent/60'
-                        }`}
-                      >
-                        {t(o.k)}
-                        <span className="ml-1 text-[11px] opacity-60">{o.v}px</span>
-                      </button>
-                    ))}
-                  </div>
-                  {/* 第 415 项：实时示例行；点哪档，上下留白立刻跟着变。 */}
-                  <div className="w-[300px] max-w-full rounded-md border border-line bg-bg/60 p-1.5">
-                    <div
-                      className="rounded bg-card px-2.5 transition-all duration-150"
-                      style={{ paddingTop: rowPad, paddingBottom: rowPad }}
-                    >
-                      <div className="truncate text-[13px] font-medium leading-5 text-ink">
-                        {t('row_h_sample_name')}
-                      </div>
-                      <div className="truncate text-[11.5px] leading-4 text-sub">
-                        {t('row_h_sample_snip')}
-                      </div>
-                    </div>
-                    <div className="mt-1 text-right text-[10px] tabular-nums text-sub">
-                      {t('row_h_sample_size')
-                        .replace('{h}', String(rowPad))
-                        .replace('{t}', String(rowSampleTotal))}
-                    </div>
-                  </div>
-                </div>
-              </Row>
-              {/* 界面字号（用户原话：详情栏里的文件字还是看不清）。产品字号全是固定 px，
-                  逐个改不现实，所以直接对 html 做整体 zoom；四档拉开差距，选完立刻生效，
-                  写进 settings.json 的 ui_zoom，下次启动照旧。 */}
-              <Row title={t('ui_zoom')} tip={t('ui_zoom_tip')}>
-                <div className="flex flex-col items-end gap-2">
-                  <div className="flex gap-1.5">
-                    {[100, 110, 120, 130].map((v) => (
-                      <button
-                        key={v}
-                        type="button"
-                        onClick={() => patch({ ui_zoom: v })}
-                        className={`rounded-md border px-3 py-1.5 text-[12.5px] tabular-nums transition-colors ${
-                          (s.ui_zoom ?? 100) === v
-                            ? 'border-accent bg-accent/10 text-accent'
-                            : 'border-line bg-card text-ink hover:border-accent/60'
-                        }`}
-                      >
-                        {v}%
-                      </button>
-                    ))}
-                  </div>
-                  <div className="w-[300px] max-w-full rounded-md border border-line bg-bg/60 p-2">
-                    <div className="truncate text-[13px] font-medium leading-5 text-ink">
-                      {t('ui_zoom_sample_name')}
-                    </div>
-                    <div className="mt-0.5 text-right text-[10px] text-sub">
-                      {t('ui_zoom_sample')}
-                    </div>
-                  </div>
-                </div>
-              </Row>
-              {careBlock}
+              {!isMac && careBlock}
               <Row title={t('reset_settings')} desc={t('reset_settings_tip')}>
                 <button
                   type="button"
@@ -2018,7 +2502,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
               </Row>
               </>
           )}
-          {sec === 'hotkey' && (
+          {sec === 'hotkey' && !isMac && (
             <>
               <div className="flex items-center gap-2 pb-1">
                 <span className="text-[13px] font-medium uppercase tracking-wide text-accent">{t('summon_method')}</span>
@@ -2186,12 +2670,12 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   {([
                     [hkLabel(s.hotkey_mode), t('kb8')],
                     [hkLabel(detailMode), t('kb_detail')],
-                    ...KB()
+                    ...KB(webKeys)
                       .filter(([k]) => k !== 'Ctrl Ctrl')
                       .map(([k, v]) => [k, k === 'Ctrl+G' ? t('sc_g') : v] as [string, string]),
                   ] as [string, string][]).map(([k, v]) => (
                     <div key={k + v} className="flex items-start gap-2.5">
-                      <kbd className="mt-[1px] h-6 min-w-[74px] shrink-0 rounded border border-line bg-bg/60 px-2 text-center text-[11px] leading-[22px]">
+                      <kbd className="mt-[1px] h-6 min-w-[74px] shrink-0 whitespace-nowrap rounded border border-line bg-bg/60 px-2 text-center text-[11px] leading-[22px]">
                         {k}
                       </kbd>
                       <span className="text-[12.5px] leading-[22px] text-sub">{v}</span>
@@ -2213,7 +2697,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
           )}
           {/* 第 197 项：两个「自己冒出来」的开关。默认开（Listary 那种手感），
               嫌打扰的用户在这里关掉，不用去改 settings.json。 */}
-          {sec === 'mini' && (
+          {sec === 'mini' && !isMac && (
             <>
       <Row title={t('auto_popup')}>
         <Toggle
@@ -2259,7 +2743,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
         </Row>
         <Row title={t('qs_home_count')}>
           <select
-            value={String(s.qs_home_count ?? 4)}
+            value={String(s.qs_home_count ?? 2)}
             disabled={s.qs_home_show === false}
             onChange={(e) => patch({ qs_home_count: Number(e.target.value) })}
             className="rounded-md border border-line bg-bg/50 px-3 py-1.5 text-[13px] text-ink outline-none focus:border-accent disabled:opacity-50"
@@ -2273,13 +2757,11 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
         </Row>
       </div>
       {/* 第 245 项：弹窗样式定稿为用户选中的方案1（带正文片段的卡片）。
-          方案2（Listary 式紧凑表）下线 —— 只剩一种样式就不该留「一个选项的假下拉框」，
-          改成不可交互的固定展示；后端/宿主/页面同时归一到 rich。 */}
-      <Row title={t('qs_style')}>
-        <span className="rounded-md border border-line bg-card px-3 py-2 text-[14px] text-sub">
-          {t('qs_style_1')}
-        </span>
-      </Row>
+          方案2（Listary 式紧凑表）下线。第 522 项：原来这里还留着一条带边框的
+          「假下拉框」，看着像能点却是死的；改成一句说明文字，不再假装是个选项。 */}
+      <div className="mt-3 px-1 text-[12.5px] leading-5 text-sub">
+        {t('qs_style_note').replace('{v}', t('qs_style_1'))}
+      </div>
             </>
           )}
           {/* 第 203 项：网络搜索引擎表 */}
@@ -2321,84 +2803,188 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
               两边不再各写一份（用户看截图后说「看起来有很多重复」）。 */}
           {/* 第 493 项：Listary「命令」页的全部关键字集中在这里。
               之前只有帮助页 4 条，用户根本不知道还有 mkdir / shutdown 这些。 */}
-          {sec === 'commands' && (
+          {sec === 'commands' && !isMac && (
             <>
               <div className="pb-1">
-                <div className="text-[13px] font-medium uppercase tracking-wide text-accent">{t('nav_commands')}</div>
+                {/* 页面标题原来跟别的分区不一样，是 accent 蓝；这一页用户点名要「像
+                    索引范围那种黑」，而且旁边的「左栏显示」「文件搜索」本来就是墨色，
+                    所以这里并进 text-ink，别的地方不动。 */}
+                <div className="text-[13px] font-medium uppercase tracking-wide text-ink">{t('nav_commands')}</div>
                 <div className="mt-1 text-[12.5px] leading-5 text-sub">{t('cmd_intro')}</div>
               </div>
-              <div className="mt-2 flex flex-col gap-5">
-                {(['file', 'shell', 'system'] as CmdGroup[]).map((g) => (
+              {/* 第 506 项：命令页改成 Listary 式紧凑表格。
+                  之前每组一张大卡片、每行两行说明，14 条命令拉出一千多像素；
+                  现在一张表、表头「关键字 / 命令 / 启用」，行高收到 30 出头。 */}
+              {/* 第 564 项：整张表原来是不透明的 bg-card（浅色主题下就是一大块白），
+                  跟「文件搜索」页那种透出浅蓝底的做法不一致。改成半透明卡片 + 柔一点的边框，
+                  行悬停也相应减淡，底色就和文件搜索页一样了。 */}
+              <div className="mt-3 overflow-hidden rounded-xl border border-line/60 bg-card/60">
+                <div className="grid grid-cols-[104px_minmax(0,1fr)_64px] items-center gap-3 border-b border-line bg-bg/50 px-3 py-1.5 text-[10.5px] font-medium text-sub">
+                  <span>{t('cmd_col_keyword')}</span>
+                  <span>{t('cmd_col_command')}</span>
+                  <span className="text-center">{t('cmd_col_enabled')}</span>
+                </div>
+                {(['file', 'shell', 'system'] as CmdGroup[]).map((g, gi) => (
                   <div key={g}>
-                    <div className="text-[12px] font-medium uppercase tracking-wide text-sub">
+                    <div
+                      className={`bg-bg/40 px-3 py-1 text-[10.5px] font-medium text-sub/80 ${
+                        gi > 0 ? 'border-t border-line/50' : ''
+                      }`}
+                    >
                       {t(CMD_GROUP_LABEL[g])}
                     </div>
-                    <div className="mt-2 divide-y divide-line rounded-xl border border-line bg-card">
-                      {COMMANDS.filter((c) => c.group === g).map((c) => (
-                        <div key={c.id} data-cmd-row={c.id} className="flex items-center gap-3 px-3 py-2.5">
-                          <code className="w-[88px] shrink-0 rounded bg-accent/10 px-1.5 py-0.5 text-[12px] font-semibold text-accent">
-                            {c.id}
-                          </code>
-                          <div className="min-w-0 flex-1">
-                            <div className="text-[13px] leading-5 text-ink">{t(c.desc)}</div>
-                            <div className="mt-0.5 truncate text-[11.5px] text-sub/80">{c.usage}</div>
-                          </div>
+                    {COMMANDS.filter((c) => c.group === g).map((c) => (
+                      <div
+                        key={c.id}
+                        data-cmd-row={c.id}
+                        className={`grid grid-cols-[104px_minmax(0,1fr)_64px] items-center gap-3 border-t border-line/40 px-3 py-[7px] transition-colors hover:bg-bg/40 ${
+                          cmdOff.has(c.id) ? 'opacity-55' : ''
+                        }`}
+                      >
+                        {/* 关键字列：原来是 accent 蓝，用户两次说「还是蓝色的」——
+                            指的就是这一列（截图只截了它）。改成和描述同一支中性黑，
+                            靠 font-mono + semibold 区分「这是要敲的字」，不再靠颜色。 */}
+                        <code className="justify-self-start font-mono text-[11.5px] font-semibold text-[#0b0d12] dark:text-ink">
+                          {c.id}
+                        </code>
+                        <div className="flex min-w-0 items-center gap-2">
+                          {/* 用户反馈：命令页这列字看着发蓝，不像「索引范围」里那种黑。
+                              根因有两层：--sb-ink 是 26/34/51（偏冷的近黑），卡片又是
+                              bg-card/60 半透明，底下浅蓝透上来 + ClearType 彩边，
+                              16px 下就显成藏蓝。这里直接换成中性黑，底色再蓝也读作黑；
+                              深色主题仍走 text-ink，不然黑字压不住深底。 */}
+                          <span className="shrink-0 text-[12.5px] leading-4 text-[#0b0d12] dark:text-ink">{t(c.desc)}</span>
+                          {c.arg && (
+                            <span className="truncate font-mono text-[10.5px] text-sub/65">{c.usage}</span>
+                          )}
                           {c.confirm && (
-                            <span className="shrink-0 rounded border border-amber-500/40 px-1.5 py-0.5 text-[10.5px] text-amber-600 dark:text-amber-400">
+                            <span
+                              className="shrink-0 rounded border border-amber-500/40 px-1.5 py-px text-[10px] text-amber-600 dark:text-amber-400"
+                              title={t('cmd_foot')}
+                            >
                               {t('cmd_badge_confirm')}
                             </span>
                           )}
-                          <span className="shrink-0 text-[11.5px] text-sub">{t('cmd_enabled')}</span>
                         </div>
-                      ))}
-                    </div>
+                        <div className="flex justify-center">
+                          <button
+                            type="button"
+                            role="checkbox"
+                            aria-checked={!cmdOff.has(c.id)}
+                            aria-label={`${c.id} ${t(cmdOff.has(c.id) ? 'cmd_disabled' : 'cmd_enabled')}`}
+                            data-cmd-toggle={c.id}
+                            title={t(cmdOff.has(c.id) ? 'cmd_disabled' : 'cmd_enabled')}
+                            onClick={() => {
+                              setCommandEnabled(c.id, cmdOff.has(c.id))
+                              setCmdOff(disabledCommands())
+                            }}
+                            className="grid h-6 w-6 place-items-center rounded hover:bg-bg/60"
+                          >
+                            <span
+                              className={`grid h-[15px] w-[15px] place-items-center rounded-[3px] border ${
+                                cmdOff.has(c.id)
+                                  ? 'border-line bg-card text-transparent'
+                                  : 'border-accent/70 bg-accent text-white'
+                              }`}
+                            >
+                              <IconCheck size={10} />
+                            </span>
+                          </button>
+                        </div>
+                      </div>
+                    ))}
                   </div>
                 ))}
               </div>
-              <div className="pt-4 text-[11.5px] leading-5 text-sub/70">{t('cmd_foot')}</div>
+              <div className="pt-3 text-[11.5px] leading-5 text-sub/70">{t('cmd_extra')}</div>
+              <div className="pt-2 text-[11.5px] leading-5 text-sub/70">{t('cmd_foot')}</div>
             </>
           )}
 
           {sec === 'help' && (
             <>
-              <div className="flex flex-wrap items-start justify-between gap-3 pb-1">
-                <div className="min-w-0">
-                  <div className="text-[13px] font-medium uppercase tracking-wide text-accent">{t('help_title')}</div>
-                  <div className="mt-1 text-[12.5px] leading-5 text-sub">{t('help_intro')}</div>
+              {/* 第 515 项：这一页原来把「命令」页那 16 条命令整份抄了一遍（CMDS() 直接
+                  展开 COMMANDS），再加上三个蓝色主按钮和一块大蓝底手册卡，既重复又吵。
+                  现在只留这一页独有的东西：手册入口、搜索语法、几个顺手操作、排错入口；
+                  命令指回「命令」页，快捷键指回「热键」页，不再两边各维护一份。 */}
+
+              <div className="pb-1">
+                <div className="text-[15px] font-semibold text-ink">{t('help_title')}</div>
+                <div className="mt-1 text-[12.5px] leading-5 text-sub">{t('help_intro')}</div>
+              </div>
+
+              <button
+                type="button"
+                data-manual-open="1"
+                onClick={() => setManualOpen(true)}
+                className="mt-4 flex w-full items-center gap-3 rounded-xl border border-line bg-card px-4 py-3 text-left transition-colors hover:border-accent/40 hover:bg-accent/[0.04]"
+              >
+                <span className="grid h-8 w-8 shrink-0 place-items-center rounded-lg bg-accent/10 text-[13px] font-bold text-accent">
+                  M
+                </span>
+                <span className="min-w-0 flex-1">
+                  <span className="block text-[13px] font-semibold text-ink">{t('help_manual')}</span>
+                  <span className="mt-0.5 block text-[11.5px] leading-5 text-sub">{t('help_manual_tip')}</span>
+                </span>
+                <span className="shrink-0 text-[12px] font-medium text-accent">{t('help_manual_open')} →</span>
+              </button>
+
+              <div className="mt-6">
+                <div className="pb-2 text-[12.5px] font-semibold text-ink">{t('help_qs')}</div>
+                <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                  {QS().map(([k, v]) => (
+                    <div
+                      key={k}
+                      className="flex items-start gap-2.5 rounded-lg border border-line/60 bg-card px-3 py-2"
+                    >
+                      <code className="shrink-0 rounded bg-bg px-1.5 py-0.5 font-mono text-[11px] leading-4 text-accent">
+                        {k}
+                      </code>
+                      <span className="min-w-0 text-[12px] leading-5 text-ink/85">{v}</span>
+                    </div>
+                  ))}
                 </div>
-                <div className="flex shrink-0 gap-2">
+              </div>
+
+              <div className="mt-6">
+                <div className="pb-2 text-[12.5px] font-semibold text-ink">{t('help_more')}</div>
+                <div className="grid grid-cols-2 gap-2 lg:grid-cols-4">
+                  {MORE().map(([k, v]) => (
+                    <div key={k} className="rounded-lg border border-line/60 bg-card px-3 py-2.5">
+                      <div className="text-[12px] font-semibold text-ink">{k}</div>
+                      <div className="mt-1 text-[11.5px] leading-[18px] text-sub">{v}</div>
+                    </div>
+                  ))}
+                </div>
+                <div className="pt-2 text-[11px] leading-5 text-sub/70">{t('help_more_tip')}</div>
+              </div>
+
+              <div className="mt-6">
+                <div className="pb-2 text-[12.5px] font-semibold text-ink">{t('help_problem')}</div>
+                <div className="flex flex-wrap gap-2">
                   <button
                     type="button"
                     onClick={() => onOpenWhy?.()}
-                    className="rounded-lg bg-accent px-4 py-2 text-[13px] font-medium text-white transition-opacity hover:opacity-90"
+                    className="rounded-lg border border-line bg-card px-3 py-1.5 text-[12px] text-ink transition-colors hover:border-accent/40 hover:text-accent"
                   >
                     {t('help_why')}
                   </button>
                   <button
                     type="button"
                     onClick={() => onReplayTour?.()}
-                    className="rounded-lg bg-accent px-4 py-2 text-[13px] font-medium text-white transition-opacity hover:opacity-90"
+                    className="rounded-lg border border-line bg-card px-3 py-1.5 text-[12px] text-ink transition-colors hover:border-accent/40 hover:text-accent"
                   >
                     {t('help_tour')}
                   </button>
                 </div>
               </div>
 
-              <div className="mt-2 grid grid-cols-1 gap-y-5 lg:grid-cols-2 lg:gap-x-10">
-                <div className="flex flex-col gap-5">
-                  {HelpSection(t('help_qs'), QS())}
-                  {HelpSection(t('help_cmd'), CMDS())}
-                  <div className="-mt-2 text-[11.5px] leading-5 text-sub/70">{t('cd5')}</div>
-                </div>
-                <div className="flex flex-col gap-5">
-                  {HelpSection(t('help_more'), MORE())}
-                  <div className="rounded-lg border border-line bg-card p-3 text-[11.5px] leading-5 text-sub">
-                    {t('help_kb_hint')}
-                  </div>
-                </div>
+              <div className="mt-6 space-y-1 border-t border-line/60 pt-3 text-[11px] leading-5 text-sub/80">
+                <div>{t('help_cmd_moved')}</div>
+                <div>{t('help_kb_hint')}</div>
               </div>
 
-              <div className="pt-4 text-[11px] leading-5 text-sub/70">{t('help_foot')}</div>
+              <div className="pt-3 text-[11px] leading-5 text-sub/60">{t('help_foot')}</div>
             </>
           )}
       {sec === 'about' && (
@@ -2416,7 +3002,93 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
       )}
 
       {sec === 'appearance' && (
-        <AppearanceSection palette={palette} onPalette={onPalette} wall={wall} onWall={onWall} />
+        <>
+          <AppearanceSection palette={palette} onPalette={onPalette} wall={wall} onWall={onWall} />
+
+          {/* 第 507 项：行高与界面字号都是纯视觉项，从「常规」挪到「外观」，
+              和主题、壁纸放在一起；实时预览照旧。 */}
+          <div className="pt-5 text-[13px] uppercase tracking-wide text-sub">{t('ap_display')}</div>
+
+          {/* 第 411 项：结果列表行高。三档直接点，写进 settings.json 的 row_h，
+              主列表立刻跟着变（用户嫌默认密密麻麻、截图看不清）。
+              档位必须拉开：10/14 只差 8px 用户看不出来，改成 6/14/22。 */}
+          <Row title={t('row_h')} tip={t('row_h_tip')}>
+            <div className="flex flex-col items-end gap-2">
+              <div className="flex gap-1.5">
+                {[
+                  { v: 6, k: 'row_h_compact' },
+                  { v: 14, k: 'row_h_standard' },
+                  { v: 22, k: 'row_h_loose' },
+                ].map((o) => (
+                  <button
+                    key={o.v}
+                    type="button"
+                    onClick={() => patch({ row_h: o.v })}
+                    className={`rounded-md border px-3 py-1.5 text-[12.5px] transition-colors ${
+                      (s.row_h ?? 14) === o.v
+                        ? 'border-accent bg-accent/10 text-accent'
+                        : 'border-line bg-card text-ink hover:border-accent/60'
+                    }`}
+                  >
+                    {t(o.k)}
+                    <span className="ml-1 text-[11px] opacity-60">{o.v}px</span>
+                  </button>
+                ))}
+              </div>
+              {/* 第 415 项：实时示例行；点哪档，上下留白立刻跟着变。 */}
+              <div className="w-[300px] max-w-full rounded-md border border-line bg-bg/60 p-1.5">
+                <div
+                  className="rounded bg-card px-2.5 transition-all duration-150"
+                  style={{ paddingTop: rowPad, paddingBottom: rowPad }}
+                >
+                  <div className="truncate text-[13px] font-medium leading-5 text-ink">
+                    {t('row_h_sample_name')}
+                  </div>
+                  <div className="truncate text-[11.5px] leading-4 text-sub">
+                    {t('row_h_sample_snip')}
+                  </div>
+                </div>
+                <div className="mt-1 text-right text-[10px] tabular-nums text-sub">
+                  {t('row_h_sample_size')
+                    .replace('{h}', String(rowPad))
+                    .replace('{t}', String(rowSampleTotal))}
+                </div>
+              </div>
+            </div>
+          </Row>
+
+          {/* 界面字号（用户原话：详情栏里的文件字还是看不清）。产品字号全是固定 px，
+              逐个改不现实，所以直接对 html 做整体 zoom；四档拉开差距，选完立刻生效，
+              写进 settings.json 的 ui_zoom，下次启动照旧。 */}
+          <Row title={t('ui_zoom')} tip={t('ui_zoom_tip')}>
+            <div className="flex flex-col items-end gap-2">
+              <div className="flex gap-1.5">
+                {[100, 110, 120, 130].map((v) => (
+                  <button
+                    key={v}
+                    type="button"
+                    onClick={() => patch({ ui_zoom: v })}
+                    className={`rounded-md border px-3 py-1.5 text-[12.5px] tabular-nums transition-colors ${
+                      (s.ui_zoom ?? 100) === v
+                        ? 'border-accent bg-accent/10 text-accent'
+                        : 'border-line bg-card text-ink hover:border-accent/60'
+                    }`}
+                  >
+                    {v}%
+                  </button>
+                ))}
+              </div>
+              <div className="w-[300px] max-w-full rounded-md border border-line bg-bg/60 p-2">
+                <div className="truncate text-[13px] font-medium leading-5 text-ink">
+                  {t('ui_zoom_sample_name')}
+                </div>
+                <div className="mt-0.5 text-right text-[10px] text-sub">
+                  {t('ui_zoom_sample')}
+                </div>
+              </div>
+            </div>
+          </Row>
+        </>
       )}
 
       {/* 第 327 项：主界面左栏那三块（类型分类 / 文件夹分组 / 时间筛选）开不开。
@@ -2468,21 +3140,71 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
               on: boolean
               toggle: () => void
             }[])
-              /* 第 464 项：左栏显示的开项排前面，关项排后面；同组保持原顺序 */
-              .sort((a, b) => Number(b.on) - Number(a.on))
+              /* 第 464 项：开项排前面，关项排后面 —— 第 522 项撤销这条例。
+                 实测点完开关那一行立刻跳到上面去，想反悔得重新找位置，反而容易点错；
+                 固定顺序（类型 / 文件夹 / 时间 / 计数）扫一眼就知道谁开谁关。 */
               .map((row) => (
                 <Row key={row.key} title={row.title}>
                   <Toggle label={row.label} on={row.on} onClick={row.toggle} />
                 </Row>
               ))}
+            {/* 第 565 项返工：用户原话「这几种形式，弄成左栏里面的设置，用户可以自行
+                切换。不再弄成开关，弄成点击后可以选项」—— 文件大小这一行原来是个开关，
+                现在换成四选一的分段条：关 / 区间 / 短词 / 短词+区间。
+                「关」写 sb_size = false，其余三档同时写 sb_size = true，老配置照旧能读。 */}
+            <Row title={t('sb_size')} desc={t('sb_size_label')}>
+              <div className="flex shrink-0 overflow-hidden rounded-md border border-line">
+                {(['off', 'range', 'word', 'both'] as const).map((v) => {
+                  const cur =
+                    s.sb_size !== true
+                      ? 'off'
+                      : s.sb_size_style === 'range' || s.sb_size_style === 'word'
+                        ? s.sb_size_style
+                        : 'both'
+                  const on = cur === v
+                  return (
+                    <button
+                      key={v}
+                      onClick={() => patch(v === 'off' ? { sb_size: false } : { sb_size: true, sb_size_style: v })}
+                      className={`px-2.5 py-1.5 text-[12.5px] transition-colors ${
+                        on ? 'bg-accent text-white' : 'text-sub hover:text-ink'
+                      }`}
+                    >
+                      {t('sb_size_style_' + v)}
+                    </button>
+                  )
+                })}
+              </div>
+            </Row>
           </div>
         </>
       )}
 
       {sec === 'files' && (
         <>
-      <div className="pt-1 text-[13px] uppercase tracking-wide text-sub">{t('section_index')}</div>
-      <div className="pt-2 text-[14px] leading-7 text-sub">
+      {/* 第 544 项：页内分层导航（对标归一「外观」页的分段栏）。 */}
+      <div className="mb-4 flex flex-wrap items-center gap-1 rounded-xl border border-line/60 bg-bg/50 p-1" role="tablist">
+        {([['scope', t('filesub_scope')], ['types', t('filesub_types')], ['search', t('filesub_search')], ['tools', t('filesub_tools')]] as const).map(([k, lab]) => (
+          <button
+            key={k}
+            type="button"
+            role="tab"
+            aria-selected={fsub === k}
+            onClick={() => setFsub(k)}
+            className={
+              'flex-1 whitespace-nowrap rounded-lg px-3 py-1.5 text-[13px] transition-colors sm:flex-none ' +
+              (fsub === k ? 'bg-card font-medium text-ink shadow-sm' : 'text-sub hover:text-ink')
+            }
+          >
+            {lab}
+          </button>
+        ))}
+      </div>
+
+      <div className={fsub === 'scope' ? undefined : 'hidden'}>
+      {/* 第 544 项：原来这里还有个「索引」小标题，中文写 uppercase 只是把字距拉开，
+          纯占位。stats 本身一句话就说清了，直接当层首说明。 */}
+      <div className="mb-3 text-[13px] leading-6 text-sub">
         {t('stats_line').split('{n}')[0]}<b className="text-ink">{stats.files.toLocaleString()}</b>{t('stats_line').split('{n}')[1].split('{m}')[0]}
         <b className="text-ink">{stats.docs.toLocaleString()}</b>{t('stats_line').split('{m}')[1]}
       </div>
@@ -2491,44 +3213,21 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
           是出厂行为，不再给开关（用户原话「应该不能关闭」），卡片整块撤掉；
           行为在 app_window._blank_jump_on 恒为 True。 */}
 
-      {/* 第 492 项：Gety 式文件诊断卡。设置里给一个明确入口，
-          点「诊断」打开「为什么搜不到」，里面可以拖文件或选文件。 */}
-      {onOpenWhy && (
-        <div data-filediag-card="1" className="mt-4 flex items-center justify-between gap-3 rounded-lg border border-line/70 bg-card/50 p-4">
-          <div className="min-w-0">
-            <div className="text-[14px] font-semibold">{t('fdiag_title')}</div>
-            <div className="mt-0.5 text-[12px] leading-5 text-sub">{t('fdiag_card_hint')}</div>
-          </div>
-          <button
-            type="button"
-            onClick={() => onOpenWhy()}
-            className="shrink-0 rounded-md bg-accent px-3 py-1.5 text-[12.5px] font-medium text-white hover:opacity-90"
-          >
-            {t('fdiag_check')}
-          </button>
-        </div>
-      )}
+      {/* 第 544 项：文件诊断卡挪进「维护与诊断」层，索引范围层只留范围本身。 */}
 
       {/* 索引范围：文件名层扫了哪些盘、正文层收了哪些文件夹、哪些被排除。
           v0.9.46 起可以直接改 —— 之前只有「看」，用户发现范围不对根本改不了。
           保存只写 scope.json，不自动重扫：误点一下不该让几十万条索引重新跑一遍。 */}
       {cfg?.scope && (
-        <div className="mt-4 rounded-lg border border-line/70 bg-card/50 p-4">
+        <div className="mt-4 rounded-xl border border-line/60 bg-card/60 p-5">
           <div className="flex items-center justify-between gap-2">
             <span className="text-[14px] font-semibold">{t('scope_title')}</span>
             {!editing ? (
               <div className="flex items-center gap-2">
-                {/* 第 241 项：默认一屏显示 12 条，所以阈值从 3 改成 12；
-                    排除项也归这个开关管（两边一起展开/收起）。 */}
-                {(cfg.scope.include_dirs.length > 12 || cfg.scope.exclude_dirs.length > 12) && (
-                  <button
-                    onClick={() => setScopeOpen((v) => !v)}
-                    aria-expanded={scopeOpen}
-                    className="text-[13px] text-accent hover:underline"
-                  >
-                    {scopeOpen ? t('scope_less') : t('scope_more')}
-                  </button>
-                )}
+                {/* 第 540 项：标题行原来挂「展开全部」——展开的是 include_dirs +
+                    exclude_dirs 两份清单，左侧圈在 40 行时它几乎是这页最显眼的
+                    东西，等于告诉用户「这里有 67 条你得管」。现在展开只服务于
+                    「跳过规则」那一行，按钮跟着那一行放在下面，「修改」独占标题行。 */}
                 <button onClick={() => beginEdit()} className="text-[13px] text-accent hover:underline">
                   {t('scope_edit')}
                 </button>
@@ -2557,6 +3256,71 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
 
           {editing && (
             <div className="pt-2">
+              {/* 用户原话：「修改应该也要能修改索引范围，而不只是能修改排除范围」。
+                  第 537 项把范围变成了黑名单制（全盘都扫、只维护排除），结果「修改」
+                  里只剩一份排除清单，想「不索引 H 盘」只能自己拼一条 H:\ 手填。
+                  这里补上范围本身：先选模式，auto 下给盘符勾选框（取消即写一条 D:\
+                  进排除，和手填那条完全同一个语义），list 下才出文件夹清单。 */}
+              <div className="flex flex-wrap items-center gap-2 pb-1 text-[13px]">
+                <span className="font-medium text-ink">{t('scope_pick_title')}</span>
+                <div className="flex overflow-hidden rounded border border-line/70">
+                  {(['auto', 'list'] as const).map((m) => (
+                    <button
+                      key={m}
+                      onClick={() => setEMode(m)}
+                      className={`px-2 py-[2px] text-[12px] ${
+                        eMode === m ? 'bg-accent text-white' : 'text-sub hover:text-ink'
+                      }`}
+                    >
+                      {t(m === 'auto' ? 'scope_mode_auto' : 'scope_mode_list')}
+                    </button>
+                  ))}
+                </div>
+              </div>
+              {/* auto：一个盘一行，取消勾选 = 这个盘不索引。写进去的就是 `D:\`，
+                  和用户在下面手填完全同一条规则（exclude_dirs 是子串匹配）。 */}
+              {eMode === 'auto' && (
+                <div className="mt-1">
+                  <div className="grid gap-x-3 gap-y-1 sm:grid-cols-2 xl:grid-cols-3">
+                    {[...(cfg.scope.drives || [])]
+                      .filter(([d]) => d !== '*')
+                      .sort((a, b) => a[0].localeCompare(b[0]))
+                      .map(([d]) => {
+                        const root = d + '\\'
+                        const on = !eExcl.some((x) => x.trim().toLowerCase() === root.toLowerCase())
+                        const lb = ((cfg?.scope?.labels || {}) as Record<string, string>)[d] || ''
+                        return (
+                          <label
+                            key={d}
+                            className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded px-1 py-[3px] hover:bg-bg/60"
+                          >
+                            <input
+                              type="checkbox"
+                              checked={on}
+                              onChange={() =>
+                                setEExcl((cur) =>
+                                  on
+                                    ? [...cur, root]
+                                    : cur.filter((x) => x.trim().toLowerCase() !== root.toLowerCase()),
+                                )
+                              }
+                              className="shrink-0 accent-[rgb(var(--sb-accent))]"
+                            />
+                            {/* 盘符在左、卷标在右 —— 用户是按「我的 H 盘」找的，
+                                盘符贴着眼睛扫得最快，卷标只是帮忙确认。 */}
+                            <span className="shrink-0 font-mono text-[11.5px] text-sub/80">{root}</span>
+                            <span className="min-w-0 flex-1 truncate text-[12.5px]" title={lb || d}>
+                              {lb || d}
+                            </span>
+                          </label>
+                        )
+                      })}
+                  </div>
+                  <div className="pt-1 text-[12px] leading-4 text-sub/80">{t('scope_pick_tip')}</div>
+                </div>
+              )}
+              {eMode === 'list' && (
+                <>
               <div className="text-[13px] text-sub">
                 <span className="font-medium text-ink">{t('scope_docs')}</span>
                 <span className="ml-1.5">{t('scope_folders').replace('{n}', String(eDirs.length))}</span>
@@ -2669,6 +3433,8 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   </button>
                 </div>
               </div>
+                </>
+              )}
 
               <div className="pt-2.5 text-[13px] text-sub">
                 <span className="font-medium text-ink">{t('scope_excl').replace('{n}', String(eExcl.length))}</span>
@@ -2718,36 +3484,45 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
 
           {!editing && (
             <>
-              <div className="pt-2">
-            <div className="text-[13px] text-sub">
-              <span className="font-medium text-ink">{t('scope_names')}</span>
-              <span className="ml-1.5">
-                {t('scope_drives').replace('{n}', String(cfg.scope.drives.length))} ·{' '}
-                {cfg.scope.files.toLocaleString()}
-              </span>
-            </div>
-            <div className="mt-1 flex flex-wrap gap-1">
-              {cfg.scope.drives.map(([d, n]) => (
-                <span
-                  key={d}
-                  className="rounded border border-line/60 bg-bg px-1.5 py-[1px] font-mono text-[12px] text-sub"
-                >
-                  {d} {n.toLocaleString()}
-                </span>
-              ))}
-            </div>
-            {cfg.scope.top.length > 0 && (
-              /* 第 241 项：top 目录改成两列网格 —— 一条一行会把面板拉成横长条 */
-              <ul className="mt-1 grid gap-x-5 gap-y-0.5 sm:grid-cols-2">
-                {cfg.scope.top.slice(0, 6).map(([p, n]) => (
-                  <li key={p} className="flex min-w-0 items-baseline gap-2 text-[12px] leading-4 text-sub" title={p}>
-                    <span className="min-w-0 flex-1 truncate font-mono">{shortPath(p, 42)}</span>
-                    <span className="shrink-0 tabular-nums text-sub/80">{n.toLocaleString()}</span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
+              {/* 第 540 项：只读态照老牌搜索软件的「索引」页排 —— 一屏只看到
+                  「扫了哪几个盘、各收多少条」，一行一个盘，跟资源管理器一个样。
+                  原来这里是盘符小标签一行 + top 6 目录一网格 + 正文清单一段 +
+                  67 条排除项铺满屏，四坨东西码在同一张卡片里，用户第一眼只会
+                  觉得「这软件很复杂」，根本不会去读。 */}
+              <div className="mt-2 overflow-hidden rounded-md border border-line/60 bg-bg/40">
+                {/* 按盘符 A→Z 排（不是按条目数）：用户找的是「我的 D 盘」，
+                    不是「第 40,749 条在哪个盘」。`*` 是非盘符桶，永远垫底。 */}
+                {[...cfg.scope.drives]
+                  .sort((a, b) => (a[0] === '*' ? 1 : b[0] === '*' ? -1 : a[0].localeCompare(b[0])))
+                  .map(([d, n], i) => {
+                  const lb = ((cfg?.scope?.labels || {}) as Record<string, string>)[d] || ''
+                  const title = d === '*' ? t('scope_other') : lb || d
+                  return (
+                    <div
+                      key={d}
+                      className={
+                        'flex items-center gap-2.5 px-2.5 py-[6px] text-[13px] ' +
+                        (i ? 'border-t border-line/40' : '')
+                      }
+                    >
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" className="shrink-0 text-sub/80">
+                        <rect x="3" y="6.5" width="18" height="11" rx="2" stroke="currentColor" strokeWidth="1.6" />
+                        <circle cx="7.4" cy="12" r="1.05" fill="currentColor" />
+                        <path d="M12.6 10.9h5.2M12.6 13.1h3.4" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
+                      </svg>
+                      <span className="min-w-0 flex-1 truncate" title={title}>
+                        {title}
+                      </span>
+                      {lb && (
+                        <span className="shrink-0 font-mono text-[12px] text-sub">{d === '*' ? '' : d}</span>
+                      )}
+                      <span className="w-[70px] shrink-0 text-right tabular-nums text-[12px] text-sub/80">
+                        {n.toLocaleString()}
+                      </span>
+                    </div>
+                  )
+                })}
+              </div>
 
           {/* 第 294 项（B/C/D）：只读态也要让人知道「网络位置」这回事。
               B：只加一行小字 → 用户「没看到」；C：做成 accent 边框卡片 + 实心按钮 →
@@ -2785,92 +3560,72 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
             )
           })()}
 
-          <div className="pt-2.5">
-            {(() => {
-              const loc = cfg.scope.include_dirs.filter(
-                (p) => !p.startsWith('\\\\') && !p.startsWith('//'),
-              )
-              return (
-                <>
-                  <div className="text-[13px] text-sub">
-                    <span className="font-medium text-ink">{t('scope_docs')}</span>
-                    <span className="ml-1.5">
-                      {loc.length
-                        ? `${t('scope_folders').replace('{n}', String(loc.length))} · ${cfg.scope.docs.toLocaleString()}`
-                        : t('scope_empty')}
-                    </span>
-                  </div>
-                  {/* 第 241 项：正文层有 264 个文件夹，原来一条一行排下来能把设置页撑到几千行。
-                      改成多列网格；展开时给一个可滚动的固定高度区域，不再无限往下长。
-                      第 294 项：网络位置已在上面的独立区块里显示，这里只列本地文件夹。 */}
-                  <div
-                    className={
-                      scopeOpen
-                        ? 'mt-1 max-h-[320px] overflow-y-auto rounded border border-line/50 bg-bg/40 p-1.5'
-                        : 'mt-1'
-                    }
-                  >
-                    <ul className="grid gap-x-4 gap-y-0.5 sm:grid-cols-2 xl:grid-cols-3">
-                      {(scopeOpen ? loc : loc.slice(0, 12)).map((p) => (
-                        <li key={p} className="min-w-0 truncate font-mono text-[12px] leading-4 text-sub" title={p}>
-                          {shortPath(p, 44)}
-                        </li>
-                      ))}
-                    </ul>
-                    {!scopeOpen && loc.length > 12 && (
-                      <div className="mt-1 text-[12px] text-sub/70">+{loc.length - 12}…</div>
-                    )}
-                  </div>
-                </>
-              )
-            })()}
+          {/* 正文层：一句话说完「全盘都收了、收了多少篇」，不再列文件夹。 */}
+          <div className="pt-2 text-[13px] text-sub">
+            <span className="font-medium text-ink">{t('scope_docs')}</span>
+            <span className="ml-1.5">
+              {scopeAuto
+                ? t('scope_body_all').replace('{n}', String(cfg.scope.body_roots ?? cfg.scope.drives.length))
+                : t('scope_folders').replace(
+                    '{n}',
+                    String(
+                      cfg.scope.include_dirs.filter(
+                        (p) => !p.startsWith('\\\\') && !p.startsWith('//'),
+                      ).length,
+                    ),
+                  )}
+              {' · '}
+              {cfg.scope.docs.toLocaleString()}
+            </span>
           </div>
 
-          {cfg.scope.exclude_dirs.length > 0 && (
-            <div className="pt-2 text-[12px] leading-4 text-sub">
-              <span className="text-ink">{t('scope_excl').replace('{n}', String(cfg.scope.exclude_dirs.length))}</span>
-              {/* 第 241 项：原来 6 条用「·」连成一行，很容易撑破卡片宽度 → 改成小标签网格 */}
-              <ul className="mt-1 grid gap-1 sm:grid-cols-2 xl:grid-cols-3">
-                {cfg.scope.exclude_dirs.slice(0, scopeOpen ? 999 : 12).map((w) => (
+          {/* 第 540 项：跳过规则压成一行灰字，67 条排除默认不露脸 ——
+              想核对就点「展开全部」。这一行是「为什么有文件搜不到」的答案，
+              留着比删掉强，但不能让它占据首屏。 */}
+          <div className="mt-1 flex flex-wrap items-baseline gap-x-1.5 text-[12px] leading-4 text-sub/80">
+            <span>{t('scope_excl').replace('{n}', String(cfg.scope.exclude_dirs.length))}</span>
+            <span className="text-sub/40">·</span>
+            <span>
+              {cfg.scope.rules.size_limit > 0
+                ? t('scope_rules')
+                    .replace('{e}', String(cfg.scope.rules.ext))
+                    .replace('{s}', String(Math.round(cfg.scope.rules.size_limit / 1073741824)))
+                : t('scope_rules_nolimit').replace('{e}', String(cfg.scope.rules.ext))}
+            </span>
+            {cfg.scope.exclude_dirs.length > 0 && (
+              <button onClick={() => setScopeOpen((v) => !v)} className="ml-0.5 text-accent hover:underline">
+                {scopeOpen ? t('scope_less') : t('scope_more')}
+              </button>
+            )}
+          </div>
+
+          {scopeOpen && cfg.scope.exclude_dirs.length > 0 && (
+            <div className="mt-1.5 rounded border border-line/50 bg-bg/40 p-2">
+              <ul className="grid max-h-[180px] gap-1 overflow-y-auto sm:grid-cols-2 xl:grid-cols-3">
+                {cfg.scope.exclude_dirs.map((w) => (
                   <li
                     key={w}
-                    className="min-w-0 truncate rounded border border-line/50 bg-bg px-1.5 py-[1px] font-mono text-[12px] leading-4"
+                    className="min-w-0 truncate rounded border border-line/50 bg-bg px-1.5 py-[1px] font-mono text-[11.5px] leading-4 text-sub"
                     title={w}
                   >
                     {w}
                   </li>
                 ))}
               </ul>
-              {!scopeOpen && cfg.scope.exclude_dirs.length > 12 && (
-                <div className="mt-1 text-sub/70">+{cfg.scope.exclude_dirs.length - 12}…</div>
-              )}
+              {cfg.scope.rules.audio_min_seconds ? (
+                <div className="mt-1.5 text-[12px] leading-4 text-sub/70">
+                  {t('scope_rules_media')
+                    .replace('{s}', String(cfg.scope.rules.audio_min_seconds))
+                    .replace('{n}', String(cfg.scope.rules.software_dirs ?? 0))}
+                </div>
+              ) : null}
             </div>
           )}
-          <div className="pt-1 text-[12px] leading-4 text-sub/80">
-            {/* 第 242 项：体积上限已取消（0 = 不限，Everything 的文件名索引同样不限）。
-                这时不能显示「≤ 0 GB」那种误导文案，要换一句「不限体积」。 */}
-            {cfg.scope.rules.size_limit > 0
-              ? t('scope_rules')
-                  .replace('{e}', String(cfg.scope.rules.ext))
-                  .replace('{s}', String(Math.round(cfg.scope.rules.size_limit / 1073741824)))
-              : t('scope_rules_nolimit').replace('{e}', String(cfg.scope.rules.ext))}
-          </div>
-          {/* 第 243 项：短音频（提示音/铃声/切片）、音乐平台曲库、已知软件目录
-              里的素材都不入索引。这里把这三条说清楚，用户搜不到东西时能自己判断
-              是不是被规则排掉了，而不是怀疑「索引坏了」。 */}
-          {cfg.scope.rules.audio_min_seconds ? (
-            <div className="pt-1 text-[12px] leading-4 text-sub/80">
-              {t('scope_rules_media')
-                .replace('{s}', String(cfg.scope.rules.audio_min_seconds))
-                .replace('{n}', String(cfg.scope.rules.software_dirs ?? 0))}
-            </div>
-          ) : null}
             </>
           )}
 
-          {/* 第 435 项：文件类型表（照 Gety 的「本地文件 → 文件类型」）——
-              勾选决定收不收，右侧开关决定抽不抽正文 / 扫描件 OCR。 */}
-          <FileTypesSection />
+          {/* 第 544 项：文件类型表与 USN 块原来塞在「索引范围」卡里，正是这条页
+             首屏被撑到三屏的主因。两者各自成层，见下方 types / tools 分组。 */}
 
           {(scopeMsg || upd) && (
             <div className="flex flex-wrap items-baseline gap-x-2 gap-y-1 pt-2 text-[12px] leading-4" role="status">
@@ -2894,31 +3649,111 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
         </div>
       )}
 
-      {/* 第 489 项：本地语义检索从「AI 接入」挪到这里。
-          它不只给 AI 用 —— 主窗口、快搜窗和 SearchLocalFiles 都会补语义结果，
-          放在 AI 接入里会被误认为 AI 专属。 */}
-      <div className="mt-6 text-[13px] uppercase tracking-wide text-sub">{t('section_search')}</div>
-      <div className="mt-2">
-        <SemanticSettings />
       </div>
 
-      {/* 维护工具是常用操作，紧跟「索引范围」：看完扫了哪些盘，下一步就是重扫/体检 */}
-      <Maintenance onDone={onRefreshed} extra={previewCare} />
+      {/* 第 544 项 · 第二层：文件类型（第 435 项，照 Gety 的「本地文件 → 文件类型」） */}
+      <div className={fsub === 'types' ? undefined : 'hidden'}>
+        <FileTypesSection />
+      </div>
 
-      {/* 第 294 项（G）：整本 OCR 的入口从独立大按钮搬进「高级」折叠里
-          （普通索引只啃扫描件前 6 页，整本识别是低频操作）。 */}
-      <ExtrasPanel
-        onPickSearch={onPickSearch}
-        currentQ={currentQ}
-        onRefreshed={onRefreshed}
-        onOpenOcr={onOpenOcr}
-        ocrRunning={ocrRunning}
-      />
+      {/* 第 544 项 · 第三层：搜索与正文 —— 语义检索 + 保存的搜索 + 多库 + 整本 OCR */}
+      <div className={fsub === 'search' ? undefined : 'hidden'}>
+        {/* 第 489 项：本地语义检索不只给 AI 用 —— 主窗口、快搜窗和
+            SearchLocalFiles 都会补语义结果，所以放搜索侧而不是 AI 接入。 */}
+        <SemanticSettings />
+        {/* 第 553 项：OCR 显卡加速（DirectML 运行时单独导入，CPU 永远兜底）。
+            macOS 没有 DirectML，这一块直接不画。 */}
+        {!isMac && <OcrAccelSettings />}
+        {/* 第 294 项（G）：整本 OCR / 保存的搜索 / 多库都在 ExtrasPanel 里。 */}
+        <ExtrasPanel
+          onPickSearch={onPickSearch}
+          currentQ={currentQ}
+          onRefreshed={onRefreshed}
+          onOpenOcr={onOpenOcr}
+          ocrRunning={ocrRunning}
+        />
+      </div>
+
+      {/* 第 544 项 · 第四层：维护与诊断 —— 诊断 / 全卷索引权限 / 重扫体检 */}
+      <div className={fsub === 'tools' ? undefined : 'hidden'}>
+        {/* 第 492 项：Gety 式文件诊断卡。设置里给一个明确入口，
+            点「诊断」打开「为什么搜不到」，里面可以拖文件或选文件。 */}
+        {onOpenWhy && (
+          <div data-filediag-card="1" className="flex items-center justify-between gap-3 rounded-xl border border-line/60 bg-card/60 p-5">
+            <div className="min-w-0">
+              <div className="text-[14px] font-semibold text-ink">{t('fdiag_title')}</div>
+              <div className="mt-1 text-[12px] leading-5 text-sub">{t('fdiag_card_hint')}</div>
+            </div>
+            <button
+              type="button"
+              onClick={() => onOpenWhy()}
+              className="shrink-0 rounded-md bg-accent px-3 py-1.5 text-[12.5px] font-medium text-white hover:opacity-90"
+            >
+              {t('fdiag_check')}
+            </button>
+          </div>
+        )}
+
+        {/* 第 530 项：全卷实时索引（USN Journal）状态 + 提权重启 + 开机即管理员。
+            macOS 没有 USN / 管理员计划任务，这一块不画。 */}
+        {!isMac && <UsnSection />}
+
+        {/* 维护工具是常用操作：看完扫了哪些盘，下一步就是重扫 / 体检。 */}
+        <Maintenance onDone={onRefreshed} extra={previewCare} />
+      </div>
         </>
       )}
           </div>
         </div>
       </div>
+
+      {manualOpen && createPortal(
+        <div
+          data-manual-modal="1"
+          role="dialog"
+          aria-modal="true"
+          aria-label={t('help_manual')}
+          className="fixed inset-0 z-[200] flex items-center justify-center p-3 sm:p-5"
+        >
+          <button
+            type="button"
+            aria-label={t('close')}
+            onClick={() => setManualOpen(false)}
+            className="absolute inset-0 cursor-default bg-black/45"
+          />
+          <div className="relative flex h-[92vh] w-[min(1240px,96vw)] flex-col overflow-hidden rounded-xl border border-line bg-card shadow-2xl">
+            <div className="flex shrink-0 items-center justify-between gap-2 border-b border-line px-4 py-2.5">
+              <div className="min-w-0">
+                <div className="truncate text-[14px] font-semibold text-ink">{t('help_manual')}</div>
+                <div className="truncate text-[11px] text-sub">v0.9.85 · 2026-12-08</div>
+              </div>
+              <div className="flex shrink-0 items-center gap-1.5">
+                <a
+                  href="./manual.html"
+                  target="_blank"
+                  rel="noopener"
+                  className="rounded-md border border-line px-2.5 py-1.5 text-[12px] text-sub hover:border-accent hover:text-accent"
+                >
+                  {t('manual_browser')}
+                </a>
+                <button
+                  type="button"
+                  onClick={() => setManualOpen(false)}
+                  className="rounded-md border border-line px-2.5 py-1.5 text-[12px] text-sub hover:border-accent hover:text-accent"
+                >
+                  {t('close')}
+                </button>
+              </div>
+            </div>
+            <iframe
+              src="./manual.html"
+              title={t('help_manual')}
+              className="min-h-0 w-full flex-1 border-0 bg-white"
+            />
+          </div>
+        </div>,
+        document.body,
+      )}
     </aside>
   )
 }
@@ -3616,6 +4451,9 @@ export function CarePanel({
 }) {
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
+  // 第 526 项：「立即重启」按钮的状态（兼容模式 / 自绘标题栏只在启动时读一次）
+  const [restarting, setRestarting] = useState(false)
+  const [restartMsg, setRestartMsg] = useState('')
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true)
@@ -3640,9 +4478,38 @@ export function CarePanel({
       let bin = ''
       for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i])
       const r = await restoreSettingsBackup(btoa(bin))
-      setMsg(r.ok
-        ? t('bk_ok').replace('{n}', String(r.restored?.length || 0))
-        : t('bk_fail').replace('{e}', r.err || ''))
+      if (!r.ok) {
+        setMsg(t('bk_fail').replace('{e}', r.err || ''))
+        return
+      }
+      setMsg(t('bk_ok').replace('{n}', String(r.restored?.length || 0)))
+      /* 第 511 项：还原成功不能只弹一句话就完事。主题 / 字号 / 语言 / 热键 / 代理 /
+         托盘图标全在 settings.json 里，不重新挂载的话界面还是旧的（原来要重启才生效）。
+         后端已经把热键和代理重挂好了（_settings_reapply）；这里做前端那半：
+         清掉本机 sb_* 缓存（保留欢迎页）、按还原后的值设一次托盘图标，然后整页刷新。 */
+      try {
+        const s = await getSettings()
+        const keepLs = new Set(['sb_welcome_seen'])
+        for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+          const k = localStorage.key(i)
+          if (k && k.startsWith('sb_') && !keepLs.has(k)) {
+            try { localStorage.removeItem(k) } catch { /* 隐私模式下忽略 */ }
+          }
+        }
+        /* 语言以还原后的 settings.json 为准：用户选过（lang_user）才算数 */
+        const lg = String(s.lang || '').toLowerCase()
+        if (['zh', 'en', 'es', 'pt', 'hi'].includes(lg)) {
+          localStorage.setItem('sb_lang', lg)
+          localStorage.setItem('sb_lang_user', s.lang_user ? '1' : '0')
+        }
+        const bridge = (window as unknown as {
+          pywebview?: { api?: { set_tray_visible?: (v: boolean) => Promise<unknown> } }
+        }).pywebview?.api
+        void bridge?.set_tray_visible?.(s.tray_hidden !== true)?.catch?.(() => {})
+      } catch {
+        /* 取不到就照默认来，刷新后界面会按后端真值重挂 */
+      }
+      window.setTimeout(() => window.location.reload(), 900)
     })
     e.target.value = ''
   }
@@ -3672,6 +4539,45 @@ export function CarePanel({
         </span>
       </label>
 
+      {/* 第 526 项：这两项（还有兼容模式）都要重启才生效，以前只写一句「重启后生效」，
+          用户得自己去托盘退出再点图标。这里给一颗真的按钮：先起接力助手、等本进程
+          退出后再拉新实例，避开单实例互斥锁。 */}
+      <div className="flex items-start gap-2.5 py-2 text-[13px]">
+        <span className="min-w-0 flex-1">
+          {t('care_restart')}
+          {restartMsg && <span className="block text-[12px] leading-5 text-sub">{restartMsg}</span>}
+        </span>
+        <button
+          type="button"
+          disabled={restarting}
+          onClick={() => {
+            const api = (window as unknown as {
+              pywebview?: { api?: { restart_app?: () => Promise<{ ok?: boolean } | void> } }
+            }).pywebview?.api
+            if (!api?.restart_app) {
+              setRestartMsg(t('care_restart_fail'))
+              return
+            }
+            setRestarting(true)
+            setRestartMsg(t('care_restart_ing'))
+            void Promise.resolve(api.restart_app())
+              .then((r) => {
+                if (r && r.ok === false) {
+                  setRestarting(false)
+                  setRestartMsg(t('care_restart_fail'))
+                }
+              })
+              .catch(() => {
+                setRestarting(false)
+                setRestartMsg(t('care_restart_fail'))
+              })
+          }}
+          className="shrink-0 rounded-lg border border-line bg-card px-3 py-1.5 text-[12px] text-ink transition-colors hover:border-accent/40 hover:text-accent disabled:opacity-60"
+        >
+          {t('care_restart_btn')}
+        </button>
+      </div>
+
       {/* 第 462 项 P2：隐藏托盘图标。关掉后仍能用双击 Ctrl / 设置页重新打开。 */}
       <label className="flex items-start gap-2.5 py-2 text-[13px]">
         <input type="checkbox" checked={!trayHidden}
@@ -3682,8 +4588,10 @@ export function CarePanel({
         </span>
       </label>
 
-      <div className="mt-4 mb-1.5 text-[14px] font-semibold">{t('bm_title')}</div>
-      <div className="mb-2 text-[12px] leading-5 text-sub">{t('bm_hint')}</div>
+      {/* 这里原本误用了「范围书签」的 bm_title / bm_hint，导致「设置备份」整块
+          显示成书签区，用户以为书签功能只有两个备份按钮、没有用。 */}
+      <div className="mt-4 mb-1.5 text-[14px] font-semibold">{t('bk_title')}</div>
+      <div className="mb-2 text-[12px] leading-5 text-sub">{t('bk_hint')}</div>
       <div className="flex flex-wrap gap-1.5">
         <button disabled={busy} onClick={() => void run(async () => {
           setMsg((await downloadSettingsBackup()) ? t('ex_ok') : t('ex_fail'))
@@ -3736,6 +4644,91 @@ const writeBooks = (v: Bookmark[]) => {
   }
 }
 
+/** 第 509 项：范围书签收进「文件搜索 → 高级」。
+ *  它不新建索引、不重复扫盘 —— 点一下只是把 `D:\某目录\` 当前缀填进搜索框
+ *  （qsyn 里以斜杠结尾 = 限定文件夹），常用目录就不用每次手打路径了。 */
+export function ScopeBookmarks({
+  onPickSearch,
+  currentQ,
+}: {
+  onPickSearch?: (q: string) => void
+  currentQ?: string
+}) {
+  const [books, setBooks] = useState<Bookmark[]>(() => readBooks())
+  const [bkName, setBkName] = useState('')
+  const [bkDir, setBkDir] = useState('')
+
+  /** 点一下 = 把「目录\\」当前缀塞进搜索框，关键词沿用当前输入的。
+   *  没有当前关键词时只填目录，等于列该目录下的内容（qsyn 里斜杠结尾就是 folder 过滤）。 */
+  const useBook = (b: Bookmark) => {
+    const dir = b.dir.replace(/[\\/]+$/, '')
+    const q = (currentQ || '').trim()
+    // 路径里有空格时加双引号，否则 qsyn 会把它切成两个词、folder 过滤失效
+    const pref = /\s/.test(dir) ? `"${dir}\\"` : `${dir}\\`
+    onPickSearch?.(`${pref}${q ? ' ' + q : ' '}`)
+  }
+
+  const addBook = () => {
+    const dir = bkDir.trim().replace(/[\\/]+$/, '')
+    if (!dir) return
+    const name = bkName.trim() || dir.split(/[\\/]/).pop() || dir
+    const next = books.filter((b) => b.dir !== dir).concat([{ name, dir }])
+    setBooks(next)
+    writeBooks(next)
+    setBkDir('')
+    setBkName('')
+  }
+
+  const delBook = (dir: string) => {
+    const next = books.filter((b) => b.dir !== dir)
+    setBooks(next)
+    writeBooks(next)
+  }
+
+  return (
+    <div className="mt-4 rounded-lg border border-line/70 bg-card/50 p-4">
+      <div className="mb-1 text-[14px] font-semibold">{t('bm_title')}</div>
+      <div className="text-[12px] leading-5 text-sub/80">{t('bm_hint')}</div>
+      {books.length === 0 && <div className="mt-2 text-[13px] text-sub">{t('bm_none')}</div>}
+      {books.map((b) => (
+        <div key={b.dir} className="mt-1 flex items-baseline gap-2 text-[13px]">
+          <button onClick={() => useBook(b)} className="min-w-0 max-w-[45%] truncate text-left text-accent hover:underline">
+            {b.name}
+          </button>
+          <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-sub/80" title={b.dir}>
+            {shortPath(b.dir, 46)}
+          </span>
+          <button onClick={() => delBook(b.dir)} className="shrink-0 text-sub hover:underline">
+            {t('ex_lib_del')}
+          </button>
+        </div>
+      ))}
+      <div className="mt-2 flex gap-1">
+        <input value={bkDir} onChange={(e) => setBkDir(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') addBook() }}
+          placeholder={t('bm_dir_ph')}
+          className="min-w-0 flex-1 rounded border border-line bg-transparent px-2.5 py-1.5 font-mono text-[12px]" />
+        <button onClick={async () => {
+          const p = await pickFolder()
+          if (p) setBkDir(p)
+        }} className="shrink-0 rounded border border-line px-3 py-1.5 text-[13px] hover:border-accent">
+          {t('scope_pick')}
+        </button>
+      </div>
+      <div className="mt-1.5 flex gap-1">
+        <input value={bkName} onChange={(e) => setBkName(e.target.value)}
+          onKeyDown={(e) => { if (e.key === 'Enter') addBook() }}
+          placeholder={t('bm_name_ph')}
+          className="min-w-0 flex-1 rounded border border-line bg-transparent px-2.5 py-1.5 text-[13px]" />
+        <button onClick={addBook} disabled={!bkDir.trim()}
+          className="shrink-0 rounded border border-line px-3 py-1.5 text-[13px] hover:border-accent disabled:opacity-60">
+          {t('bm_add')}
+        </button>
+      </div>
+    </div>
+  )
+}
+
 /** 只读 GET：诊断面板都是只读接口，不再往 api.ts 里加函数 */
 async function jget<T>(path: string): Promise<T> {
   const r = await fetch(path, { headers: { 'Sec-Fetch-Site': 'same-origin' } })
@@ -3766,11 +4759,6 @@ export function ExtrasPanel({
   const [fails, setFails] = useState<FailItem[]>([])
   const [testPath, setTestPath] = useState('')
   const [exclude, setExclude] = useState<ExcludeResult | null>(null)
-  // 第 294 项（H）：范围书签 —— 存「目录 + 名字」，点一下把 `D:\某目录\` 前缀填进搜索框。
-  // 不新建索引，复用 qsyn 的「以斜杠结尾 = 限定文件夹」语法，本机 localStorage 保存。
-  const [books, setBooks] = useState<Bookmark[]>(() => readBooks())
-  const [bkName, setBkName] = useState('')
-  const [bkDir, setBkDir] = useState('')
   const [saved, setSaved] = useState<SavedItem[]>([])
   const [msg, setMsg] = useState('')
   const [busy, setBusy] = useState(false)
@@ -3823,80 +4811,11 @@ export function ExtrasPanel({
     }
   }
 
-  /** 范围书签：点一下 = 把「目录\\」当前缀塞进搜索框，关键词沿用当前输入的。
-   *  没有当前关键词时只填目录，等于列该目录下的内容（qsyn 里斜杠结尾就是 folder 过滤）。 */
-  const useBook = (b: Bookmark) => {
-    const dir = b.dir.replace(/[\\/]+$/, '')
-    const q = (currentQ || '').trim()
-    // 路径里有空格时加双引号，否则 qsyn 会把它切成两个词、folder 过滤失效
-    const pref = /\s/.test(dir) ? `"${dir}\\"` : `${dir}\\`
-    onPickSearch?.(`${pref}${q ? ' ' + q : ' '}`)
-  }
-
-  const addBook = () => {
-    const dir = bkDir.trim().replace(/[\\/]+$/, '')
-    if (!dir) return
-    const name = bkName.trim() || dir.split(/[\\/]/).pop() || dir
-    const next = books.filter((b) => b.dir !== dir).concat([{ name, dir }])
-    setBooks(next)
-    writeBooks(next)
-    setBkDir('')
-    setBkName('')
-  }
-
-  const delBook = (dir: string) => {
-    const next = books.filter((b) => b.dir !== dir)
-    setBooks(next)
-    writeBooks(next)
-  }
+  /** 范围书签在下方「高级」折叠里，见 ScopeBookmarks。 */
 
   return (
     <div className="mt-4 space-y-3">
-      {/* 第 294 项（H）：范围书签。它不新建索引、不重复扫盘 ——
-          点一下只是把 `D:\某目录\` 当前缀填进搜索框（qsyn 里以斜杠结尾 = 限定文件夹），
-          常用目录就不用每次手打路径了。 */}
-      <div className="rounded-lg border border-line/70 bg-card/50 p-4">
-        <div className="mb-1 text-[14px] font-semibold">{t('bm_title')}</div>
-        <div className="text-[12px] leading-5 text-sub/80">{t('bm_hint')}</div>
-        {books.length === 0 && <div className="mt-2 text-[13px] text-sub">{t('bm_none')}</div>}
-        {books.map((b) => (
-          <div key={b.dir} className="mt-1 flex items-baseline gap-2 text-[13px]">
-            <button onClick={() => useBook(b)} className="min-w-0 max-w-[45%] truncate text-left text-accent hover:underline">
-              {b.name}
-            </button>
-            <span className="min-w-0 flex-1 truncate font-mono text-[12px] text-sub/80" title={b.dir}>
-              {shortPath(b.dir, 46)}
-            </span>
-            <button onClick={() => delBook(b.dir)} className="shrink-0 text-sub hover:underline">
-              {t('ex_lib_del')}
-            </button>
-          </div>
-        ))}
-        <div className="mt-2 flex gap-1">
-          <input value={bkDir} onChange={(e) => setBkDir(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') addBook() }}
-            placeholder={t('bm_dir_ph')}
-            className="min-w-0 flex-1 rounded border border-line bg-transparent px-2.5 py-1.5 font-mono text-[12px]" />
-          <button onClick={async () => {
-            const p = await pickFolder()
-            if (p) setBkDir(p)
-          }} className="shrink-0 rounded border border-line px-3 py-1.5 text-[13px] hover:border-accent">
-            {t('scope_pick')}
-          </button>
-        </div>
-        <div className="mt-1.5 flex gap-1">
-          <input value={bkName} onChange={(e) => setBkName(e.target.value)}
-            onKeyDown={(e) => { if (e.key === 'Enter') addBook() }}
-            placeholder={t('bm_name_ph')}
-            className="min-w-0 flex-1 rounded border border-line bg-transparent px-2.5 py-1.5 text-[13px]" />
-          <button onClick={addBook} disabled={!bkDir.trim()}
-            className="shrink-0 rounded border border-line px-3 py-1.5 text-[13px] hover:border-accent disabled:opacity-60">
-            {t('bm_add')}
-          </button>
-        </div>
-      </div>
-
-      <div className="rounded-lg border border-line/70 bg-card/50 p-4">
+      <div className="rounded-xl border border-line/60 bg-card/60 p-5">
         <div className="mb-1 text-[14px] font-semibold">{t('ex_saved_title')}</div>
         <div className="mb-2 text-[12px] leading-5 text-sub/80">{t('ex_saved_help')}</div>
         {saved.length === 0 && <div className="text-[13px] text-sub">{t('ex_saved_empty')}</div>}
@@ -3919,11 +4838,13 @@ export function ExtrasPanel({
           用户原话：「我搜学习资料都整理好学习资料这个文件夹了，还需要他来搜干啥」——
           只搜某个文件夹本来就有 `D:\某目录\` 语法（qsyn 里以斜杠结尾 = 限定文件夹），
           不需要为此再建一份索引、重复扫一遍盘。 */}
-      <div>
+      {/* 第 544 项：这一行原来是裸文本，夹在两块卡片之间显得脱节；
+          包进同样的卡里，展开后的内容接着往下排。 */}
+      <div className="mt-4 rounded-xl border border-line/60 bg-card/60 px-5 py-3.5">
         <button
           onClick={() => setAdv((v) => !v)}
           aria-expanded={adv}
-          className="flex w-full items-baseline justify-between text-[13px] text-sub hover:text-ink"
+          className="flex w-full items-baseline justify-between text-[13px] font-medium text-ink hover:text-accent"
         >
           <span>{t('ex_adv')}</span>
           <span className="shrink-0 text-accent hover:underline">
@@ -3934,7 +4855,10 @@ export function ExtrasPanel({
       </div>
       {adv && (
       <>
-      <div className="rounded-lg border border-line/70 bg-card/50 p-4">
+      {/* 第 509 项：范围书签是搜索框的目录前缀辅助，不属常规设置；
+          收进文件搜索的「高级」，平时不占版面，要用时再展开。 */}
+      <ScopeBookmarks onPickSearch={onPickSearch} currentQ={currentQ} />
+      <div className="rounded-xl border border-line/60 bg-card/60 p-5">
         <div className="mb-1 text-[14px] font-semibold">{t('ex_lib_title')}</div>
         {/* 第 296 项：用户「高级里面很多功能都没说明」—— 每块都写清「干什么用、什么时候用」 */}
         <div className="mb-2 text-[12px] leading-5 text-sub/80">{t('ex_lib_help')}</div>
@@ -3994,7 +4918,7 @@ export function ExtrasPanel({
       {/* 第 294 项（G）：识别整本扫描件。普通索引本来就只啃扫描件前 6 页
           （brain.py: OCR_PAGES = 6），整本逐页很慢，属低频操作，所以收在「高级」里。 */}
       {onOpenOcr && (
-        <div className="rounded-lg border border-line/70 bg-card/50 p-4">
+        <div className="rounded-xl border border-line/60 bg-card/60 p-5">
           <div className="flex items-center gap-1.5 text-[14px] font-semibold">
             {t('ocr_btn')}
             {ocrRunning && <span className="inline-block h-1.5 w-1.5 rounded-full bg-accent" />}
@@ -4009,7 +4933,7 @@ export function ExtrasPanel({
       )}
 
       {/* 第 294 项（G）：解析失败清单 + 排除规则自检（原来在维护区常驻，现在归高级） */}
-      <div className="rounded-lg border border-line/70 bg-card/50 p-4">
+      <div className="rounded-xl border border-line/60 bg-card/60 p-5">
         <div className="mb-1.5 text-[12px] leading-5 text-sub/80">{t('ex_fail_help')}</div>
         <button onClick={() => void toggleFailures()}
           className="w-full text-left text-[13px] text-sub hover:text-ink">
@@ -4084,7 +5008,7 @@ export function ExtrasPanel({
 
 /* ---------------------------------- 帮助 ---------------------------------- */
 
-const KB = (): [string, string][] => [
+const KB = (webKeys = 'dy / xhs / g'): [string, string][] => [
   ['↑ ↓', t('kb1')],
   ['Enter', t('kb2')],
   ['Ctrl+Enter', t('kb3')],
@@ -4099,7 +5023,7 @@ const KB = (): [string, string][] => [
   ['Ctrl+F', t('kb6')],
   ['Esc', t('kb7')],
   ['Ctrl Ctrl', t('kb8')],
-  [t('kb13_key'), t('kb13')],
+  [t('kb13_key').replace('{k}', webKeys), t('kb13')],
 ]
 
 /** 搜索框语法速览（帮助弹窗与侧栏「可用的语法」共用同一份，别写两份） */
@@ -4112,20 +5036,16 @@ export const QS = (): [string, string][] => [
   ['folder/', t('qs5')],
 ]
 
-/* 第 356 项：快搜窗的「第一个词＝命令」。这些是敲下去就生效的动作，
-   界面上没有开关，所以只在这里列出来 —— 和快捷键、语法放同一处，不另开页面。 */
-const CMDS = (): [string, string][] => [
-  ['shot', t('cd1')],
-  ['verify', t('cd2')],
-  // 第 493 项：帮助页不再只列 cmd/psh 四条，和设置「命令」页共用同一份表。
-  ...COMMANDS.map((c) => [c.id, t(c.desc)] as [string, string]),
-]
-
+/* 第 515 项：帮助页不再列命令表 —— 设置 →「命令」页已经是唯一一份（还带启停开关），
+   这里再抄一遍只会两边不同步。shot / verify 没有开关，改在「命令」页底部说明。
+   第 523 项：这四张卡以前叫「几个顺手的操作」，四条各说各的（页面 / 点击 / 拖拽 / 常驻入口），
+   还夹一个写死的英文 'drop'，只讲「有这功能」不讲「什么时候用」——
+   用户直接问「为什么会有这四个、有什么用」。现在统一成「入口 —— 什么时候用」，
+   并把「拖进窗口」也走 i18n。细节留给手册，卡片下面一句指过去。 */
 const MORE = (): [string, string][] => [
-  ['Empty', t('more1')],
+  [t('more1_key'), t('more1')],
   [t('more2_key'), t('more2')],
-  ['drop', t('more3')],
-  ['▦', t('more4')],
+  [t('more3_key'), t('more3')],
   [t('more5_key'), t('more5')],
 ]
 
@@ -4334,8 +5254,8 @@ function OfficialLinks({ ping }: { ping: Ping }) {
     }
   }
   return (
-    <div className="mt-3 border-t border-line pt-3">
-      <div className="mb-1.5 text-[12px] text-sub">{t('about_official')}</div>
+    <div className="mt-3 rounded-xl border border-line bg-card/30 p-3.5">
+      <div className="mb-1.5 text-[12px] font-medium text-sub">{t('about_official')}</div>
       <div className="grid grid-cols-[auto_1fr] gap-y-1">
         {rows
           .filter(([, u]) => !!u)
@@ -4695,6 +5615,8 @@ export function AboutSection({
   const [ossOpen, setOssOpen] = useState(false)
   /** 一键升级的下载进度（-1 = 还没拿到第一拍）；后端异步下载，前端轮询 */
   const [dlPct, setDlPct] = useState(-1)
+  /** 数据目录复制后的短暂提示（1.6 秒自己回去） */
+  const [dirCopied, setDirCopied] = useState(false)
   const dlTimer = useRef<number | null>(null)
   useEffect(() => {
     // 分区是按需挂载的（切到别的分区就卸载），所以这里不用再判 open
@@ -4762,42 +5684,100 @@ export function AboutSection({
     dlTimer.current = id
   }
 
+  const copyDir = () => {
+    if (!ping.dir) return
+    copyText(ping.dir)
+    setDirCopied(true)
+    window.setTimeout(() => setDirCopied(false), 1600)
+  }
+
   return (
     <>
-      <div className="pb-2 text-[15px] font-semibold">{t('about_title')}</div>
-      <div className="flex flex-col items-center gap-1 pb-4 text-center">
-        <img
-          src="/logo.png"
-          alt=""
-          width={56}
-          height={56}
-          className="mb-1 h-14 w-14 rounded-xl"
-          onError={(e) => {
-            ;(e.currentTarget as HTMLImageElement).style.display = 'none'
-          }}
-        />
-        {/* 品牌名统一 Memex；副标语跟随界面语言 */}
-        <div className="text-[17px] font-semibold leading-6">Memex</div>
-        <div className="text-[13px] text-sub">{t('about_sub')}</div>
-        <div className="text-[22px] font-bold text-accent">{ping.ver}</div>
-        <div className="pt-1 text-[12px] text-sub">
-          {t('about_stats')
-            .replace('{n}', stats.files.toLocaleString())
-            .replace('{m}', stats.docs.toLocaleString())}
+      {/* 第 566 项：整页收在 860px 以内 —— 关于页的内容都是短句和数字，
+          铺满设置栏右侧那一千多像素会散成一片，读起来没有焦点。 */}
+      <div className="max-w-[860px]">
+      <div className="pb-3 text-[15px] font-semibold">{t('about_title')}</div>
+
+      {/* 第 566 项：关于页重做。原来是图标、名字、副标语、22px 蓝色版本号一路居中堆叠，
+          左右两片空白，像一张启动画面；数字和路径只能挤成两行小字。
+          改成一张品牌卡：左上图标 + 名字/版本胶囊/定位，中间两个数字块，
+          底下一条数据目录（可复制、可在资源管理器里打开）。 */}
+      <div className="rounded-xl border border-line bg-card/40 p-4">
+        <div className="flex items-start gap-3.5">
+          <img
+            src="/logo.png"
+            alt=""
+            width={48}
+            height={48}
+            className="h-12 w-12 shrink-0 rounded-xl"
+            onError={(e) => {
+              ;(e.currentTarget as HTMLImageElement).style.display = 'none'
+            }}
+          />
+          <div className="min-w-0 flex-1">
+            <div className="flex flex-wrap items-center gap-x-2 gap-y-1">
+              {/* 品牌名统一 Memex；副标语跟随界面语言 */}
+              <span className="text-[16px] font-semibold leading-5">Memex</span>
+              <span className="rounded-full bg-accent/10 px-2 py-[1px] font-mono text-[11px] tabular-nums text-accent">
+                {ping.ver}
+              </span>
+              <span className="text-[12px] text-sub">{t('about_sub')}</span>
+            </div>
+            <div className="mt-1 text-[11.5px] leading-5 text-sub">{t('about_local')}</div>
+          </div>
         </div>
-        <div className="text-[11px] text-sub">{t('about_local')}</div>
+
+        {/* 两格数字：数字大、单位小，别再做成一整句「可搜 X 个文件名 · Y 篇正文」 */}
+        <div className="mt-3.5 grid grid-cols-2 gap-2">
+          <div className="rounded-lg border border-line/60 bg-bg/60 px-3 py-2">
+            <div className="text-[19px] font-semibold leading-7 tabular-nums">
+              {stats.files.toLocaleString()}
+            </div>
+            <div className="text-[11px] text-sub">{t('about_stats1')}</div>
+          </div>
+          <div className="rounded-lg border border-line/60 bg-bg/60 px-3 py-2">
+            <div className="text-[19px] font-semibold leading-7 tabular-nums">
+              {stats.docs.toLocaleString()}
+            </div>
+            <div className="text-[11px] text-sub">{t('about_stats2')}</div>
+          </div>
+        </div>
+
         {ping.dir && (
-          <div className="mt-2 max-w-full break-all rounded-md bg-card px-2 py-1 font-mono text-[10px] text-sub">
-            {t('about_datadir')}: {ping.dir}
-            {ping.fallback ? t('about_fallback') : ''}
+          <div className="mt-2 flex items-center gap-2 rounded-lg border border-line/60 bg-bg/60 px-2.5 py-1.5">
+            <span className="shrink-0 text-sub">
+              <IconFolder size={13} />
+            </span>
+            <span className="shrink-0 text-[11px] text-sub">{t('about_datadir')}</span>
+            <span className="min-w-0 flex-1 truncate font-mono text-[11px] text-sub" title={ping.dir}>
+              {ping.dir}
+            </span>
+            {ping.fallback && (
+              <span className="shrink-0 text-[10.5px] text-amber-600">{t('about_fallback')}</span>
+            )}
+            <button
+              onClick={() => openPath(ping.dir || '')}
+              className="shrink-0 rounded-md px-1.5 py-0.5 text-[11px] text-sub transition-colors hover:bg-card hover:text-ink"
+            >
+              {t('open')}
+            </button>
+            <button
+              onClick={copyDir}
+              data-act="copy-datadir"
+              className="shrink-0 rounded-md border border-line px-1.5 py-0.5 text-[11px] text-sub transition-colors hover:bg-card hover:text-ink"
+            >
+              {dirCopied ? t('copy_ok') : t('ai_copy')}
+            </button>
           </div>
         )}
       </div>
 
-      {/* 检查更新 + 授权：同一行，授权用胶囊占住右侧空位（第 168 项） */}
-      <div className="border-t border-line pt-3">
-        <div className="mb-2 text-[12px] text-sub">{t('about_ver2')}</div>
+      {/* 检查更新 + 授权：同一行，授权用胶囊占住右侧空位（第 168 项）
+          第 566 项：从「一条分割线 + 小标签」改成卡片，跟品牌卡同一套边框，整页才成组。 */}
+      <div className="mt-3 rounded-xl border border-line bg-card/30 p-3.5">
         <div className="flex flex-wrap items-center gap-2">
+          <span className="text-[12px] font-medium text-sub">{t('about_ver2')}</span>
+          <span className="font-mono text-[11px] tabular-nums text-sub">{ping.ver}</span>
           <button
             onClick={doCheck}
             disabled={up.state === 'busy' || installing}
@@ -4847,10 +5827,10 @@ export function AboutSection({
 
       {/* 第 494 项：匿名使用统计放到「关于」——它和版本、隐私说明属于同一类
           产品信息，不再占常规设置的主位；开关默认开，可在这里关掉并预览。 */}
-      <div className="mt-3 border-t border-line pt-3" data-usage-share>
+      <div className="mt-3 rounded-xl border border-line bg-card/30 p-3.5" data-usage-share>
         <div className="flex items-start justify-between gap-7">
           <div className="min-w-0 flex-1">
-            <div className="text-[13px]">{t('usage_share')}</div>
+            <div className="text-[12px] font-medium text-sub">{t('usage_share')}</div>
             <div className="mt-0.5 text-[11px] leading-5 text-sub">{t('usage_share_tip')}</div>
           </div>
           <div className="flex max-w-[310px] shrink-0 flex-col items-end gap-1.5 pt-0.5">
@@ -4890,8 +5870,8 @@ export function AboutSection({
 
       {/* 第 380 项：开源许可 —— Apache-2.0 / MIT / BSD 都要求随分发附许可原文，
           这里给出组件清单和原文所在目录；正文从 _internal\THIRD-PARTY-NOTICES.md 读。 */}
-      <div className="mt-3 border-t border-line pt-3">
-        <div className="mb-1.5 text-[12px] text-sub">{t('oss_entry')}</div>
+      <div className="mt-3 rounded-xl border border-line bg-card/30 p-3.5">
+        <div className="mb-1.5 text-[12px] font-medium text-sub">{t('oss_entry')}</div>
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setOssOpen(true)}
@@ -4909,8 +5889,8 @@ export function AboutSection({
 
       {/* 支持一下：第 185 项起**只留一个入口按钮**，二维码搬进独立弹窗（SupportModal）。
           原来当小方块埋在关于最底下，得滚到底才看得见 —— 用户实测反馈。 */}
-      <div className="mt-3 border-t border-line pt-3">
-        <div className="mb-1.5 text-[12px] text-sub">{t('about_support')}</div>
+      <div className="mt-3 rounded-xl border border-line bg-card/30 p-3.5">
+        <div className="mb-1.5 text-[12px] font-medium text-sub">{t('about_support')}</div>
         <div className="flex flex-wrap items-center gap-3">
           <button
             onClick={onSupport}
@@ -4928,6 +5908,7 @@ export function AboutSection({
             {t('about_thanks')}
           </div>
         </div>
+      </div>
       </div>
     </>
   )
@@ -5380,6 +6361,7 @@ export function Preview({
   onReveal,
   onCopy,
   onStep,
+  orn = '',
 }: {
   row: { p: string; n?: string; s?: number; m?: number; e?: string; b?: string; snip?: string; t?: string }
   /** 当前搜索词：取正文时用它定位命中位置 */
@@ -5392,6 +6374,10 @@ export function Preview({
   onCopy: () => void
   /** 第 318 项：灯箱里左右翻上一张 / 下一张图（App 传进来，只在图片之间走） */
   onStep?: (d: number) => void
+  /** 第 568 项：当前配色的主题小景 id（空串 = 这套配色没有图）。
+   *  画在详情栏**正文列的末尾**：内容短就贴在栏底右侧，内容长就跟着正文滚下去。
+   *  不单开条带、不绝对定位 —— 既不占内容高度，也不会压到字或被切半截。 */
+  orn?: string
 }) {
   const name = row.n || baseName(row.p)
   // 第 312 项：图片 / PDF 在详情里给一张预览图；Word / Excel / PPT 给正文首段。
@@ -5857,7 +6843,9 @@ export function Preview({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [row.p])
   return (
-    <aside className={`flex h-full ${expand ? 'w-[560px]' : 'w-[340px]'} shrink-0 flex-col overflow-auto border-l border-line px-3 py-2 text-[12px]`}>
+    <aside className={`flex h-full ${expand ? 'w-[560px]' : 'w-[340px]'} shrink-0 flex-col border-l border-line text-[12px]`}>
+      <div className="min-h-0 flex-1 overflow-auto px-3 py-2">
+      <div className="flex min-h-full flex-col">
       <div className="flex items-center justify-between pb-2">
         <span className="text-[11px] uppercase tracking-wide text-sub">{t('dtl_title')}</span>
         <div className="flex items-center gap-2">
@@ -6340,6 +7328,23 @@ export function Preview({
           ext={String(row.e || row.p.split('.').pop() || '')}
           onClose={() => setDocOpen(false)}
         />
+      )}
+      </div>
+      </div>
+      {/* 第 568/569 项：详情栏栏脚的画。放在**滚动区外面**、钉在栏底：
+          内容再长也只在自己的区域里滚，画不会被切半截、也不会压到字。
+          高度跟窗口走（clamp 140~260），窄窗不至于把正文挤没。
+          第 569 项之前是正文列末尾的 136×96 角标（用户：「设计还是太少了」），
+          再之前是 104px 独立条带（用户：「你咋又弄了一行出来」）—— 都不是画。 */}
+      {orn && (
+        <div
+          aria-hidden="true"
+          className="pointer-events-none flex h-[clamp(140px,26vh,260px)] shrink-0 items-end justify-center px-3 pb-2 pt-3"
+        >
+          <div className="h-full w-full">
+            <ThemeOrn id={orn} align="center" />
+          </div>
+        </div>
       )}
     </aside>
   )

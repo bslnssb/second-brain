@@ -12,6 +12,8 @@ NOVEL_WORDS = ('小说', '书屋', '书城', '书架', 'novel', 'fiction', '轻�
 SKIP_DIRS = {'windows', 'program files', 'program files (x86)', 'appdata', '$recycle.bin',
              'node_modules', '.git', '__pycache__', 'site-packages', 'recovery',
              'system volume information', 'pylibs', '.vs', 'packages',
+             # macOS：~/Library 是缓存/配置，不是用户文档；照片图库也不扫内部。
+             'library', 'photos library',
              # Windows「跨设备」虚拟文件夹（手机经「连接至 Windows」映射进来的
              # C:\Users\<user>\CrossDevice\<手机名>）：枚举它会尝试连接手机，手机不在
              # 就弹「连接至 Windows」对话框（第 122 项），且内容随手机在线状态变化，
@@ -719,29 +721,6 @@ def _probe_softdir(path):
     return False
 
 
-def looks_like_software_dir_parent(path):
-    """path 的**父目录**是不是软件安装目录（含 exe）？
-
-    第 242 项：实时监听与清理路径要用它判断「这个文件是不是躺在程序资产目录里」。
-    """
-    try:
-        d = os.path.dirname(os.path.abspath(str(path)))
-    except Exception:
-        return False
-    for _ in range(2):
-        try:
-            for n in os.listdir(d):
-                if n.lower().endswith('.exe'):
-                    return True
-        except Exception:
-            pass
-        nd = os.path.dirname(d)
-        if nd == d:
-            break
-        d = nd
-    return False
-
-
 def is_asset_path(path):
     """这个路径是不是「程序资产目录」里的文件（要排）。
 
@@ -802,6 +781,7 @@ ALL_FILES = {
     '.jpg', '.jpeg', '.png', '.gif', '.webp', '.bmp', '.tif', '.tiff', '.ico', '.heic', '.psd',
     # 应用程序
     '.exe', '.lnk', '.bat', '.cmd', '.ps1', '.appref-ms', '.msi', '.scr',
+    # macOS 应用包 / 安装包只进文件名索引，见 brain.NAMES_EXTRA_EXTS
     # 音频
     '.mp3', '.aac', '.flac', '.wav', '.ogg', '.m4a', '.wma',
     # 压缩包
@@ -857,6 +837,12 @@ def _has_skip_segment(path):
     return any(part.lower() in SKIP_DIRS for part in Path(path).parts)
 
 def drive_targets():
+    if os.name != 'nt':
+        try:
+            import plat.paths as _pp
+            return _pp.scan_roots()
+        except Exception:
+            return []
     import string
     out = []
     for d in string.ascii_uppercase:
@@ -913,6 +899,9 @@ def run_scan(targets=None):
             # 而 Windows 上 junction 的 islink 是 False，指向上层的 junction 会成环，
             # 让正文扫描永远跑不完。判据见 brain._is_reparse_dir。
             dirs[:] = [d for d in dirs if not brain._is_reparse_dir(os.path.join(cur, d))]
+            # macOS 的 .app 是目录包：这里只剪枝，不生成文档记录。
+            # 应用名由 brain.build_files_index 单独写进 files 表（搜索能命中、双击能打开）。
+            dirs[:] = [d for d in dirs if not d.lower().endswith('.app')]
             dirs[:] = [d for d in dirs if d.lower() not in SKIP_DIRS and not d.startswith('.')]
             if is_novel_dir(cur):
                 dirs[:] = []

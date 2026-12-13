@@ -76,7 +76,7 @@ export function SemanticSettings() {
   }
 
   return (
-    <div data-semantic className="rounded-lg border border-line/70 bg-card/50 p-4">
+    <div data-semantic className="rounded-xl border border-line/60 bg-card/60 p-5">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0">
           <div className="text-[14px] font-semibold">{t('ai_sem_title')}</div>

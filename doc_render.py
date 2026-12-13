@@ -1175,24 +1175,6 @@ def hit_page(path, base, q=''):
 
 
 
-def wait_for(path, base, timeout=30.0, q=''):
-    """排障 / 自测用：把这一份转完再返回（生产路径不用它，请求线程不许等）。"""
-    out = pdf_for(path, base, 0, q)
-    if out:
-        return out
-    t0 = time.time()
-    while time.time() - t0 < timeout:
-        time.sleep(0.2)
-        if not os.path.exists(path):
-            return None
-        out2 = pdf_for(path, base, 0, q)
-        if out2:
-            return out2
-        if status_for(path, base) == 'failed':
-            return None
-    return None
-
-
 def clear_failure(path=None):
     """单测/排障用：把失败冷却清掉。"""
     if path is None:

@@ -384,13 +384,3 @@ def query_custom(conn: dict, q: str, limit: int = MAX_ITEMS) -> list[dict]:
         if len(out) >= limit:
             break
     return out
-
-
-def age_text(ts: float) -> str:
-    """浏览器历史的时间用本地短格式；不依赖界面语言。"""
-    if not ts:
-        return ''
-    try:
-        return time.strftime('%Y-%m-%d %H:%M', time.localtime(ts))
-    except Exception:
-        return ''

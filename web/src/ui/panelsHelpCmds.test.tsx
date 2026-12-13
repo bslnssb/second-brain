@@ -2,13 +2,17 @@ import { describe, it, expect, vi } from 'vitest'
 import { render, screen } from '@testing-library/react'
 import { SettingsDrawer } from './panels'
 import { t } from '../lib/i18n'
+import { COMMANDS } from '../lib/commands'
 
 /**
- * 第 358 项：用户「使用帮助和热键重新整理下，看起来有很多重复……如果还打算保留，把使用帮助做进设置里面」。
+ * 第 515 项：用户「使用帮助这里面的命令，设置里已经有命令的专门的地方了，没必要在这里又写」。
  *
- * 断言两件事（真渲染，不 grep）：
- * 1. 设置里有一页「使用帮助」，落在 startSec='help' 时直接可见，且有语法/命令/其它三段；
- * 2. 这页里**没有**快捷键表 —— 快捷键只在「热键」页出现一次（去重的核心）。
+ * 断言（真渲染，不 grep）：
+ * 1. 帮助页有手册入口、搜索语法、「几个顺手的操作」、排错入口；
+ * 2. 帮助页**不再有**命令表 —— 除 shot/verify 之外的命令关键字一个都不该出现，
+ *    否则又变成「命令」页的第二份拷贝；
+ * 3. 命令页仍然是唯一一份命令表（14 条 + shot/verify 的归属说明）；
+ * 4. 帮助页没有快捷键表。
  */
 const props = {
   open: true,
@@ -25,19 +29,31 @@ vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
   return { ok: true, json: async () => body } as unknown as Response
 }))
 
-describe('使用帮助并进设置', () => {
-  it('帮助页有命令分区（第 493 项起列全部命令），且不再重复快捷键表', async () => {
+describe('使用帮助（第 515 项去重）', () => {
+  it('保留手册、语法、顺手操作、排错，不再抄命令表', async () => {
     render(<SettingsDrawer {...props} startSec="help" />)
-    expect(await screen.findByText(t('help_cmd'))).toBeTruthy()
-    for (const k of ['shot', 'verify', 'cmd', 'psh', 'shutdown', 'hosts']) {
-      expect(screen.getByText(k)).toBeTruthy()
-    }
-    // 搜索语法与「其它好用的」两段也在
+    expect(await screen.findByText(t('help_manual'))).toBeTruthy()
     expect(screen.getByText(t('help_qs'))).toBeTruthy()
     expect(screen.getByText(t('help_more'))).toBeTruthy()
-    // 快捷键不再出现在帮助页（只有热键页那一份）
+    expect(screen.getByText(t('help_problem'))).toBeTruthy()
+    expect(screen.getByText(t('help_why'))).toBeTruthy()
+    expect(screen.getByText(t('help_tour'))).toBeTruthy()
+
+    // 命令关键字不该再出现在帮助页（cmd / psh / shutdown / hosts 这些只属于命令页）
+    for (const id of ['cmd', 'psh', 'shutdown', 'hosts', 'rebuild', 'uninstall']) {
+      expect(screen.queryByText(id)).toBeNull()
+    }
+    expect(screen.queryByText(t('help_cmd_moved'))).toBeTruthy()
+    // 快捷键表仍然只在「热键」页
     expect(screen.queryByText(t('kb3'))).toBeNull()
-    // 反过来给一句指引：快捷键统一在「热键」页
     expect(screen.getByText(t('help_kb_hint'))).toBeTruthy()
+  })
+
+  it('命令页是唯一一份表，并说明 shot / verify 没有开关', async () => {
+    render(<SettingsDrawer {...props} startSec="commands" />)
+    for (const c of COMMANDS) {
+      expect(await screen.findByText(c.id)).toBeTruthy()
+    }
+    expect(screen.getByText(t('cmd_extra'))).toBeTruthy()
   })
 })

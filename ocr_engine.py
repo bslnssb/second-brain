@@ -14,6 +14,7 @@
 印刷体页码召回比 v4 更全，且省掉一套 16MB 的旧模型。
 """
 import hashlib
+import sys
 import threading
 import time
 
@@ -94,6 +95,15 @@ class RapidOCRCompat:
     """旧契约包装：ocr(img) -> ([[box, text, score], ...], elapse秒)。"""
 
     def __call__(self, img):
+        # 第 553 项：装了 DirectML 加速包并且 worker 已热起来，就走 GPU；
+        # worker 没就绪 / 跑挂 / 超时都立刻回 CPU，不能把搜索卡住。
+        try:
+            import ocr_accel
+            if ocr_accel.ready():
+                res, sec = ocr_accel.ocr(img)
+                return res, sec
+        except Exception as e:
+            print('[ocr-accel] 加速失败，回 CPU：%s' % e, file=sys.stderr, flush=True)
         eng = get_engine()
         t0 = time.time()
         out = eng(img)

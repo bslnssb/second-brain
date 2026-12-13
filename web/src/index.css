@@ -28,6 +28,9 @@ html,
 body,
 #root {
   height: 100%;
+  /* 只让 main/弹层自己的滚动容器滚，避免 WKWebView 下 body 和 main
+     同时争滚动导致滚轮看起来没反应 */
+  overflow: hidden;
 }
 
 body {
@@ -124,5 +127,14 @@ mark.hl-strong {
 [data-theme='dark'] mark.hl-strong {
   background: rgb(var(--sb-accent) / 0.42);
   box-shadow: inset 0 0 0 1px rgb(var(--sb-accent) / 0.7);
+}
+
+/* 第 522 项：设置页搜索定位到某一行时闪一下，免得滚过去还找不着是哪条。
+   用 accent 描边 + 淡底，1.4 秒后由 JS 摘掉类名。 */
+.set-flash {
+  border-radius: 8px;
+  background: rgb(var(--sb-accent) / 0.1);
+  box-shadow: 0 0 0 2px rgb(var(--sb-accent) / 0.55);
+  transition: background 0.15s ease, box-shadow 0.15s ease;
 }
 

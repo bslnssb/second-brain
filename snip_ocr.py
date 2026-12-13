@@ -9,6 +9,7 @@
 
 import plat.win  # noqa: F401  ← 第 382 项：非 Windows 上给 ctypes 补 Win32 占位，
 # 让模块「能 import」；功能本身仍要靠 P3~P5 的真实现，现在调用等于空转。
+import breadcrumb  # 第 543 项：被吞掉的失败要留痕
 import ctypes
 import io
 import os
@@ -41,6 +42,10 @@ _STATE = {
     'dst_text': '',
     'dst_engine': '',
     'rect': None,
+    # 第 512 项：`shot` 命令的「取字并复制」。截图命令在取字前就把快搜窗收起来了，
+    # 没有任何面板能放「复制」按钮，所以复制必须由后端在 OCR 完成后自己做。
+    'copy_text': False,
+    'copied': False,
 }
 
 _LATEST_IMG = None         # PIL.Image 实例引用
@@ -155,6 +160,17 @@ def _process_image(img, on_done=None):
         res = ocr_image(img)
 
         with _LOCK:
+            # 第 512 项：`shot` 命令要求「取字并复制」——窗口在截图前就收起来了，
+            # 用户没有「复制文字」按钮可点，所以这里识别完直接把文本写进剪贴板。
+            # 空白页 / 没认出字时不动剪贴板（别把用户刚复制的图换成空字符串）。
+            want_copy = bool(_STATE.get('copy_text'))
+            copied = False
+            if want_copy and (res.get('text') or '').strip():
+                try:
+                    copied = bool(copy_snip_text(res['text']))
+                except Exception:
+                    copied = False
+            _STATE['copied'] = copied
             _STATE['status'] = 'done'
             _STATE['text'] = res['text']
             _STATE['lines'] = res['lines']
@@ -175,60 +191,80 @@ def _process_image(img, on_done=None):
             _STATE['error'] = str(e)
 
 
-def put_image_to_clipboard(pil_img):
+def _image_clipboard_payload(pil_img):
+    """只构造剪贴板字节，不碰系统剪贴板。
+
+    `put_image_to_clipboard` 负责真正写 Windows；把「构造」拆出来是给单元测试用的：
+    测试只验证 DIB / PNG / CF_HDROP 三种格式的数据，不再把 "Memex Test 888" 这类
+    测试图写进用户真实的 Win+V 历史。返回临时文件路径也给测试清理用。
+    """
+    import struct
+    import tempfile
+
+    rgb_img = pil_img.convert('RGB')
+
+    # 1. DIB 字节流（BMP 去掉 14 字节文件头）
+    bmp_io = io.BytesIO()
+    rgb_img.save(bmp_io, 'BMP')
+    dib_data = bmp_io.getvalue()[14:]
+    bmp_io.close()
+
+    # 2. PNG 字节流（供现代浏览器与聊天应用输入框读取）
+    png_io = io.BytesIO()
+    pil_img.save(png_io, 'PNG')
+    png_data = png_io.getvalue()
+    png_io.close()
+
+    # 3. 临时文件写入，供 CF_HDROP（聊天框拖放发送与文件复制）
+    temp_dir = os.path.join(tempfile.gettempdir(), 'MemexSnip')
+    os.makedirs(temp_dir, exist_ok=True)
+    temp_file = os.path.join(temp_dir, f'snip_{int(time.time()*1000)}.png')
+    with open(temp_file, 'wb') as f:
+        f.write(png_data)
+
+    # DROPFILES 结构体: 20 字节 (pFiles=20, pt=(0,0), fNC=0, fWide=1)
+    header = struct.pack('<IIIII', 20, 0, 0, 0, 1)
+    dropfiles_data = header + (temp_file + '\0\0').encode('utf-16le')
+    return {
+        'dib': dib_data,
+        'png': png_data,
+        'hdrop': dropfiles_data,
+        'temp_file': temp_file,
+    }
+
+
+def put_image_to_clipboard(pil_img, clipboard=None, constants=None):
     """把裁剪图像以全规格格式放入 Windows 剪贴板：
     1. CF_DIB：兼容常规 Win32 应用、Office、WPS、画图等；
     2. PNG (Registered Format)：兼容 Chrome、Edge、微信、QQ、钉钉、Discord、Telegram、Electron 输入框；
     3. CF_HDROP：兼容文件拖放粘贴（聊天框、文件管理器、桌面）。
+
+    clipboard / constants 只在测试里注入假对象；正常调用不传，仍然写真实剪贴板。
     """
     if pil_img is None:
         return False
     try:
-        import io
-        import os
-        import struct
-        import tempfile
-        import win32clipboard
-        import win32con
+        payload = _image_clipboard_payload(pil_img)
+        clip_mod = clipboard
+        con = constants
+        if clip_mod is None:
+            import win32clipboard as clip_mod
+        if con is None:
+            import win32con as con
 
-        rgb_img = pil_img.convert('RGB')
-
-        # 1. DIB 字节流（BMP 去掉 14 字节文件头）
-        bmp_io = io.BytesIO()
-        rgb_img.save(bmp_io, 'BMP')
-        dib_data = bmp_io.getvalue()[14:]
-        bmp_io.close()
-
-        # 2. PNG 字节流（供现代浏览器与聊天应用输入框读取）
-        png_io = io.BytesIO()
-        pil_img.save(png_io, 'PNG')
-        png_data = png_io.getvalue()
-        png_io.close()
-
-        # 3. 临时文件写入，供 CF_HDROP（聊天框拖放发送与文件复制）
-        temp_dir = os.path.join(tempfile.gettempdir(), 'MemexSnip')
-        os.makedirs(temp_dir, exist_ok=True)
-        temp_file = os.path.join(temp_dir, f'snip_{int(time.time()*1000)}.png')
-        with open(temp_file, 'wb') as f:
-            f.write(png_data)
-
-        # DROPFILES 结构体: 20 字节 (pFiles=20, pt=(0,0), fNC=0, fWide=1)
-        header = struct.pack('<IIIII', 20, 0, 0, 0, 1)
-        dropfiles_data = header + (temp_file + '\0\0').encode('utf-16le')
-
-        png_fmt = win32clipboard.RegisterClipboardFormat('PNG')
+        png_fmt = clip_mod.RegisterClipboardFormat('PNG')
 
         for _ in range(15):
             try:
-                win32clipboard.OpenClipboard()
-                win32clipboard.EmptyClipboard()
-                win32clipboard.SetClipboardData(win32con.CF_DIB, dib_data)
-                win32clipboard.SetClipboardData(png_fmt, png_data)
+                clip_mod.OpenClipboard()
+                clip_mod.EmptyClipboard()
+                clip_mod.SetClipboardData(con.CF_DIB, payload['dib'])
+                clip_mod.SetClipboardData(png_fmt, payload['png'])
                 try:
-                    win32clipboard.SetClipboardData(win32con.CF_HDROP, dropfiles_data)
+                    clip_mod.SetClipboardData(con.CF_HDROP, payload['hdrop'])
                 except Exception:
                     pass
-                win32clipboard.CloseClipboard()
+                clip_mod.CloseClipboard()
                 return True
             except Exception:
                 time.sleep(0.03)
@@ -513,22 +549,63 @@ def _run_translate_snip(cropped, on_done=None):
     threading.Thread(target=work, daemon=True, name='memex-snip-translate').start()
 
 
-def trigger_snip(on_done=None, do_ocr=False, do_translate=False, timeout=35.0):
+def _snip_trace(msg):
+    """第 555 项：截图触发的调用方留痕。
+
+    翻译卡片只有 `trigger_snip(do_translate=True)` 一个入口，但它自己不留任何
+    日志 —— 用户报「翻译老是自己弹出来」时，日志里翻不到是谁调的，只能靠猜。
+    这里记一行调用栈（最近两帧），落 debug.log；不 import brain（会循环依赖），
+    路径跟 breadcrumb 的 data_dir 走。
+    """
+    try:
+        d = breadcrumb._CTX.get('dir')
+        if not d:
+            return
+        with open(d / 'debug.log', 'a', encoding='utf-8') as f:
+            f.write('[%s] %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), msg))
+    except Exception:
+        pass
+
+
+def trigger_snip(on_done=None, do_ocr=False, do_translate=False, timeout=35.0, copy_text=False):
     """触发截图。
     do_ocr=False: 纯截图（极速无延迟，松手直接将图片拷入剪贴板，不调用 OCR）；
     do_ocr=True: 截图并执行 OCR 文字提取；
     do_translate=True: 截图 → 本机 OCR → 出网翻译 → 在选区原位弹一张译文卡片
                        （**不写剪贴板**，免得翻译顺手把一张图塞进剪贴板历史）。
+    copy_text=True: 第 512 项。OCR 完成后把识别到的文字**自动写进剪贴板**
+                       （`shot` 命令用：窗口已收起，没有按钮可点）。
     """
     global _STATE, _WATCHER_THREAD, _SNIP_COUNTER
+    try:
+        import traceback as _tb
+        _fr = _tb.extract_stack()[-3:-1]
+        _who = ' <- '.join('%s:%d' % (os.path.basename(_f.filename), _f.lineno)
+                           for _f in _fr)
+    except Exception:
+        _who = '?'
+    _snip_trace('snip: trigger ocr=%s tr=%s copy=%s by %s'
+                % (bool(do_ocr), bool(do_translate), bool(copy_text), _who))
     if do_translate:
+        # 翻译模式的产物是译文卡片，剪贴板一动不动（见 docstring）
+        copy_text = False
         do_ocr = True
+    # 第 535 项：防重入。上一张全屏遮罩还在（用户还没框完、也没取消），再来
+    # 一次触发就只会在它上面再叠一层 —— 关掉一个还有一个，用户看到的就是
+    # 「截图怎么一直在弹」。这里直接返回当前那一次的 snip_id，调用方照常轮询。
+    with _LOCK:
+        if (_STATE.get('status') == 'snipping'
+                and _WATCHER_THREAD is not None
+                and _WATCHER_THREAD.is_alive()):
+            return int(_STATE.get('snip_id') or 0)
     with _LOCK:
         _SNIP_COUNTER += 1
         _STATE['status'] = 'snipping'
         _STATE['error'] = ''
         _STATE['do_ocr'] = bool(do_ocr)
         _STATE['do_translate'] = bool(do_translate)
+        _STATE['copy_text'] = bool(copy_text)
+        _STATE['copied'] = False
         _STATE['dst_text'] = ''
         _STATE['dst_engine'] = ''
         _STATE['rect'] = None
@@ -563,8 +640,10 @@ def trigger_snip(on_done=None, do_ocr=False, do_translate=False, timeout=35.0):
             # 用户框选确认：先将图片存入系统剪贴板（供随时 Ctrl+V 粘贴）
             try:
                 put_image_to_clipboard(cropped)
-            except Exception:
-                pass
+            except Exception as e:
+                # 剪贴板被别的程序占着是常见情况；失败用户会「粘贴不出来」，
+                # 必须留痕，否则只能归因成「有时候不好使」。
+                breadcrumb.fail('snip_clip', e)
 
             if do_ocr:
                 # 仅在明确请求 OCR 时才启动模型识别，彻底消除日常截图的等待与卡顿
@@ -579,8 +658,9 @@ def trigger_snip(on_done=None, do_ocr=False, do_translate=False, timeout=35.0):
                 buf = io.BytesIO()
                 cropped.save(buf, format='PNG')
                 _LATEST_PNG_BYTES = buf.getvalue()
-            except Exception:
-                pass
+            except Exception as e:
+                # 缩略图没了，结果页会是空白 —— 用户看得见，必须留痕
+                breadcrumb.fail('snip_png', e)
             with _LOCK:
                 _STATE['status'] = 'done'
                 _STATE['has_image'] = True
@@ -600,8 +680,8 @@ def trigger_snip(on_done=None, do_ocr=False, do_translate=False, timeout=35.0):
             if on_done:
                 try:
                     on_done(dict(_STATE))
-                except Exception:
-                    pass
+                except Exception as e:
+                    breadcrumb.fail('snip_cb_done', e)
             return
 
         # 若用户按 Esc / 右键取消，或未框选退出
@@ -610,8 +690,8 @@ def trigger_snip(on_done=None, do_ocr=False, do_translate=False, timeout=35.0):
         if on_done:
             try:
                 on_done(dict(_STATE))
-            except Exception:
-                pass
+            except Exception as e:
+                breadcrumb.fail('snip_cb_cancel', e)
 
     _WATCHER_THREAD = threading.Thread(target=do_capture, daemon=True, name='memex-snip-thread')
     _WATCHER_THREAD.start()

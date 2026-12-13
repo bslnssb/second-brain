@@ -1307,6 +1307,133 @@ def live(port):
     rec('PASS' if req('/api/ping')[0] == 200 else 'FAIL', '压测后服务仍存活', '')
 
 
+def _win_snapshot():
+    """第 556 项：当前所有可见窗口 {(pid, class, title)}。
+
+    专门用来验收「测试有没有偷偷造窗口」—— 单元测试全绿但屏幕弹了一张卡片，
+    断言是看不见的。第 555 项就栽在这：`test_512` 断言 `copy_text == False`
+    通过，屏幕上却真弹了一张翻译卡片，90 秒才自己关。
+    """
+    try:
+        import ctypes
+        import ctypes.wintypes as wt
+
+        u = ctypes.windll.user32
+        out = set()
+
+        @ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+        def _cb(h, _l):
+            try:
+                if u.IsWindowVisible(h):
+                    pid = wt.DWORD()
+                    u.GetWindowThreadProcessId(h, ctypes.byref(pid))
+                    c = ctypes.create_unicode_buffer(128)
+                    u.GetClassNameW(h, c, 128)
+                    t = ctypes.create_unicode_buffer(256)
+                    u.GetWindowTextW(h, t, 256)
+                    out.add((int(pid.value), c.value, t.value[:60]))
+            except Exception:
+                pass
+            return True
+
+        u.EnumWindows(_cb, 0)
+        return out
+    except Exception:
+        return set()
+
+
+def _proc_tree(root):
+    """root 及其所有子孙进程 pid。
+
+    第 558 项补的漏洞：原来窗口守卫只认 `pid == 测试主进程`，可测试完全可能
+    fork 一个子进程去造窗（`_extract`、`multiprocessing`），那样守卫就瞎了。
+    快照里拿 parent pid，BFS 出整棵树。
+    """
+    try:
+        import ctypes
+        import ctypes.wintypes as wt
+
+        k32 = ctypes.windll.kernel32
+        k32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
+        k32.CreateToolhelp32Snapshot.argtypes = (wt.DWORD, wt.DWORD)
+        k32.CloseHandle.argtypes = (ctypes.c_void_p,)
+
+        class PE(ctypes.Structure):
+            _fields_ = [('dwSize', wt.DWORD), ('cntUsage', wt.DWORD),
+                        ('th32ProcessID', wt.DWORD), ('th32DefaultHeapID', ctypes.c_void_p),
+                        ('th32ModuleID', wt.DWORD), ('cntThreads', wt.DWORD),
+                        ('th32ParentProcessID', wt.DWORD), ('pcPriClassBase', ctypes.c_long),
+                        ('dwFlags', wt.DWORD), ('szExeFile', wt.WCHAR * 260)]
+
+        snap = k32.CreateToolhelp32Snapshot(0x2, 0)
+        if not snap or snap == -1 or snap == 0xFFFFFFFFFFFFFFFF:
+            return {root}
+        kids = {}
+        e = PE()
+        e.dwSize = ctypes.sizeof(PE)
+        try:
+            if k32.Process32FirstW(snap, ctypes.byref(e)):
+                while True:
+                    kids.setdefault(int(e.th32ParentProcessID), []).append(int(e.th32ProcessID))
+                    if not k32.Process32NextW(snap, ctypes.byref(e)):
+                        break
+        finally:
+            k32.CloseHandle(snap)
+        out, todo = set(), [root]
+        while todo:
+            p = todo.pop()
+            if p in out:
+                continue
+            out.add(p)
+            todo.extend(kids.get(p, ()))
+        return out
+    except Exception:
+        return {root}
+
+
+def _run_watched_windows(cmd, cwd, timeout):
+    """跑子进程，期间每 50ms 采一次可见窗口。
+
+    返回 (CompletedProcess, 泄漏集合)。泄漏 = **测试进程树里任何一个进程**名下、
+    class 里带 WindowsForms 的可见窗口。单元测试不该建真窗体；建了就说明有人
+    拿真 UI 当测试夹具，跑一次门禁用户屏幕上就弹一次。
+    """
+    import threading
+    import time as _t
+
+    proc = subprocess.Popen(cmd, cwd=str(cwd), stdout=subprocess.PIPE,
+                            stderr=subprocess.PIPE, text=True)
+    leaked = set()
+    stop = threading.Event()
+    tree = {'pids': {proc.pid}, 't': 0.0}
+
+    def _watch():
+        while not stop.is_set():
+            try:
+                now = _t.time()
+                if now - tree['t'] > 1.0:          # 子进程可能中途才 fork，1 秒刷新一次
+                    tree['pids'] = _proc_tree(proc.pid)
+                    tree['t'] = now
+                for pid, cls, title in _win_snapshot():
+                    if pid in tree['pids'] and 'WindowsForms' in cls:
+                        leaked.add((cls, title))
+            except Exception:
+                pass
+            _t.sleep(0.05)
+
+    th = threading.Thread(target=_watch, daemon=True, name='pf-win-watch')
+    th.start()
+    try:
+        o, e = proc.communicate(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        o, e = proc.communicate()
+    finally:
+        stop.set()
+        th.join(timeout=2)
+    return subprocess.CompletedProcess(cmd, proc.returncode, o, e), leaked
+
+
 def check_tests():
     """打包门禁：后端 unittest + 前端 vitest 必须全绿，且不许「少跑文件还报绿」。
 
@@ -1322,8 +1449,13 @@ def check_tests():
     )
     for name, cmd, cwd, shell in jobs:
         try:
-            r = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True,
-                               timeout=240, shell=shell)
+            if name == '后端 unittest':
+                # 第 556 项：跑测试的同时盯窗口，别让「测试造真窗体」再溜过去
+                r, leaked = _run_watched_windows(cmd, cwd, 240)
+            else:
+                r = subprocess.run(cmd, cwd=str(cwd), capture_output=True, text=True,
+                                   timeout=240, shell=shell)
+                leaked = set()
             out = ansi.sub('', (r.stdout or '') + (r.stderr or ''))
             lines = [x.strip() for x in out.splitlines() if x.strip()]
             # 阈值 = 当前用例总数。以后每补一条测试都要把下限跟着往上调，
@@ -1342,6 +1474,11 @@ def check_tests():
                 want = '>= 14 文件 / >= 140 用例'
             detail = '' if ok else '%s（要求 %s）' % (
                 (lines[-1] if lines else '?')[:100], want)
+            if leaked:
+                # 测试全绿但屏幕上弹过真窗，照样不算过
+                ok = False
+                detail = (detail + '；测试期弹出 %d 个真窗：%s'
+                          % (len(leaked), sorted(leaked)[:2]))
             rec('PASS' if ok else 'FAIL', '测试全绿：' + name, detail)
         except Exception as e:
             rec('FAIL', '测试全绿：' + name, repr(e)[:140])
@@ -1375,9 +1512,10 @@ def check_white_screen():
         if 'self.show_main()' not in s[m:n]:
             bad.append('激活监听器没调第一个实例自己的 show_main')
     k = s.find('def _activate_running(')
-    if k < 0 or 'SecondBrain_Activate_v1' not in s[k:k + 700] \
-            or 'OpenEventW' not in s[k:k + 700] \
-            or 'SetEvent' not in s[k:k + 700]:
+    # 第 524 项把 docstring 写长了（解释启动期竞态），700 字符窗口不够覆盖到实现。
+    if k < 0 or 'SecondBrain_Activate_v1' not in s[k:k + 2600] \
+            or 'OpenEventW' not in s[k:k + 2600] \
+            or 'SetEvent' not in s[k:k + 2600]:
         bad.append('二次启动没用命名事件通知第一个实例')
     # 轮询式自愈（第 119 项）：只补一两拍不够——渲染层慢时固定拍数会刚好错开。
     # 这两个函数曾被文档写成"已做"、代码里却根本没有（show_main 里那行
@@ -1742,12 +1880,19 @@ def check_err_ingest():
         bad.append('缺授权台账工具')
     if 'lic_err_hw' not in panel or 'lic_err_revoked' not in panel:
         bad.append('界面缺绑定/吊销的错误提示')
-    # 第 171 项：主界面别重复语法表 / 托盘单击开快搜 / 拖拽要能拿路径
+    # 第 171 项：主界面别重复语法表 / 拖拽要能拿路径
+    # 第 567 项：托盘单击改成开「详细搜索」（原为快搜窗），这条门禁跟着改判 ——
+    #            现在要守的是「单击和右键第一项都走 IDI_MAIN」，IDI_MINI 只留在右键菜单里。
     app = text(ROOT / 'web/src/App.tsx')
     if 'QS().map' in app:
         bad.append('主界面又出现了语法速览（帮助里有）')
-    if "args=(IDI_MINI,)" not in text(ROOT / 'tray.py'):
-        bad.append('托盘单击没有打开简要搜索')
+    _tray = text(ROOT / 'tray.py')
+    _lb = _tray[_tray.find('WM_LBUTTONUP'):]
+    _lb = _lb[:_lb.find('elif') if _lb.find('elif') > 0 else 800]
+    if 'IDI_MAIN' not in _lb:
+        bad.append('托盘单击没有打开详细搜索')
+    if 'IDI_MINI' in _lb:
+        bad.append('托盘单击又退回快搜窗了（应开详细搜索）')
     if 'text/uri-list' not in app or 'pick_file' not in app:
         bad.append('拖拽没走多路取路径/原生兜底')
     if 'onReplayTour' not in panel:
@@ -1766,8 +1911,12 @@ def check_err_ingest():
         bad.append('帮助里的键位还是箭头，容易被当成方向键')
     if "['content:'" in panel:
         bad.append('帮助里仍有 content: 条目（正文按钮已覆盖）')
-    if panel.count('bg-accent px-4 py-2') < 2:
-        bad.append('帮助里的两个按钮不是蓝底放大')
+    # 第 515 项把这两个按钮从「蓝底放大」改成「并排描边」：视觉换了，要求没变 ——
+    # 两颗粒子按钮、有间距、有内边距，不能退化成贴在一起的小字链接。
+    if 'flex flex-wrap gap-2' not in panel:
+        bad.append('帮助里的两个按钮没有间距（会黏在一起）')
+    if panel.count('px-3 py-1.5 text-[12px]') < 2:
+        bad.append('帮助里的两个按钮没放大（退化成小字链接）')
     # 第 174 项：后端文案必须跟界面语言走，不许英文界面里冒中文
     ev = text(ROOT / 'env_check.py')
     if 'def judge(info, lang=' not in ev or '_EN = {' not in ev:

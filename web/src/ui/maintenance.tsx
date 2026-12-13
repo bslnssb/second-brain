@@ -155,8 +155,8 @@ export function Maintenance({ onDone, extra }: { onDone?: () => void; extra?: Re
     prog.total && prog.total > 0 ? Math.min(100, Math.round(((prog.done || 0) / prog.total) * 100)) : job ? 5 : 0
 
   return (
-    <div className="mt-4 border-t border-line pt-3">
-      <div className="mb-2.5 text-[14px] text-sub">{t('maint_title')}</div>
+    <div className="mt-4 rounded-xl border border-line/60 bg-card/60 p-5">
+      <div className="mb-2.5 text-[14px] font-semibold text-ink">{t('maint_title')}</div>
       <div className="flex flex-wrap gap-1.5">
         <button
           disabled={!!job}

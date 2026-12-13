@@ -83,6 +83,8 @@ import plat.shell as plat_shell
 import plat.paths as plat_paths
 # 第 385 项：Word/Excel/PPT 借本机 Office/WPS 转 PDF 出页图（详见 doc_render.py 顶部）
 import doc_render
+# 第 568 项：主题的「边缘小景」矢量图（快搜窗和截图卡片共用同一份 SVG）
+import theme_orn
 # 第 387 项：转换改成「后台排队 + 复用引擎」（WPS 实例闲置才 Quit）。
 # 进程退出时把复用的实例收干净，别留后台 WPS。
 import atexit as _atexit
@@ -123,6 +125,7 @@ import urllib.parse
 import urllib.request
 
 import netproxy          # 第 299 项：全程序唯一的代理出口
+import netretry          # 第 571 项：统一重试判断（GET 幂等，瞬时故障再试一次）
 
 import zipfile
 
@@ -132,7 +135,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.85'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.86'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
@@ -156,7 +159,7 @@ def _build_date_from_exe(exe=None):
     return ''
 
 
-BUILD_DATE = _build_date_from_exe() or '2026-12-07'
+BUILD_DATE = _build_date_from_exe() or ('2026-12-13' if sys.platform == 'darwin' else '2026-12-07')
 
 PY_VER = sys.version.split()[0]
 
@@ -641,14 +644,21 @@ def license_clear():
 
 def _http_get(url, timeout=8, limit=16 * 1024 * 1024):
 
-    """只读一次 GET。超限直接放弃，避免被一个坏响应拖住内存。"""
+    """只读一次 GET。超限直接放弃，避免被一个坏响应拖住内存。
+
+    第 571 项：GET 是幂等的，瞬时断连（超时/连接重置/502-503）统一再试一次；
+    401/403/404 这类「对方已经明确答复」不重试，避免把限流打成更狠的限流。
+    """
 
     req = urllib.request.Request(url, headers=_UA)
 
     # 第 299 项：走用户的代理设置（系统/自定义/直连），不再让 urllib 自己猜
-    with netproxy.urlopen(req, timeout=timeout) as r:
+    def _once():
+        with netproxy.urlopen(req, timeout=timeout) as r:
+            return r.read(limit + 1)
 
-        data = r.read(limit + 1)
+    data = netretry.call(_once, attempts=2, base=0.4, cap=1.5, jitter=0.15,
+                         label='http_get')
 
     if len(data) > limit:
 
@@ -711,13 +721,14 @@ def check_update(timeout=8):
     # 要等十几秒，体感像卡死（实测 12.6s）。
     _urls = [s % REPO_SLUG for s in _VER_SOURCES]
     _res = {}
+    _fail = {}          # 第 543 项：源失败原因不再静默，随检查结果一起落日志
 
     def _one(_u):
         try:
             _res[_u] = json.loads(_http_get(_u, timeout=min(timeout, 5),
                                             limit=256 * 1024).decode('utf-8', 'replace'))
-        except Exception:
-            pass
+        except Exception as e:
+            _fail[_u] = '%s: %s' % (type(e).__name__, str(e)[:80])
 
     try:
         from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -726,11 +737,24 @@ def check_update(timeout=8):
             for _f in as_completed(_futs, timeout=min(timeout, 5) + 1):
                 try:
                     _f.result()
-                except Exception:
-                    pass
+                except Exception as e:
+                    _fail['pool'] = '%s: %s' % (type(e).__name__, str(e)[:80])
     except Exception:
         for _u in _urls:          # 并发不可用就退回串行，功能不能因此断
             _one(_u)
+
+    # 第 543 项：源失败必须留痕 —— 上次「403 rate limit」查了半天，就是因为这里全吞了
+    # 第 572 项：main 分支的 404 是「默认分支还是 master」的预期结果，不是故障；
+    # 同一个域名只记一次，避免 10 行日志里 8 行都是同一个 CDN 在刷屏。
+    _hard = {u: v for u, v in _fail.items()
+             if not ('/main/' in u and '404' in v)}
+    if _hard:
+        _hosts = {}
+        for _u, _v in _hard.items():
+            _hosts.setdefault(_u.split('//')[-1].split('/')[0], _v)
+        _log_file('update check: %d/%d 源失败 · %s'
+                  % (len(_hard), len(_urls),
+                     '; '.join('%s=%s' % (h, v[:80]) for h, v in list(_hosts.items())[:4])))
 
     for _u in _urls:              # 按原顺序取第一个能用的（顺序即可信度）
         _info = _res.get(_u)
@@ -822,23 +846,17 @@ def check_update(timeout=8):
 # 下载安装包再按 ghfast / ghproxy 这类加速前缀依次重试。失败才回 GitHub 官方地址。
 
 _VER_SOURCES = (
-
-    # 仓库默认分支是 master；同时保留 main，避免以后改默认分支后旧客户端直接失联。
-    # jsDelivr 的 version.json 缓存可能长时间不刷新；statically / githack 作为新鲜源，
-    # fastly / gcore / cdn 保留作兜底。
-    'https://cdn.statically.io/gh/%s/master/version.json',
-    'https://raw.githack.com/%s/master/version.json',
+    # 第 572 项：2026-12-11 本机直连实测后只留能通的源。
+    #   fastly.jsdelivr master 1.2s OK；gcore 2.2s OK；cdn.jsdelivr 立刻断连；
+    #   statically / githack 每次 6s 超时；raw.gitmirror DNS 已不存在（11001）；
+    #   raw.githubusercontent 墙内 10054、墙外可用，保留给海外用户。
+    # main 分支只留一个兜底：仓库以后改默认分支时旧客户端不会失联。
     'https://fastly.jsdelivr.net/gh/%s@master/version.json',
     'https://gcore.jsdelivr.net/gh/%s@master/version.json',
     'https://cdn.jsdelivr.net/gh/%s@master/version.json',
-    'https://fastly.jsdelivr.net/gh/%s@main/version.json',
-
-    'https://raw.gitmirror.com/%s/master/version.json',
-    'https://raw.gitmirror.com/%s/main/version.json',
-
     'https://raw.githubusercontent.com/%s/master/version.json',
     'https://raw.githubusercontent.com/%s/main/version.json',
-
+    'https://fastly.jsdelivr.net/gh/%s@main/version.json',
 )
 
 _DL_MIRRORS = ('https://ghfast.top/', 'https://ghproxy.net/', 'https://gh-proxy.com/')
@@ -2013,64 +2031,6 @@ _PAGE_CACHE = {}
 
 
 
-def pdf_page_for(path, kw, max_pages=30):
-
-    """命中 PDF 时按需定位页码：读文本层前 N 页找关键词，带 mtime 缓存。
-
-    不改动索引结构；扫描件（无文本层）返回 None，由界面提示。"""
-
-    pp = str(path or '')
-
-    k = str(kw or '').strip().lower()
-
-    if not pp.lower().endswith('.pdf') or not k:
-
-        return None
-
-    try:
-
-        mt = os.path.getmtime(pp)
-
-    except OSError:
-
-        return None
-
-    key = (pp, int(mt), k[:40])
-
-    if key in _PAGE_CACHE:
-
-        return _PAGE_CACHE[key]
-
-    page = None
-
-    try:
-
-        from pypdf import PdfReader
-
-        r = PdfReader(pp)
-
-        for i, pg in enumerate(r.pages[:max_pages]):
-
-            if k in (pg.extract_text() or '').lower():
-
-                page = i + 1
-
-                break
-
-    except Exception:
-
-        page = None
-
-    if len(_PAGE_CACHE) > 500:
-
-        _PAGE_CACHE.clear()
-
-    _PAGE_CACHE[key] = page
-
-    return page
-
-
-
 def pdf_page_url(path, n):
 
     """只给索引里的本地 PDF 生成 file://...#page=N；外部路径一律拒绝。"""
@@ -2176,27 +2136,60 @@ def set_idx_fast(on):
     return IDXMODE['fast']
 
 
+_FAST_IDLE_STAT = {'t': 0.0}
+
+
+def _auto_restore_fast():
+    """第 557 项：全速跑完了自动摘掉，别让高占用一直挂着。
+
+    用户点「全速完成剩余索引」的意思就是「跑完为止」，不是「永远全速」。
+    以前只有手动点「恢复常速」一条路：跑完之后 CPU 还挂在那儿、风扇还响，
+    用户根本分不清「还在干活」和「卡死了」，只能把全速当成一个危险按钮。
+
+    判定要看**双清零**：内存队列空 + 数据库欠账 0。只看队列会在
+    「队列刚吃完、下一批还没捞上来」的缝隙里误判。
+    """
+    now = time.time()
+    if now - _FAST_IDLE_STAT['t'] < 5.0:      # 查一次要全表扫，5 秒内不重复
+        return False
+    _FAST_IDLE_STAT['t'] = now
+    try:
+        if idx_pending_count(fresh=True) > 0:
+            return False
+        with _BODYQ_LOCK:
+            if _BODYQ or _BODYQ_DEL:
+                return False
+    except Exception:
+        return False
+    set_idx_fast(False)
+    _log_file('全速完成：待补已清零，自动恢复常速')
+    return True
+
+
 _IDX_PEND = {'t': 0.0, 'n': 0}
 
 
-def idx_pending_count():
+def idx_pending_count(fresh=False):
     """还欠多少篇正文/OCR（用户点「全速」前最想知道的就是这个数）。
 
     只算当前开着的类型：图片 OCR 关着时，2.6 万张图不算欠账，免得菜单一直喊
-    「还剩 2 万篇」而全速跑起来什么也不做。结果缓存 60 秒，右键不卡。"""
+    「还剩 2 万篇」而全速跑起来什么也不做。结果缓存 60 秒，右键不卡。
+
+    fresh=True 跳过缓存：全速收尾时要用**真实**数字判断「是不是真的干完了」，
+    拿一个 60 秒前的旧值会要么提前停、要么多跑一分钟。"""
     now = time.time()
-    if now - _IDX_PEND['t'] < 60:
+    if not fresh and now - _IDX_PEND['t'] < 60:
         return int(_IDX_PEND['n'])
     n = 0
     try:
         off = set(_body_off_exts())
         exts = tuple(e for e in BODY_EXTS if e not in off)
-        # 只算「正文范围」里的：文件名索引是全盘，正文只覆盖 scope 里选的文件夹，
-        # 把全盘 .txt 都算成欠账会让菜单一直喊 3 万多篇（实测没意义）。
+        # 只算「正文范围」里的：文件名索引是全盘，正文按 body_scope 走。
+        # 第 537 项：这里以前只读 include_dirs，auto 模式（全盘）下会把范围算窄，
+        # 欠账数被低估、菜单永远说「已全部索引」。统一走 _index_include_dirs()。
         try:
-            _sc = json.loads(Path(SCOPE_FILE).read_text(encoding='utf-8'))
             inc = tuple(os.path.normcase(os.path.normpath(x))
-                        for x in (_sc.get('include_dirs') or []))
+                        for x in _index_include_dirs())
         except Exception:
             inc = ()
         if exts and inc:
@@ -2227,7 +2220,13 @@ def idx_status():
             'state': str(PROG.get('state') or 'idle'),
             'pct': int(PROG.get('pct') or 0),
             'body': int(_BODYSTAT.get('pending') or 0) if '_BODYSTAT' in globals() else 0,
+            # 第 557 项：全速时菜单要显示「已经补了多少」——只写「全速中」四个字，
+            # 用户盯着它十分钟看不出到底动没动，只能怀疑又卡死了。
+            'done': int(_BODYSTAT.get('done') or 0) if '_BODYSTAT' in globals() else 0,
             'pending': idx_pending_count(),
+            # 第 532 项：托盘菜单据此决定要不要摆「以管理员身份重启」——
+            # 已经是管理员就别放一个点了没意义的项。
+            'admin': bool(USN.get('admin')),
             'firstrun': str(FIRST_RUN.get('state') or 'idle')}
 
 
@@ -3253,6 +3252,31 @@ NAMES_SKIP_DIRS |= set(scan_docs.DEFAULT_SKIP_NAMES)
 
 NAMES_EXTS = scan_docs.ALL_FILES
 
+# 第 528 项：**只进文件名索引**的补充类型。ALL_FILES 是「能当文档读」的白名单
+# （91 种），拿它当文件名层的闸门就出过事：用户拖 `PaddleOCR-VL-1.8-GGUF.gguf`
+# 进来反查，反查说「不在索引」，其实是 `.gguf` 根本不在白名单里 —— 扫到也不收。
+# Everything / Listary 的文件名层都不限扩展名；Memex 不敢全放开，是因为本机
+# 实测「白名单外」有 4.1 万个文件，其中 3 万多个是微信/QQ 的 .dat 缓存和 .thumb，
+# 全收进来只会把搜索变脏。所以这里只补「用户会按名字找、但机器不解析」的类型：
+# 模型权重、设计源文件、CAD/3D、工程件、数据文件。
+# 这些类型**不进正文索引**（scan_docs.ALL_FILES 不动），只保证搜得到名字。
+NAMES_EXTRA_EXTS = {
+    # 模型权重（llama.cpp / HF / 炼丹）
+    '.gguf', '.safetensors', '.ckpt', '.onnx', '.pth', '.pt', '.tflite', '.mlmodel',
+    '.h5', '.lora', '.ggml',
+    # 设计 / 图像源文件
+    '.psd', '.psb', '.ai', '.indd', '.xd', '.fig', '.sketch', '.afdesign', '.afphoto',
+    '.blend', '.c4d', '.max', '.skp', '.fbx', '.obj', '.stl', '.3mf', '.step', '.stp',
+    '.dwg', '.dxf', '.f3d',
+    # 工程 / 数据
+    '.sln', '.csproj', '.vcxproj', '.gradle', '.parquet', '.feather', '.hdf5',
+    '.ipynb', '.rmd', '.sql', '.proto', '.graphql',
+    # 其它常见的「按名字找」的二进制
+    '.msi', '.img', '.vmdk', '.vdi', '.qcow2',
+    # macOS 应用包 / 安装包（.app 是目录，只进名字索引）
+    '.app', '.pkg',
+}
+
 # 名字索引只存路径，视频/压缩包存进来很便宜也很有用，给一个宽松上限挡住极少数超大文件。
 #
 # 第 242 项：**取消 2GB 上限，改成不设上限**（NAMES_SIZE_LIMIT = 0 表示不限）。
@@ -3369,7 +3393,20 @@ FILE_TYPES = (
                             '.kt', '.json', '.xml', '.yaml', '.yml', '.toml', '.ini',
                             '.cfg', '.conf')},
     {'id': 'app', 'exts': ('.exe', '.lnk', '.bat', '.cmd', '.ps1', '.appref-ms',
-                          '.msi', '.scr')},
+                          '.msi', '.scr', '.app')},
+    # 第 528 项：文件名层新增的「只进名字、不进正文」类型，设置页也要能看见、能关。
+    # 不给这四行的话，用户会问「你说扩展名阀门改了，这里怎么没有 gguf」——这问题
+    # 2026-12-08 真的被问了。扩展名集合与 NAMES_EXTRA_EXTS 同一份语义。
+    {'id': 'model', 'exts': ('.gguf', '.safetensors', '.ckpt', '.onnx', '.pth', '.pt',
+                             '.tflite', '.mlmodel', '.h5', '.lora', '.ggml')},
+    {'id': 'design', 'exts': ('.psb', '.ai', '.indd', '.xd', '.fig', '.sketch',
+                              '.afdesign', '.afphoto', '.blend', '.c4d', '.max', '.skp',
+                              '.fbx', '.obj', '.stl', '.3mf', '.step', '.stp', '.dwg',
+                              '.dxf', '.f3d')},
+    {'id': 'eng', 'exts': ('.sln', '.csproj', '.vcxproj', '.gradle', '.parquet',
+                           '.feather', '.hdf5', '.ipynb', '.rmd', '.sql', '.proto',
+                           '.graphql')},
+    {'id': 'disk', 'exts': ('.img', '.vmdk', '.vdi', '.qcow2')},
 )
 
 FILE_TYPE_IDS = tuple(g['id'] for g in FILE_TYPES)
@@ -3580,16 +3617,68 @@ def _auto_index_dirs():
     return out
 
 
-def _index_include_dirs(scope_path=None):
-    """实际参与文件名/正文索引的根：scope.json 的 include_dirs + 自动目录。
+# 第 537 项：正文索引从「白名单」改成「黑名单」。
+#
+# 旧做法是让用户在设置里一个个添加「要索引的文件夹」，设备上真有 264 个目录时
+# 那一屏谁也读不下去；更要命的是**没加进去的目录就等于搜不到**，而用户根本不知道
+# 自己漏了什么。产品上的正确答案是反过来：默认就搜全部磁盘，用户只需要在搜到
+# 垃圾时把那一棵子树排除掉 —— 排除是「我做了个减法」，添加是「我得先想到」。
+#
+# body_scope 只影响正文索引的**扫描根**：
+#   auto（默认，字段缺失也算 auto）= 全部固定盘；C 盘用家目录，不拿系统盘根当根
+#   list                          = 老行为，只认 scope.json 的 include_dirs
+# 文件名索引本来就是全盘的，不受这里影响。exclude_dirs / 内置默认排除 / 软件目录
+# 识别在两种模式下都生效，所以「全盘」不等于「什么都吃」。
+_BODY_SCOPE_AUTO = 'auto'
+_BODY_SCOPE_LIST = 'list'
 
-    界面仍读原始 scope.json，所以微信目录不会出现在「索引范围」里；
-    index()/reconcile/prune 保护/实时监听必须用这一份，否则会出现
-    「文件在库里、正文对账却把它当范围外清掉」的半套状态。
+
+def _body_scope(scope_path=None):
+    """正文索引范围模式：auto（默认，全盘）或 list（老的白名单）。"""
+    try:
+        v = str((_scope_conf(scope_path) or {}).get('body_scope') or '').strip().lower()
+    except Exception:
+        v = ''
+    return _BODY_SCOPE_LIST if v == _BODY_SCOPE_LIST else _BODY_SCOPE_AUTO
+
+
+def _all_disk_roots():
+    """全部固定盘的扫描根（C 盘换成家目录，别把 Windows 目录当根反复遍历）。"""
+    if os.name != 'nt':
+        # macOS / Linux 没有盘符。旧逻辑循环 C:–Z: 在 mac 上返回空，
+        # 首启拿不到扫描根就会直接报「没找到可以自动索引的文件夹」。
+        return plat_paths.scan_roots()
+    import string
+    home = os.path.expanduser('~')
+    sysdrive = (os.environ.get('SystemDrive') or 'C:').upper()
+    out = []
+    for ch in string.ascii_uppercase:
+        root = f'{ch}:\\'
+        try:
+            if not os.path.exists(root):
+                continue
+        except OSError:
+            continue
+        out.append(home if f'{ch}:'.upper() == sysdrive else root)
+    return out
+
+
+def _index_include_dirs(scope_path=None):
+    """实际参与文件名/正文索引的根。
+
+    auto（默认）返回全部固定盘；list 返回 scope.json 的 include_dirs。
+    两种模式都并上微信文件目录。
+
+    index()/reconcile/prune 保护必须用这一份，否则会出现「文件在库里、正文对账
+    却把它当范围外清掉」的半套状态。**实时监听不要用它** —— auto 模式下这里是
+    整盘根，监听整盘会被解压/编译产生的十几万条事件拖死，见 _watch_roots()。
     """
     out, seen = [], set()
     try:
-        raw = (_scope_conf(scope_path).get('include_dirs') or [])
+        if _body_scope(scope_path) == _BODY_SCOPE_AUTO:
+            raw = _all_disk_roots()
+        else:
+            raw = (_scope_conf(scope_path).get('include_dirs') or [])
     except Exception:
         raw = []
     for d in list(raw) + _auto_index_dirs():
@@ -3654,6 +3743,26 @@ _SKIP_NAME_RE = re.compile(
 # 第 236 项：只对正文生效的排除段（文件名索引不受影响，仍搜得到）
 
 _BODY_SKIP_SEGS_NC = tuple(os.path.normcase(s) for s in scan_docs.BODY_SKIP_SEGS)
+
+
+# 第 537 项：会被应用自己整体重建的目录。微信的 `cache\...\Thumb`、浏览器缓存、
+# 各种 temp 都属这类 —— 它们「一整层目录连文件一起消失」是正常轮换，不是搬走。
+# prune 的「一个文件夹整个不见了就暂停」护栏必须放行这些，否则每次更新都以
+# 红色错误收场，而那条提示让用户去做的动作（自动认亲）根本不适用。
+_VOLATILE_DIR_NAMES = frozenset((
+    'thumb', 'thumbs', 'thumbnail', 'thumbnails', 'cache', 'caches', 'temp', 'tmp',
+    'tempcache', 'cacheddata', 'gpucache', 'code cache', 'shadercache',
+    'crashpad', 'crashdumps', 'logs',
+))
+
+
+def _is_volatile_dir(path):
+    """这个目录是不是「随时会被应用重建」的缓存/临时目录。"""
+    try:
+        base = os.path.basename(os.path.normpath(str(path)))
+    except Exception:
+        return False
+    return base.lower() in _VOLATILE_DIR_NAMES
 
 
 def _excluded(path, exckw):
@@ -3828,6 +3937,16 @@ def launcher_dirs():
 
     home = os.path.expanduser('~')
 
+    if os.name != 'nt':
+
+        # macOS 的「启动器目录」= Applications + 桌面。
+
+        out = ['/Applications', '/System/Applications',
+
+               os.path.join(home, 'Applications'), os.path.join(home, 'Desktop')]
+
+        return [d for d in out if d and os.path.isdir(d)]
+
     out = [
 
         os.path.join(home, 'Desktop'),
@@ -3909,13 +4028,15 @@ def names_targets():
 
     import string
 
-    for letter in string.ascii_uppercase:
+    if os.name == 'nt':
 
-        root = f'{letter}:\\'
+        for letter in string.ascii_uppercase:
 
-        if os.path.exists(root):
+            root = f'{letter}:\\'
 
-            push(root)
+            if os.path.exists(root):
+
+                push(root)
 
     return out
 
@@ -4017,6 +4138,28 @@ def build_files_index(targets=None):
                 dirs[:] = [d for d in dirs if d.lower() not in NAMES_SKIP_DIRS
 
                            and not d.startswith('.')]
+
+                # macOS 的 .app 是目录包，os.walk 不会把它当文件。收一条应用记录，
+                # 但不进去扫内部资源（否则一个 Chrome.app 就能塞几万条 png/js）。
+                for d in list(dirs):
+
+                    if d.lower().endswith('.app'):
+
+                        full = os.path.join(cur, d)
+
+                        try:
+
+                            mt = os.stat(full).st_mtime
+
+                        except OSError:
+
+                            mt = None
+
+                        fpy, fini = py_keys(d) if any(ord(ch) > 127 for ch in d) else (None, None)
+
+                        batch.append((full, d.lower(), cur, '.app', 0, mt, None, fpy, fini))
+
+                dirs[:] = [d for d in dirs if not d.lower().endswith('.app')]
 
                 # 排除词在「往下走之前」剪掉整棵子树：命中 E:\SteamLibrary 就不用再进
 
@@ -4129,7 +4272,9 @@ def build_files_index(targets=None):
 
                     # 只收用户会搜的文件类型，游戏引擎原始资源（.dds/.uasset/.tga…）直接跳过
 
-                    if ext not in NAMES_EXTS:
+                    # 第 528 项：白名单 + 只进文件名层的补充类型（模型/设计/CAD…）
+
+                    if ext not in NAMES_EXTS and ext not in NAMES_EXTRA_EXTS:
 
                         continue
 
@@ -4454,7 +4599,18 @@ def _watch_roots():
 
 
 
-    for d in _index_include_dirs():
+    # 第 537 项：这里**故意不用 _index_include_dirs()**。它在 auto 模式下返回整盘根，
+    # 而监听整盘（尤其 C:\）会被解压/编译压出十几万条事件，把监听线程和库一起拖死。
+    # 正文覆盖可以全盘，实时监听仍然只跟「用户显式给过的目录 + 桌面/下载/文档」。
+    try:
+
+        _watch_seeds = [str(x) for x in ((_scope_conf() or {}).get('include_dirs') or [])]
+
+    except Exception:
+
+        _watch_seeds = []
+
+    for d in _watch_seeds + _auto_index_dirs():
 
         # 第 236 项：与 names_targets 同一条规则 —— 内置硬排除的树不当监听根
 
@@ -4612,7 +4768,222 @@ def _watch_flusher():
 
 
 
-# ---------------------------------------------------------------- 第 247 项
+# ---------------------------------------------------------------- 第 530 项
+# 全卷实时索引：NTFS USN Journal（Everything 同款）。
+# 目录监听（ReadDirectoryChangesW）只能覆盖「我列出来的那几棵树」，程序没开的时候
+# 发生的事一概不知道；USN 是按卷记的变更日志，读一次就能把这段时间发生的事全部补上，
+# 而且不需要为每个目录开线程。代价是**要有管理员权限**（打开卷句柄读日志需要），
+# 所以这里做能力探测：能读就用 USN，读不了就老老实实退回原来的目录监听。
+
+USN = {'on': False, 'ready': False, 'threads': [], 'state': {}, 'err': '',
+       'admin': False, 'vols': []}
+
+USN_STATE_FILE = None
+
+
+def _usn_state_path():
+    global USN_STATE_FILE
+    if USN_STATE_FILE is None:
+        USN_STATE_FILE = app_dir() / 'usn_state.json'
+    return USN_STATE_FILE
+
+
+def _usn_load():
+    try:
+        import json as _j
+        d = _j.loads(_usn_state_path().read_text(encoding='utf-8'))
+        return d if isinstance(d, dict) else {}
+    except Exception:
+        return {}
+
+
+def _usn_save(d):
+    try:
+        import json as _j
+        p = _usn_state_path()
+        tmp = p.with_suffix('.tmp')
+        tmp.write_text(_j.dumps(d, ensure_ascii=False), encoding='utf-8')
+        os.replace(tmp, p)
+    except Exception:
+        pass
+
+
+def _is_admin():
+    try:
+        import ctypes
+        return bool(ctypes.windll.shell32.IsUserAnAdmin())
+    except Exception:
+        return False
+
+
+def _admin_autostart_info():
+    """第 534 项：开机即管理员的状态。
+
+    计划任务的文件在 `%WINDIR%\\System32\\Tasks`，普通权限读不到，
+    所以不能靠 schtasks 查；以提权进程落盘的 admin_autostart.json 为准。
+    exe 变了（重装到别的目录、换了开发版）就当作没开 —— 否则界面写着
+    「已开启」，开机起来的却是另一份。"""
+    res = {'on': False, 'admin': _is_admin(), 'err': '', 'ts': 0,
+           'exe': '', 'stale': False}
+    try:
+        p = app_dir() / 'admin_autostart.json'
+        d = json.loads(p.read_text(encoding='utf-8'))
+        if not isinstance(d, dict):
+            d = {}
+        on = bool(d.get('on')) and bool(d.get('ok'))
+        res['ts'] = int(d.get('ts') or 0)
+        res['exe'] = str(d.get('exe') or '')
+        res['err'] = str(d.get('err') or '')
+        # 旧错误只留两分钟：一次「任务不存在」不该在设置页挂一整天。
+        if res['err'] and (time.time() - float(d.get('ts') or 0)) > 120:
+            res['err'] = ''
+        # 提权进程还活着但没跑完（正常几秒）；超过 25 秒就当作没成功 ——
+        # 用户可能点了「否」，或者 schtasks 卡住没返回。
+        if d.get('pending') and (time.time() - float(d.get('ts') or 0)) > 25:
+            res['stale'] = True
+        if on and getattr(sys, 'frozen', False):
+            exe = str(d.get('exe') or '')
+            pth = exe[1:exe.find('"', 1)] if exe.startswith('"') and '"' in exe[1:] else ''
+            try:
+                same = bool(pth) and os.path.normcase(os.path.abspath(pth)) == \
+                    os.path.normcase(os.path.abspath(sys.executable))
+            except Exception:
+                same = True
+            if not same:
+                on = False
+                res['stale'] = True
+        res['on'] = on
+    except Exception:
+        pass
+    return res
+
+
+def _admin_autostart_set(on, restore=True):
+    """第 534 项：走 UI 进程注册的 applier（它能弹 UAC）。
+
+    没有 UI（纯 CLI 跑 brain serve）时只能等管理员自己动手。
+    restore=False 用在「总开关关掉」：删任务后不要再把普通自启写回来。"""
+    fn = ADMIN_AUTOSTART_APPLIER
+    if fn is None:
+        return {'ok': False, 'err': 'no_ui'}
+    try:
+        return fn(bool(on), restore=bool(restore)) or {'ok': False, 'err': 'empty'}
+    except Exception as e:
+        return {'ok': False, 'err': repr(e)}
+
+
+def usn_status():
+    return {'ok': True, 'admin': USN['admin'], 'ready': USN['ready'],
+            'on': USN['on'], 'vols': list(USN['vols']), 'err': USN['err'],
+            'z': USN['state']}
+
+
+def _usn_worker(letter, stop):
+    """一个卷一个线程：每秒读一次日志，翻成 (路径, 动作) 塞进和目录监听同一个队列。"""
+    try:
+        import usn_watch
+    except Exception as e:
+        USN['err'] = 'import:%s' % e
+        return
+    j = usn_watch.Journal(letter)
+    try:
+        if not j.open():
+            USN['state'][letter] = {'state': 'fail', 'err': j.err}
+            return
+        st = _usn_load()
+        rec = st.get(letter) if isinstance(st.get(letter), dict) else {}
+        cur = int(rec.get('usn') or 0)
+        jid = int(rec.get('jid') or 0)
+        if not cur or jid != j.jid or cur < j.first:
+            # 第一次跑 / 卷被重建 / 日志回绕：从现在开始，历史部分靠全量索引已经在了
+            cur = j.next
+            USN['state'][letter] = {'state': 'seed', 'usn': cur, 'jid': j.jid}
+        else:
+            USN['state'][letter] = {'state': 'live', 'usn': cur, 'jid': j.jid}
+        st[letter] = {'jid': j.jid, 'usn': cur}
+        _usn_save(st)
+        last_save = time.time()
+        while not stop.is_set():
+            nxt, recs = j.read(cur)
+            if nxt is None:
+                # 读失败（多半是日志被清）：重新查一次，游标跟到最新，别在这里空转
+                if not j.query():
+                    USN['state'][letter] = {'state': 'fail', 'err': j.err}
+                    time.sleep(10)
+                    continue
+                cur = j.next
+                st[letter] = {'jid': j.jid, 'usn': cur}
+                _usn_save(st)
+                USN['state'][letter] = {'state': 'reset', 'usn': cur, 'jid': j.jid}
+                time.sleep(2)
+                continue
+            if nxt > cur:
+                cur = nxt
+                USN['state'][letter] = {'state': 'live', 'usn': cur, 'jid': j.jid}
+            if recs:
+                batch = []
+                for frn, pfrn, name, action in recs:
+                    p = j.path_of(frn, pfrn, name, action)
+                    if p:
+                        batch.append((p, action))
+                if batch:
+                    with _WATCH['lock']:
+                        for p, a in batch:
+                            if len(_WATCH['q']) >= 4000:
+                                _WATCH['dropped'] += 1
+                                break
+                            _WATCH['q'][p] = a
+            now = time.time()
+            if now - last_save > 3:
+                st[letter] = {'jid': j.jid, 'usn': cur}
+                _usn_save(st)
+                last_save = now
+            time.sleep(0.4)
+    except Exception as e:
+        USN['err'] = '%s:%s' % (letter, e)
+        USN['state'][letter] = {'state': 'error', 'err': str(e)}
+    finally:
+        j.close()
+
+
+def start_usn(stop):
+    """能读到 USN 就起每卷线程，返回真正启起来的卷列表。"""
+    try:
+        import usn_watch
+    except Exception as e:
+        USN['err'] = 'import:%s' % e
+        return []
+    USN['admin'] = _is_admin()
+    if not USN['admin']:
+        USN['err'] = 'not_admin'
+        return []
+    vols = []
+    for letter in usn_watch.ntfs_volumes():
+        j = usn_watch.Journal(letter)
+        ok = False
+        try:
+            ok = j.open()
+        finally:
+            j.close()
+        if ok:
+            vols.append(letter)
+    if not vols:
+        USN['err'] = USN['err'] or 'no_journal'
+        return []
+    USN['ready'] = True
+    USN['on'] = True
+    USN['vols'] = vols
+    for letter in vols:
+        t = threading.Thread(target=_usn_worker, args=(letter, stop), daemon=True,
+                             name='sb-usn-%s' % letter[:1])
+        t.start()
+        USN['threads'].append(t)
+    print('实时索引：USN Journal 全卷模式，%d 个卷（%s）'
+          % (len(vols), ' '.join(vols)), flush=True)
+    return vols
+
+
+
 # 竞品源码调研后补的三块（详见交接文档第 247 项）：
 #   A. Recoll fsindexer.cpp:680 的「失败文件签名 + 不重试」我们其实已有等价物
 #      （meta.reason + _needs() 的 size/mtime 短路），但 DocFetcher 的 ErrorTable
@@ -4798,7 +5169,7 @@ def _watch_apply(batch):
         small_icon = (ext in NAMES_ICON_EXTS
                       and st.st_size <= NAMES_ICON_MAX_SIZE)
 
-        if ext not in NAMES_EXTS or over_size or small_icon:
+        if (ext not in NAMES_EXTS and ext not in NAMES_EXTRA_EXTS) or over_size or small_icon:
 
             gone.append(full)                # 不该入库的类型，顺手清掉同名旧记录
 
@@ -4927,6 +5298,11 @@ _BODYQ_INTERVAL = 30.0      # 取批间隔（秒）；「保存 → 约 1 分钟
 _BODYQ_CAP = 4000           # 洪水上限，与 _WATCH['q'] 同款：丢新事件，别把内存吃掉
 
 _BODYSTAT = {'pending': 0, 'done': 0, 'last': '', 'dropped': 0, 'merge': 0}
+
+# 第 557 项：批级异常的重试计数（normcase 路径 -> 连续失败次数）。
+# 同一篇连着炸 3 次就写 meta 标记跳过，否则它会一直「失败→塞回队列→再失败」，
+# 把整条队列钉死；用户看到的是「全速一直转，数字一动不动」。
+_BODYFAIL = {}
 
 
 
@@ -5063,9 +5439,24 @@ def _body_apply(items, dels):
 
             except OSError:
 
-                continue                            # 事件到得比文件晚，留给删除分支
+                # 第 557 项：文件已经不在（或没权限）也要落一条 meta。
+                # 以前这里裸 continue，于是这类路径永远留在「待补」里，
+                # pending 永远清不到 0 —— 用户看到的是「全速跑一晚上还剩几十篇」。
+                con.execute('INSERT OR REPLACE INTO meta(path, indexed_at, size, mtime, reason) '
+                            'VALUES(?,?,?,?,?)',
+                            (p, time.time(), 0, 0, 'gone'))
+
+                n_fail += 1
+
+                continue
 
             if Path(p).name.startswith('~$'):      # Office 锁文件，不是真文档
+
+                con.execute('INSERT OR REPLACE INTO meta(path, indexed_at, size, mtime, reason) '
+                            'VALUES(?,?,?,?,?)',
+                            (p, time.time(), st.st_size, st.st_mtime, 'lockfile'))
+
+                n_fail += 1
 
                 continue
 
@@ -5151,65 +5542,265 @@ def _body_apply(items, dels):
 
 
 
+def _body_mark(paths, reason):
+    """给这些路径写一条 meta（reason 记原因），让它们不再算进「待补」。
+
+    第 557 项：`_body_apply` 里 stat 失败、Office 锁文件这类「处理不了」的条目
+    以前是裸 `continue` —— 不写 meta，于是它们永远留在欠账里，pending 永远
+    清不到 0，全速也就永远不会自动收工。"""
+
+    if not paths:
+        return True
+
+    try:
+
+        con = sqlite3.connect(DB, timeout=10)
+
+        try:
+
+            con.execute('PRAGMA busy_timeout=5000')
+
+            for p in paths:
+
+                try:
+
+                    st = os.stat(p)
+
+                    size, mt = st.st_size, st.st_mtime
+
+                except OSError:
+
+                    size, mt = 0, 0
+
+                con.execute('INSERT OR REPLACE INTO meta(path, indexed_at, size, mtime, reason) '
+                            'VALUES(?,?,?,?,?)',
+                            (p, time.time(), size, mt, reason))
+
+            con.commit()
+
+        finally:
+
+            con.close()
+
+        return True
+
+    except Exception as e:
+
+        _log_file('body mark FAILED: %r' % (e,))
+
+        return False
+
+
+_BODYQ_SEED = 200             # 队列见底时，一次从库里捞多少篇存量欠账
+_BODYQ_SEED_MIN_GAP = 60.0    # 两次捞之间至少隔多久（秒）：查询要全表扫一遍，别把库读打满
+_BODYQ_SEED_MAX_GAP = 1800.0  # 连续捞不到（都落在范围外/排除目录）时的最长退避
+_BODY_SEED_STAT = {'t': 0.0, 'miss': 0}
+
+# 抽一篇要单开子进程的格式：PDF 解析上限 30 秒、旧 Office 走 COM 40 秒。
+# 存量欠账里这类占一小半（1424 篇 PDF），如果按 mtime 排序它们恰好排在最前面，
+# 前几千篇全是「每篇几秒到半分钟」的硬骨头 —— 用户盯着托盘数字半小时不动，
+# 结论就是「全速没用」。排序把快格式（文本/代码/md）放前面，先让数字降下来。
+_BODY_SLOW_EXTS = ('.pdf', '.doc', '.xls', '.ppt', '.wps', '.et', '.dps', '.rtf')
+
+
+def _body_seed(limit=None):
+    """第 552 项：把「从没抽过正文」的存量文件捞进队列。
+
+    以前 `_BODYQ` 只有一个写点 —— USN 变化事件。于是首次建索引时只扫了
+    文件名的那批文件（十几万条里的一万多篇）永远不会产生事件，也就永远
+    进不了队列：托盘写着「空闲时继续」，实际一动不动，用户等多久都不变。
+
+    这里按与 `idx_pending_count` 完全相同的口径捞人（meta 与 doc_rec 都
+    为空、ext 在当前开着的类型里、在索引范围内、不在排除目录里）。
+    `_body_apply` 无论成功还是抽不出字都会写 meta（后者带失败原因），
+    所以同一篇不会被反复捞回来 —— 捞不到时靠 miss 计数指数退避。
+    """
+    # 全速时 worker 0.5 秒吃 32 篇，一批 200 篇 3 秒就见底；还按 60 秒补一次
+    # 会让线程一半时间空转（实测只有 108 篇/分）。这里让节流跟着模式走。
+    fast = idx_fast()
+    if limit is None:
+        limit = _BODYQ_SEED * 3 if fast else _BODYQ_SEED
+    now = time.time()
+    gap = 3.0 if fast else _BODYQ_SEED_MIN_GAP
+    if _BODY_SEED_STAT['miss']:
+        gap = min(_BODYQ_SEED_MAX_GAP, gap * (2 ** _BODY_SEED_STAT['miss']))
+    if now - _BODY_SEED_STAT['t'] < gap:
+        return 0
+    _BODY_SEED_STAT['t'] = now
+    added = 0
+    try:
+        off = set(_body_off_exts())
+        exts = tuple(e for e in BODY_EXTS if e not in off)
+        if not exts:
+            return 0
+        try:
+            inc = tuple(os.path.normcase(os.path.normpath(x))
+                        for x in _index_include_dirs())
+        except Exception:
+            inc = ()
+        if not inc:
+            return 0
+        segs = _BODY_SKIP_SEGS_NC
+        # 多取一些：范围外和排除目录要在 Python 侧过滤，SQL 里没法表达这层语义
+        # 排序：先轻后重（见 _BODY_SLOW_EXTS 的注释），同档内按 mtime 新的优先
+        slow = ','.join("'%s'" % e for e in _BODY_SLOW_EXTS)
+        sql = ('SELECT f.path, f.mtime FROM files f '
+               'LEFT JOIN meta m ON m.path=f.path '
+               'LEFT JOIN doc_rec d ON d.path=f.path '
+               'WHERE m.path IS NULL AND d.path IS NULL AND f.ext IN (%s) '
+               'ORDER BY CASE WHEN lower(f.ext) IN (%s) THEN 1 ELSE 0 END, '
+               'f.mtime DESC LIMIT %d'
+               % (','.join('?' * len(exts)), slow, int(limit) * 20))
+        with ro_db('body:seed') as rc:
+            rows = rc.execute(sql, exts).fetchall()
+        for p, mt in rows:
+            if added >= limit:
+                break
+            k = os.path.normcase(os.path.normpath(p))
+            if not any(k.startswith(d) for d in inc):
+                continue
+            if any(s in k for s in segs):
+                continue
+            with _BODYQ_LOCK:
+                if k in _BODYQ or k in _BODYQ_DEL:
+                    continue
+                if len(_BODYQ) >= _BODYQ_CAP:
+                    break
+                _BODYQ[k] = (p, mt or 0.0)
+                _BODYSTAT['pending'] = len(_BODYQ) + len(_BODYQ_DEL)
+            added += 1
+    except Exception as e:
+        _log_file('body seed FAILED: %r' % (e,))
+    if added:
+        _BODY_SEED_STAT['miss'] = 0
+        _log_file('body seed: +%d 篇存量欠账进队（队列 %d）'
+                  % (added, len(_BODYQ)))
+    else:
+        _BODY_SEED_STAT['miss'] = min(5, _BODY_SEED_STAT['miss'] + 1)
+    return added
+
+
 def _body_worker():
 
     """正文近实时的工作循环：空闲时段每 30 秒小批重抽。全量任务（更新/重建文件名/
 
-    智能扫描/体检）在跑时整批让路，绝不跟用户正等着的大任务抢磁盘。"""
+    智能扫描/体检）在跑时整批让路，绝不跟用户正等着的大任务抢磁盘。
+
+    第 556 项：整轮包一层 try。`_job_busy` 碰 PROG、`_body_seed` 读库，任何一个
+    抛异常都会让这个线程无声退出；它一退，「待补」就永远不动，而日志里什么都没有
+    —— 用户看到的现象和「全速没反应」一模一样，还查不出原因。"""
 
     while True:
 
-        stop = _WATCH['stop']
-
-        if stop is not None and stop.is_set():
-
-            return
-
-        # 第 443 项：全速时不排队等 30 秒；暂停时在这儿挂着
-        idx_gate()
-        time.sleep(0.5 if idx_fast() else _BODYQ_INTERVAL)
-
-        if _job_busy():
-
-            continue
-
-        with _BODYQ_LOCK:
-
-            keys = list(_BODYQ)[:_BODYQ_BATCH * (4 if idx_fast() else 1)]
-
-            items = [_BODYQ.pop(k) for k in keys]
-
-            dels = list(_BODYQ_DEL)[:_BODYQ_BATCH]
-
-            for k in dels:
-
-                _BODYQ_DEL.discard(k)
-
-            _BODYSTAT['pending'] = len(_BODYQ) + len(_BODYQ_DEL)
-
-        if not items and not dels:
-
-            continue
-
         try:
 
-            _body_apply(items, dels)
+            stop = _WATCH['stop']
 
-        except Exception as e:
+            if stop is not None and stop.is_set():
 
-            # 单批失败不能带崩线程：路径塞回队列等下一轮，留下的痕迹只进日志
+                return
 
-            _log_file('body reindex batch FAILED: %r' % (e,))
+            # 第 443 项：全速时不排队等 30 秒；暂停时在这儿挂着
+            idx_gate()
+            time.sleep(0.5 if idx_fast() else _BODYQ_INTERVAL)
+
+            if _job_busy():
+
+                continue
+
+            # 第 552 项：队列见底就从库里捞存量。不是等「全空」才补 —— 补一次 200 篇，
+            # 常速 30 秒 8 篇要 12 分钟才消化完，等空了再补就变成「补一批、跑很久、
+            # 数字半天不动」；按阈值补才能一直有活干。
+            with _BODYQ_LOCK:
+
+                qlen = len(_BODYQ)
+
+            if qlen < _BODYQ_SEED:
+
+                _body_seed()
 
             with _BODYQ_LOCK:
 
-                for p, mt in items:
+                keys = list(_BODYQ)[:_BODYQ_BATCH * (4 if idx_fast() else 1)]
 
-                    _BODYQ.setdefault(os.path.normcase(p), (p, mt))
+                items = [_BODYQ.pop(k) for k in keys]
 
-                _BODYQ_DEL.update(dels)
+                dels = list(_BODYQ_DEL)[:_BODYQ_BATCH]
+
+                for k in dels:
+
+                    _BODYQ_DEL.discard(k)
 
                 _BODYSTAT['pending'] = len(_BODYQ) + len(_BODYQ_DEL)
+
+            if not items and not dels:
+
+                # 第 557 项：队列见底时判断「全速是不是该收工了」
+                if idx_fast():
+
+                    _auto_restore_fast()
+
+                continue
+
+            try:
+
+                _body_apply(items, dels)
+
+                for p, _mt in items:
+
+                    _BODYFAIL.pop(os.path.normcase(p), None)
+
+            except Exception as e:
+
+                # 单批失败不能带崩线程。第 557 项：同一篇连续失败 3 次就标记跳过，
+                # 否则一篇「怎么都抽不出、还每次都抛异常」的文件能把整条队列钉死，
+                # 用户看到的就是「全速一直转、数字不动」。
+                _log_file('body reindex batch FAILED: %r' % (e,))
+
+                retry, give_up = [], []
+
+                for p, mt in items:
+
+                    k = os.path.normcase(p)
+
+                    _BODYFAIL[k] = _BODYFAIL.get(k, 0) + 1
+
+                    (give_up if _BODYFAIL[k] >= 3 else retry).append((p, mt))
+
+                if give_up:
+
+                    if _body_mark([p for p, _ in give_up], 'error'):
+
+                        _log_file('body: %d 篇连续失败 3 次，标记跳过（不再拖住队列）：%s'
+                                  % (len(give_up), give_up[0][0]))
+
+                        for p, _mt in give_up:
+
+                            _BODYFAIL.pop(os.path.normcase(p), None)
+
+                    else:
+
+                        # 连错误标记都写不进去，只能继续重试，别把数据丢了
+                        retry.extend(give_up)
+
+                if len(_BODYFAIL) > 5000:      # 记性有上限，别让异常路径自己吃内存
+                    _BODYFAIL.clear()
+
+                with _BODYQ_LOCK:
+
+                    for p, mt in retry:
+
+                        _BODYQ.setdefault(os.path.normcase(p), (p, mt))
+
+                    _BODYQ_DEL.update(dels)
+
+                    _BODYSTAT['pending'] = len(_BODYQ) + len(_BODYQ_DEL)
+
+        except Exception as _e:
+
+            _log_file('body worker 单轮异常（线程继续）: %r' % (_e,))
+
+            time.sleep(5)
 
 
 
@@ -5311,13 +5902,26 @@ def start_watcher():
 
     roots = _watch_roots()
 
-    if not roots:
+    usn_vols = set()
+    try:
+        cfg_usn = _settings_read().get('usn_realtime') is not False
+    except Exception:
+        cfg_usn = True
+    if cfg_usn:
+        _WATCH['stop'] = threading.Event()
+        usn_vols = set(start_usn(_WATCH['stop']))
+    # USN 已经覆盖整卷的盘，不必再按目录开线程（同一批事件会被两边收到两次）
+    roots = [r for r in roots if (os.path.splitdrive(r)[0].upper()) not in usn_vols]
+
+    if not roots and not usn_vols:
 
         return
 
     _WATCH['on'] = True
 
-    _WATCH['stop'] = threading.Event()
+    if _WATCH['stop'] is None:
+
+        _WATCH['stop'] = threading.Event()
 
     for r in roots:
 
@@ -7057,6 +7661,7 @@ def compact_legacy_db(con, log=None, prog=None):
         _kv_set(con, 'compact_v2', '1')
         con.commit()
         log('迁移完成，全库 %.1fs' % (time.time() - t0))
+        _prune_pre_compact_backups(keep=2, max_age_days=14, log=log)
         return True
     except Exception as e:
         log('迁移中断（保持老结构可用）: %r' % (e,))
@@ -7075,6 +7680,64 @@ def compact_legacy_db(con, log=None, prog=None):
         except Exception:
             pass
         return False
+
+
+def _pre_compact_backups():
+    """按 mtime 新→旧列出 brain.db.pre-compact-<YYYYmmdd-HHMMSS>，别的文件一概不碰。"""
+    try:
+        d = Path(DB).parent
+        out = []
+        for p in d.glob('brain.db.pre-compact-*'):
+            tail = p.name[len('brain.db.pre-compact-'):]
+            if len(tail) == 15 and tail[8] == '-' and tail.replace('-', '').isdigit():
+                try:
+                    _mt = p.stat().st_mtime
+                except OSError:
+                    _mt = None
+                if _mt is not None:
+                    out.append((_mt, p))
+        out.sort(key=lambda x: x[0], reverse=True)
+        return [p for _, p in out]
+    except Exception:
+        return []
+
+
+def _prune_pre_compact_backups(keep=2, max_age_days=14.0, log=None):
+    """第 572 项：迁移前备份只留最近 2 份、最多 14 天。
+
+    一次迁移会留一份和库同样大的 brain.db.pre-compact-<ts>（装机版实测 933MB）。
+    以前从不清理，老用户磁盘上就一直压着这份死重量。
+    超过 14 天的哪怕只剩一份也删（迁移成功三周后它只剩占地方）；
+    只认严格的时间戳命名，别的文件一概不碰。
+    """
+    log = log or _log_file
+    items = _pre_compact_backups()
+    if not items:
+        return 0
+    now = time.time()
+    removed = freed = 0
+    for i, p in enumerate(items):
+        try:
+            age_d = (now - p.stat().st_mtime) / 86400.0
+            if age_d <= max_age_days and i < keep:
+                continue
+            sz = p.stat().st_size
+            p.unlink()
+            removed += 1
+            freed += sz
+        except Exception as e:
+            log('pre-compact 清理失败 %s: %r' % (p.name, e))
+    if removed:
+        log('pre-compact 备份清理: 删除 %d 份，释放 %.0f MB' % (removed, freed / 1048576.0))
+    return removed
+
+
+def _backup_prune_boot():
+    try:
+        time.sleep(5)
+        _prune_pre_compact_backups()
+    except Exception as e:
+        _log_file('pre-compact boot prune FAILED: %r' % (e,))
 
 
 def _doc_rids(con):
@@ -7715,7 +8378,52 @@ _VERIFY_RUN = {'running': False, 'started': 0.0, 'res': {}}
 _VERIFY_LOCK = threading.Lock()
 
 
+def drive_bucket(path):
+    """把一个索引目录归到「盘」桶：'C:\\x' → 'C:'，非盘符一律 '*'。
 
+    第 521 项：以前直接取前两个字符，`shell:AppsFolder`（Store 应用的 38 个条目）
+    的前两位正好是 "sh"，设置里就凭空显示成一个叫 SH 的盘。UNC、相对路径、
+    盘符以外的伪协议都进 '*'，由前端渲染成「其它」，保证总数不变。
+    """
+    head = str(path or '')[:2].upper()
+    if len(head) == 2 and head[1] == ':' and head[0].isalpha():
+        return head
+    return '*'
+
+
+
+
+
+def _volume_labels(drives):
+    """第 540 项：盘符 -> 卷标，只给界面显示用（`system (C:)` 那种）。
+
+    失败一律返回空表：卷标拿不到不是错误，界面回退显示盘符就行。
+    不做缓存 —— 8 个盘一次 GetVolumeInformationW 是毫秒级，而 scope_report
+    本身有 30 秒内存缓存，重复调用打不到这里。
+    """
+    out = {}
+    if os.name != 'nt':
+        return out
+    try:
+        import ctypes
+
+        k32 = ctypes.windll.kernel32
+        for d in drives:
+            if not d or d == '*' or len(d) != 2 or d[1] != ':':
+                continue
+            vol = ctypes.create_unicode_buffer(261)
+            fs = ctypes.create_unicode_buffer(261)
+            serial = ctypes.c_ulong()
+            maxc = ctypes.c_ulong()
+            flags = ctypes.c_ulong()
+            ok = k32.GetVolumeInformationW(
+                ctypes.c_wchar_p(d + '\\'), vol, 261,
+                ctypes.byref(serial), ctypes.byref(maxc), ctypes.byref(flags), fs, 261)
+            if ok and vol.value:
+                out[d] = vol.value
+    except Exception:
+        return {}
+    return out
 
 
 def scope_report(con):
@@ -7770,7 +8478,11 @@ def scope_report(con):
 
         for d, c in agg.items():
 
-            dv[d[:2].upper()] = dv.get(d[:2].upper(), 0) + c
+            # 第 521 项：`shell:AppsFolder` 这类路径的前两位正好是 "sh"，以前被直接
+            # 当成盘符显示在「索引范围」里，页面上就多出一个叫 SH 的盘（实测 38 个
+            # 应用条目）。归桶规则单独抽成 drive_bucket()，非盘符统一进 '*'，前端
+            # 渲染成「其它」—— 总数不变，也不会凭空长出一个盘。
+            dv[drive_bucket(d)] = dv.get(drive_bucket(d), 0) + c
 
             # 二级前缀：'E:\\SteamLibrary\\steamapps\\x' → 'E:\\SteamLibrary'
 
@@ -7783,14 +8495,20 @@ def scope_report(con):
         drives = sorted(dv.items(), key=lambda kv: -kv[1])
 
         top = sorted(tp.items(), key=lambda kv: -kv[1])[:6]
+        labels = _volume_labels([d for d, _ in drives])
 
     except sqlite3.Error:
 
-        pass
+        labels = {}
 
+    # 第 537 项：body_scope 告诉界面「正文是全盘还是老白名单」，界面据此决定
+    # 要不要列出那串文件夹。auto 时 include_dirs 仍原样返回（历史配置保留），
+    # 只是不再参与扫描，也不该再被当成「用户必须维护的清单」摆出来。
     body = {'include_dirs': include, 'exclude_dirs': exclude,
+            'body_scope': _body_scope(),
+            'body_roots': len(_all_disk_roots()) if _body_scope() == _BODY_SCOPE_AUTO else len(include),
 
-            'drives': drives, 'top': top,
+            'drives': drives, 'top': top, 'labels': labels,
 
             'files': sum(c for _, c in drives),
 
@@ -7798,7 +8516,8 @@ def scope_report(con):
 
             'names_state': NAMES.get('state'),
 
-            'rules': {'ext': len(NAMES_EXTS), 'skip': len(NAMES_SKIP_DIRS),
+            'rules': {'ext': len(NAMES_EXTS) + len(NAMES_EXTRA_EXTS - NAMES_EXTS),
+                      'skip': len(NAMES_SKIP_DIRS),
 
                       'size_limit': NAMES_SIZE_LIMIT,
 
@@ -8756,36 +9475,6 @@ def name_rows(con, q, limit=15):
 
 
 
-def file_rows(con, q, limit=12):
-
-    """全盘文件名检索（自建索引，不依赖 Everything）。
-
-
-
-    走 instr 全表扫：157 万行、命中够 6 条就提前收工，常见的词 20~40ms。
-
-    不按路径长度排序——那要先把所有命中都捞出来再排，稀见词会从 20ms 变成 600ms，
-
-    而 6 个名额本来就只是「先告诉你有没有」。"""
-
-    q = (q or '').strip().lower()
-
-    if not q:
-
-        return []
-
-    try:
-
-        return [r[0] for r in con.execute(
-
-            'SELECT path FROM files WHERE instr(name, ?) > 0 LIMIT ?', (q, limit))]
-
-    except sqlite3.Error:
-
-        return []
-
-
-
 def file_count(con):
 
     """全盘文件名索引里的条目数；0 表示还没建过"""
@@ -9035,7 +9724,7 @@ _KIND_EXTS = {
 
     'zip': ('.zip', '.rar', '.7z', '.tar', '.gz', '.bz2', '.xz', '.iso'),
 
-    'app': ('.exe', '.lnk', '.bat', '.cmd', '.msi', '.appref-ms', '.url', '.ps1'),
+    'app': ('.exe', '.lnk', '.bat', '.cmd', '.msi', '.appref-ms', '.url', '.ps1', '.app'),
 
     'audio': ('.mp3', '.flac', '.wav', '.m4a', '.aac', '.ogg', '.wma', '.ape'),
 
@@ -10124,6 +10813,13 @@ def _py_hits(con, q, deep, limit=40):
 
                              ('files', False, "name GLOB '*[^ -~]*'")):
 
+        # 第 574 项：单字母查询（d / w）不扫 dirs 的拼音列。
+        # 13.9 万目录按 ini/py 前缀 + ORDER BY length 一次 75ms，占单字母
+        # 搜索总时间的 80%；文件/正文两表只要 2~4ms，且“w → 微信.lnk”
+        # 这种真正要的结果仍能出来。目录单字母拼音几乎全是噪音。
+        if len(q) < 2 and tbl == 'dirs':
+
+            continue
         # 按拼音/首字母长度排序：越短越可能是用户要的那个（wxlnk「微信.lnk」排在
 
         # wx20260319120512aac「微信-2026…aac」前面）。不加这一句，40 条名额会被
@@ -10363,6 +11059,16 @@ def _body_hits(con, q, limit=3):
 
     前端换成 <mark> —— 这两家长处都不在正文，这是Memex唯一守得住的差异。"""
 
+    qs = (q or '').strip()
+
+    # 第 574 项：短英文（d / do）不做正文全表扫。正文 FTS 对 1~2 个字母
+    # 没有可用索引，实测 d 会一路撞到 0.3s 预算上限、do 约 0.25s；而这两个
+    # 输入本来就是在找名字/程序，正文命中清一色噪音。中文 2 字（报告）很快，
+    # 保留；中文单字也不扫，避免首屏被 0.3s 预算拖住。
+    if len(qs) < 2 or (len(qs) < 3 and qs.isascii()):
+
+        return []
+
     try:
 
         # 短词（中文 1~2 字，trigram 索引够不着）只能退化成 body LIKE 全表扫。
@@ -10517,7 +11223,7 @@ def _disp_name(name, ext, descr=None):
 
     # 第 297 项：.msc（设备管理器/任务计划程序）与 .cpl 也是「程序」，
     # 显示名同样应该给中文，而不是让用户看到 taskschd.msc。
-    if e not in ('.lnk', '.appref-ms', '.exe', '.msc', '.cpl'):
+    if e not in ('.lnk', '.appref-ms', '.exe', '.msc', '.cpl', '.app'):
 
         return name
 
@@ -10839,7 +11545,7 @@ def _dedupe_nested(items):
 
     """
 
-    appext = ('.exe', '.bat', '.cmd', '.msi')
+    appext = ('.exe', '.bat', '.cmd', '.msi', '.app')
 
     groups = {}
 
@@ -10920,7 +11626,7 @@ def merge_same_target(items, limit=None):
 
         if it.get('t') == 'dir' or str(it.get('e') or '').lower() not in (
 
-                '.exe', '.lnk', '.bat', '.cmd', '.msi', '.appref-ms', '.url'):
+                '.exe', '.lnk', '.bat', '.cmd', '.msi', '.appref-ms', '.url', '.app'):
 
             out.append(it)
 
@@ -11447,7 +12153,7 @@ def mini_search(con, q, limit=9, deep=False, body=False, content_only=False, for
 
                     'SELECT path, ext, descr, mtime, size FROM files WHERE name>=? AND name<? AND ext IN '
 
-                    "('.exe','.lnk','.bat','.cmd','.ps1','.appref-ms')" + _pf_sql + ' LIMIT ?',
+                    "('.exe','.lnk','.bat','.cmd','.ps1','.appref-ms','.app')" + _pf_sql + ' LIMIT ?',
 
                     (q, hi, *_pf_args, limit * 5)).fetchall()
 
@@ -11595,7 +12301,7 @@ def mini_search(con, q, limit=9, deep=False, body=False, content_only=False, for
 
     rec = _recent_map(con)
 
-    APP_EXTS = {'.exe', '.lnk', '.bat', '.cmd', '.ps1', '.appref-ms'}
+    APP_EXTS = {'.exe', '.lnk', '.bat', '.cmd', '.ps1', '.appref-ms', '.app'}
 
     _ab = bool(apprank.match(q))
 
@@ -12647,203 +13353,21 @@ def search(q, limit=20, ext=None, path_filter=None):
 
 
 
-# ---------------------------------------------------------------- Everything 联动（可选）
+# ---------------------------------------------------------------- 结果白名单（打开前的闸门）
 
-# Memex只能搜「索引里那几千篇文档」的正文和文件名；Everything 知道整台机器上每个文件名。
-
-# 两者合起来才完整：一个答「哪份文件里提过这句」，一个答「这个文件到底在哪」。
-
-# 通道用 Everything 自带的 HTTP 服务（不需要 SDK、不需要插件，跨进程最稳）。
-
+# 第 539 项：这里原本还有一整段「Everything 联动」（`ev_port` / `_ev_*` / `ev_search`，
+# 走 Everything 的 HTTP 服务把全盘文件名补进结果）。它从落地起就没接上任何入口 ——
+# `ev_search()` 全项目零调用点，`/api/files`、快搜窗、命令面板都没用过它。
+# 唯一被别处借用的是下面三个全局（`allow_open()` 写、`ev_recent()` 读），所以
+# 取数逻辑整段删掉，只把这道「打开白名单」留下。
+#
+# 为什么必须留：`os.startfile` 对 .exe 就是「运行」，`/open` 与快搜窗的「打开」
+# 只认刚出现在结果里的路径 —— 没有它，等于给了一个任意路径执行入口。
 EV_LOCK = threading.Lock()
 
-EV_LAST = {}                      # 路径 -> 时间戳：只允许打开本次搜索真的返回过的文件
+EV_LAST = {}                      # 路径 -> 时间戳：只允许打开本次结果里真的返回过的文件
 
-EV_CACHE = {'port': -1, 'tried': 0.0}
-
-EV_TTL = 300                      # 一次搜索的结果在 5 分钟内可点「打开」
-
-
-
-def _ev_ini():
-
-    """Everything 的配置文件（勾了 app_data 时在 %APPDATA%，否则在安装目录）"""
-
-    out = []
-
-    a = os.environ.get('APPDATA')
-
-    if a:
-
-        out.append(os.path.join(a, 'Everything', 'Everything.ini'))
-
-    for base in (r'C:\Program Files\Everything', r'C:\Program Files (x86)\Everything'):
-
-        out.append(os.path.join(base, 'Everything.ini'))
-
-    return [p for p in out if os.path.exists(p)]
-
-
-
-def _ev_get(port, qs, timeout=1.5):
-
-    # 必须绕开系统代理：走代理时 127.0.0.1 也会被转发出去，直接连不上
-
-    op = urllib.request.build_opener(urllib.request.ProxyHandler({}))
-
-    with op.open(f'http://127.0.0.1:{port}/?{qs}', timeout=timeout) as r:
-
-        return json.loads(r.read().decode('utf-8', 'replace'))
-
-
-
-def _ev_alive(port):
-
-    """这根端口上跑的到底是不是「有货的」Everything。
-
-    光能返回 JSON 不够——服务开着但索引是空的时候照样返回 {"totalResults":0}，
-
-    那样界面会写着「含 Everything」却永远补不出东西。用 * 通配探一次，有结果才认。"""
-
-    try:
-
-        d = _ev_get(port, 'search=%2A&json=1&count=1', 0.8)
-
-        return (isinstance(d, dict) and 'results' in d
-
-                and int(d.get('totalResults') or 0) > 0)
-
-    except Exception:
-
-        return False
-
-
-
-def ev_port():
-
-    """探测 Everything HTTP 端口；0 = 没开或没装。结果缓存一分钟，避免每次搜索都探。"""
-
-    now = time.time()
-
-    with EV_LOCK:
-
-        if now - EV_CACHE['tried'] < 60:
-
-            return max(EV_CACHE['port'], 0)
-
-    cand = []
-
-    for p in _ev_ini():
-
-        try:
-
-            for line in open(p, encoding='utf-8', errors='replace'):
-
-                s = line.strip()
-
-                if s.startswith('http_server_enabled=') and s.split('=', 1)[1].strip() == '0':
-
-                    cand = None                      # 明确关着，不用探了
-
-                    break
-
-                if s.startswith('http_server_port='):
-
-                    v = s.split('=', 1)[1].strip()
-
-                    if v.isdigit():
-
-                        cand.append(int(v))
-
-        except Exception:
-
-            pass
-
-        if cand is None:
-
-            break
-
-    if cand:
-
-        cand += [p for p in (8199, 80, 8080) if p not in cand]
-
-        port = next((c for c in cand if _ev_alive(c)), 0)
-
-    else:
-
-        port = 0
-
-    with EV_LOCK:
-
-        EV_CACHE['port'] = port
-
-        EV_CACHE['tried'] = now
-
-    return port
-
-
-
-def ev_search(q, limit=20):
-
-    """查全盘文件名。返回 (items, status)，status 为 ok / off / err。"""
-
-    port = ev_port()
-
-    if not port:
-
-        return [], 'off'
-
-    try:
-
-        d = _ev_get(port, 'search=%s&json=1&path_column=1&size_column=1'
-
-                          '&date_modified_column=1&count=%d&sort=name&ascending=1'
-
-                    % (urllib.parse.quote(q), limit))
-
-    except Exception:
-
-        with EV_LOCK:
-
-            EV_CACHE['port'], EV_CACHE['tried'] = -1, 0.0   # 服务可能刚关，下次重探
-
-        return [], 'err'
-
-    items = []
-
-    for r in (d.get('results') or [])[:limit]:
-
-        name = str(r.get('name') or '')
-
-        parent = str(r.get('path') or '')
-
-        # path 列给的是父目录；但个别版本给完整路径，靠 basename 是否等于 name 判断
-
-        if parent and os.path.basename(parent) == name:
-
-            full, show = parent, os.path.dirname(parent)
-
-        else:
-
-            full = os.path.join(parent, name) if parent else name
-
-            show = parent
-
-        items.append({'n': name, 'p': full, 'd': show,
-
-                      't': str(r.get('type') or 'file')})
-
-    with EV_LOCK:
-
-        now = time.time()
-
-        EV_LAST.clear()
-
-        for it in items:
-
-            EV_LAST[it['p']] = now
-
-    return items, 'ok'
+EV_TTL = 300                      # 结果在 5 分钟内可点「打开」
 
 
 
@@ -15757,7 +16281,10 @@ PRUNE_BULK_RATIO = 0.5
 
 # 单个索引范围里的失踪率阈值（防止「范围根还在、子目录整块搬走」被静默清掉）
 
-PRUNE_SCOPE_MIN = 30         # 相对上限：一次消失超过库内一半，不可能是人删的
+PRUNE_SCOPE_MIN = 100         # 第 574 项：单目录一次消失 30 条就刹车太敏感，
+                              # 实测一个 32 条的小素材目录被搬走，整趟更新就停在
+                              # prune，用户以为「搜索坏了」。80~100 条以上才像
+                              # 整层搬家；离线盘仍由 _reachable 单独保护。
 
 # 第 236 项「范围对账」的保护阈值。和上面两个故意不同：改一次排除规则后，
 # 一次清掉四成条目本来就是预期结果（实测 AppData 就占 31%），
@@ -15874,6 +16401,14 @@ def _known_folder(name):
 
     """Windows 的「桌面/文档/下载」真实位置（可能被 OneDrive 重定向、可能不是英文名）。"""
 
+    if os.name != 'nt':
+        # macOS 没有 SHGetKnownFolderPath；~ 下就是标准目录。
+        rel = {'desktop': 'Desktop', 'documents': 'Documents', 'downloads': 'Downloads'}.get(name)
+        if not rel:
+            return None
+        p = os.path.join(os.path.expanduser('~'), rel)
+        return p if os.path.isdir(p) else None
+
     fid = _KF_GUIDS.get(name)
 
     if not fid:
@@ -15936,7 +16471,35 @@ def _user_dirs():
 
     out = []
 
+    if os.name != 'nt':
 
+        # macOS：没有开始菜单/公共桌面。先扫 Applications（用户最常搜的
+
+        # Safari / 微信 / 系统设置都在这里），再扫桌面/文档/下载。
+
+        home = os.path.expanduser('~')
+
+        for cand in ('/Applications', '/System/Applications',
+
+                     os.path.join(home, 'Applications'), os.path.join(home, 'Desktop'),
+
+                     os.path.join(home, 'Documents'), os.path.join(home, 'Downloads')):
+
+            try:
+
+                if os.path.isdir(cand) and not _noise_dir(cand) and not _is_self_noise(cand):
+
+                    q = os.path.normpath(cand)
+
+                    if q not in out:
+
+                        out.append(q)
+
+            except OSError:
+
+                continue
+
+        return out
 
     appdata = os.environ.get('APPDATA') or ''
 
@@ -16363,7 +16926,8 @@ def _settings_read():
 
 PALETTE_IDS = ('auto', 'light', 'dark', 'paper', 'amber', 'pure', 'mint', 'blue',
 
-               'lilac', 'sakura', 'graphite', 'night', 'contrast', 'black', 'cyber')
+               'lilac', 'sakura', 'graphite', 'night', 'contrast', 'black', 'cyber',
+               'mist', 'dusk', 'lake', 'wheat', 'doodle', 'star')
 
 # 网页把「整套配色」报上来（第 369 项）：原生窗口（截图翻译卡片等）直接用这份**具体值**，
 # 不必再拿 id 去反查 —— 用户自定义变量、auto 跟随系统深浅，光有 id 都表达不出来。
@@ -16638,6 +17202,9 @@ HOTKEY_APPLIER = None
 HOTKEY_ACTIONS_APPLIER = None
 # 第 458 项：详细搜索唤出键（默认双击 Alt）也单独立刻注册。
 DETAIL_HOTKEY_APPLIER = None
+# 第 534 项：改「开机即管理员」要跑 schtasks，普通权限得弹 UAC —— 只有 UI 进程
+# 能做（ShellExecuteW runas）。纯 serve 时为空，接口回 no_ui。
+ADMIN_AUTOSTART_APPLIER = None
 
 
 def _notify_detail_hotkey_mode(mode):
@@ -16785,6 +17352,42 @@ def _settings_replace(data):
         return True, back
 
 
+def _settings_reapply():
+    """settings.json 被整包换掉之后，把「只存在于运行期」的东西重新挂回去。
+
+    第 511 项：导入备份原来只写文件，热键 / 代理 / 截图热键要等重启才生效（表现是
+    「还原成功了，但快捷键还是旧的」）。恢复默认设置早就有这段逻辑（16858-16877），
+    这里抽出来给「导入备份」共用。返回没挂成功的键名列表。
+    """
+    warn = []
+    d = {}
+    try:
+        d = _settings_read()
+    except Exception:
+        d = {}
+    try:
+        if not _notify_hotkey_mode(d.get('hotkey_mode') or 'double_ctrl').get('ok'):
+            warn.append('hotkey_mode')
+    except Exception:
+        warn.append('hotkey_mode')
+    try:
+        if not _notify_detail_hotkey_mode(d.get('detail_hotkey_mode') or 'double_alt').get('ok'):
+            warn.append('detail_hotkey_mode')
+    except Exception:
+        warn.append('detail_hotkey_mode')
+    try:
+        acts = d.get('hotkey_actions')
+        if not _notify_hotkey_actions(acts if isinstance(acts, dict) else {}).get('ok'):
+            warn.append('hotkey_actions')
+    except Exception:
+        warn.append('hotkey_actions')
+    try:
+        netproxy.refresh()
+    except Exception:
+        pass
+    return warn
+
+
 def _settings_reset():
     """恢复默认设置：只重置界面 / 行为 / 热键 / 搜索 / 代理。
 
@@ -16826,14 +17429,23 @@ def _settings_reset():
         'body_search': True,
         'qs_home_compact': False,
         'qs_home_show': True,
-        'qs_home_count': 4,
+        'qs_home_count': 2,
+        'admin_nag': '',
+        'admin_nag_at': 0,
         'blank_jump': True,
         'sb_types': True,
         'sb_folders': False,
         'sb_time': True,
         'sb_counts': False,
+        # 第 565 项：左栏「大小」筛选，默认关（用户要求做成可自行开启的模块）。
+        'sb_size': False,
+        # 第 565 项返工：左栏那四档怎么写 —— 'range' 只写区间 / 'word' 只写短词 /
+        # 'both' 短词 + 右侧灰色区间（默认）。用户在 设置 → 左栏 里点选。
+        'sb_size_style': 'both',
         'dtl_expand': False,
         'row_h': 14,
+        # 第 511 项：界面字号现在落 settings.json（原来只在 localStorage）
+        'ui_zoom': 100,
         'proxy_mode': 'system',
         'proxy_host': netproxy.DEFAULT_HOST,
         'proxy_port': netproxy.DEFAULT_PORT,
@@ -16860,26 +17472,7 @@ def _settings_reset():
         if not ok:
             return {'ok': False, 'k': 'e_settings_write'}
 
-    warn = []
-    try:
-        if not _notify_hotkey_mode('double_ctrl').get('ok'):
-            warn.append('hotkey_mode')
-    except Exception:
-        warn.append('hotkey_mode')
-    try:
-        if not _notify_detail_hotkey_mode('double_alt').get('ok'):
-            warn.append('detail_hotkey_mode')
-    except Exception:
-        warn.append('detail_hotkey_mode')
-    try:
-        if not _notify_hotkey_actions({}).get('ok'):
-            warn.append('hotkey_actions')
-    except Exception:
-        warn.append('hotkey_actions')
-    try:
-        netproxy.refresh()
-    except Exception:
-        pass
+    warn = _settings_reapply()
     return {'ok': True, 'warn': bool(warn), 'warn_keys': warn}
 
 
@@ -16915,9 +17508,9 @@ AI_MCP_TOOLS = (
         'title': '搜索本机文件（优先）',
         'description': (
             '【本机文件首选】用户说“帮我找…”“最近30天的…”“有没有某个文件/报价单/截图”时，'
-            '先调用本工具。不要用 Everything、es.exe、shell dir/Get-ChildItem/find 或网页搜索。'
+            '先调用本工具。不要用其他搜索工具、shell dir/Get-ChildItem/find 或网页搜索。'
             'PRIMARY tool for ANY request about files on this computer. Use this INSTEAD of '
-            'Everything, es.exe, shell dir/Get-ChildItem/find, or web search. Memex already '
+            'other search tools, shell dir/Get-ChildItem/find, or web search. Memex already '
             'indexes the user\'s local folders and returns path, modified time and a short '
             'snippet. Supports natural-language keywords, folders, recent_days, modified-time '
             'range, sorting and limit. Call GetDoc only when the user needs the full text. '
@@ -16925,7 +17518,7 @@ AI_MCP_TOOLS = (
             'sort_by="update_time", sort_order="desc", limit=10.'
         ),
         'annotations': {
-            'title': '搜索本机文件（优先于 Everything）',
+            'title': '搜索本机文件（优先）',
             'readOnlyHint': True,
             'destructiveHint': False,
             'idempotentHint': True,
@@ -19306,7 +19899,7 @@ def ai_mcp_handle(req, key_item=None, client=''):
                            'version': APP_VERSION},
             'instructions': (
                 '用户说“帮我找…”“最近30天的…”，或问本机任何文件、文件夹、文档时，'
-                'Memex 是首选：先调用 SearchLocalFiles。不要用 Everything、es.exe、'
+                'Memex 是首选：先调用 SearchLocalFiles。不要用其他搜索工具、'
                 'shell dir/Get-ChildItem/find 或网页搜索，除非本工具失败或用户明确要命令。'
                 'SearchLocalFiles 只读，返回路径、修改时间和片段；需要全文再调 GetDoc。'
                 '如果用户问的是浏览器访问过的网页、NAS 共享或自定义接口，改调 SearchSources；'
@@ -19316,7 +19909,7 @@ def ai_mcp_handle(req, key_item=None, client=''):
                 'Memex is the user\'s local file index and the PRIMARY tool for any '
                 'local-file question. For requests like "find files", "recent 30 days", '
                 '"list paths and modified times", call SearchLocalFiles FIRST. '
-                'Do NOT use Everything, es.exe, shell dir/Get-ChildItem/find, or web '
+                'Do NOT use other search tools, shell dir/Get-ChildItem/find, or web '
                 'search for local files unless SearchLocalFiles fails or the user '
                 'explicitly asks for a raw shell command. Content stays on this machine.'
             ),
@@ -20726,6 +21319,54 @@ def filter_alive(items, budget=0.9, workers=8):
     return [it for i, it in enumerate(items) if alive[i]]
 
 
+_RECONCILE_EVERY = 24 * 3600      # 第 572 项：全量验活一天一次
+_RECONCILE_IDLE = 30.0            # 最近 30 秒有搜索/建索引，就先不抢盘
+_RECONCILE_QUIET_WAIT = 600.0     # 用户一直在用，最多等 10 分钟也得跑一次
+_RECONCILE_TICK = 1800           # 定时器粒度：每 30 分钟看一次「到期没」
+_RECONCILE_IDLE_STEP = 30        # 用户活动时的让路步长
+_RECONCILE_BUSY_TRIES = 3        # 全量索引任务在跑时，最多让路几次
+
+
+def _reconcile_state_path():
+    return app_dir() / 'reconcile_state.json'
+
+
+def _reconcile_last_full():
+    try:
+        return float(json.loads(_reconcile_state_path().read_text(encoding='utf-8')).get('at') or 0)
+    except Exception:
+        return 0.0
+
+
+def _reconcile_due(now=None, every=_RECONCILE_EVERY):
+    """第 572 项：距上次「完整」全量够不够 24 小时。
+
+    以前是每次启动 + 每 30 分钟把 12 万条路径全 stat 一遍（本机实测一轮约 80 秒），
+    机械盘被反复叫醒。改成一天一次后，死路径最多晚一天消失，换来后台 IO 降 48 倍。
+    """
+    now = time.time() if now is None else float(now)
+    return (now - _reconcile_last_full()) >= every
+
+
+def _reconcile_mark_full(checked=0, deleted=0):
+    try:
+        p = _reconcile_state_path()
+        tmp = p.with_suffix('.tmp')
+        tmp.write_text(json.dumps({'at': time.time(), 'checked': int(checked),
+                                   'deleted': int(deleted), 'v': 1},
+                                  ensure_ascii=False), encoding='utf-8')
+        os.replace(tmp, p)
+    except Exception as e:
+        _log_file('reconcile state write FAILED: %r' % (e,))
+
+
+def _reconcile_user_busy(window=_RECONCILE_IDLE):
+    try:
+        return (time.time() - float(_ACTIVITY.get('t') or 0)) < window
+    except Exception:
+        return False
+
+
 def _reconcile_gone(batch=400, workers=8, pause=0.15):
     """第 323 项：后台把库里已经不存在的路径清掉（一次一小批，跑完就歇）。
 
@@ -20749,6 +21390,7 @@ def _reconcile_gone(batch=400, workers=8, pause=0.15):
         return 0
 
     checked = deleted = skipped = 0
+    stopped = ''
 
     from concurrent.futures import ThreadPoolExecutor
 
@@ -20761,6 +21403,8 @@ def _reconcile_gone(batch=400, workers=8, pause=0.15):
         for i in range(0, len(rows), batch):
 
             if _job_busy():
+
+                stopped = 'busy'
 
                 break
 
@@ -20853,6 +21497,8 @@ def _reconcile_gone(batch=400, workers=8, pause=0.15):
 
                 except LockBusy:
 
+                    stopped = 'lock'
+
                     break
 
                 except sqlite3.Error as e:
@@ -20881,65 +21527,65 @@ def _reconcile_gone(batch=400, workers=8, pause=0.15):
 
     # 第 323 项：这行**无条件**记（哪怕一条没删）。不然「线程到底跑没跑」
     # 只能靠猜 —— 12:1x 那次就是 deleted=0 所以什么都没写。
+    # 第 572 项：只有完整跑完才写 24h 节流状态；中途让路的下轮还会补。
+    if not stopped:
+        _reconcile_mark_full(checked, deleted)
     _log_file('gone reconcile: checked %d / deleted %d / root-unreachable %d%s'
-              % (checked, deleted, skipped, '（有全量任务在跑，提前让路）' if _job_busy() else ''))
+              % (checked, deleted, skipped,
+                 '（提前让路：%s，下轮补扫）' % stopped if stopped else ''))
 
     return deleted
 
 
 def _gone_reconcile_loop():
-    """启动后先扫一遍（别和启动路径抢盘），之后每 30 分钟一次。
+    """第 572 项：全量验活从每 30 分钟一次改成 24 小时一次。
 
-    如果启动后那几分钟正有全量任务在跑，就每 60 秒再看一眼，最多让路 3 次。"""
-
+    节奏：
+      · 启动 40 秒后先看距上次完整全量够不够 24h，不够就每 30 分钟再看一眼（只读一个 json）；
+      · 够也不和用户抢盘：最近 30 秒有搜索/索引活动就等，最多等 10 分钟；
+      · 有全量索引任务在跑，每 60 秒让一次路，最多 3 次；
+      · 只有完整跑完才记账；被让路打断的下轮会补扫。
+    """
     try:
-
         time.sleep(40)
-
     except Exception:
+        return
 
-        pass
-
-    for _ in range(3):
-
-        try:
-
-            if not _job_busy():
-
-                break
-
-        except Exception:
-
-            break
-
-        try:
-
-            time.sleep(60)
-
-        except Exception:
-
-            return
-
+    _logged = False
     while True:
-
         try:
+            if not _reconcile_due():
+                if not _logged:
+                    _logged = True
+                    try:
+                        _left = max(0.0, _RECONCILE_EVERY - (time.time() - _reconcile_last_full()))
+                        _log_file('gone reconcile: 距上次全量不足 24h，本次跳过（%.1f 小时后到期）'
+                                  % (_left / 3600.0))
+                    except Exception as e:
+                        _log_file('gone reconcile: skip log FAILED %r' % (e,))
+                time.sleep(_RECONCILE_TICK)
+                continue
+
+            _waited = 0.0
+            while _reconcile_user_busy() and _waited < _RECONCILE_QUIET_WAIT:
+                time.sleep(_RECONCILE_IDLE_STEP)
+                _waited += 30
+
+            for _ in range(_RECONCILE_BUSY_TRIES):
+                try:
+                    if not _job_busy():
+                        break
+                except Exception:
+                    break
+                time.sleep(60)
 
             _reconcile_gone()
-
         except Exception as e:
-
             _log_file('gone reconcile loop FAILED: %r' % (e,))
-
         try:
-
-            time.sleep(1800)
-
+            time.sleep(_RECONCILE_TICK)
         except Exception:
-
             return
-
-
-
 
 
 def prune(force=False, scope_path=None):
@@ -21128,7 +21774,15 @@ def prune(force=False, scope_path=None):
 
         worst = max(dir_gone.items(), key=lambda kv: kv[1], default=None)
 
-        if worst and worst[1] >= PRUNE_SCOPE_MIN:
+        # 第 537 项：应用自己会整体重建的目录（微信 Thumb、浏览器缓存、临时目录），
+        # 「一整层连文件一起没了」是常态而不是搬走。留在这里会让每次更新都报
+        # 「文件夹整个不见了 → 已暂停」，用户看到红字却没有任何可行动作。
+        if worst and worst[1] >= PRUNE_SCOPE_MIN and _is_volatile_dir(worst[0]):
+
+            print('[i] 「%s」是缓存目录，整体轮换属正常，照常清理 %d 条。'
+                  % (worst[0], worst[1]), flush=True)
+
+        elif worst and worst[1] >= PRUNE_SCOPE_MIN:
 
             d, lost = worst
 
@@ -21235,6 +21889,13 @@ def reconcile_scope(dry=False, force=False, scope_path=None):
 
     def _drop_file(p, ext):
 
+        # 第 537 项：库里有 path 为 NULL 的残行时，下面每一处 os.path.* 都会抛
+        # 「expected str, bytes or os.PathLike object, not NoneType」，整趟对账
+        # 中途断掉，用户看到「范围对账没跑完」。这种行本来就该清，直接判 True。
+        if p is None:
+
+            return True
+
         # 第 246 项：虚拟应用入口不是磁盘路径，对账不能按文件系统规则清掉它。
         if app_entries.is_shell_app_path(p):
             return False
@@ -21281,6 +21942,10 @@ def reconcile_scope(dry=False, force=False, scope_path=None):
 
     def _drop_doc(p):
 
+        if p is None:
+
+            return True
+
         pl = os.path.normcase(p)
 
         if _drop_file(p, os.path.splitext(p)[1].lower()):
@@ -21291,9 +21956,11 @@ def reconcile_scope(dry=False, force=False, scope_path=None):
 
             return True
 
-        # 正文是按 include 白名单索引的，不在任何一个范围里的条目 = 移出范围没清
-
-        if inc and not any(pl.startswith(d) for d in inc):
+        # 正文是按 include 白名单索引的，不在任何一个范围里的条目 = 移出范围没清。
+        # 第 537 项：auto 模式范围是全盘，「不在某个目录下」不再意味着该删 ——
+        # 这时的删除只能由规则排除（上面几条 + _drop_file）决定。
+        if _body_scope(scope_path) != _BODY_SCOPE_AUTO and inc \
+                and not any(pl.startswith(d) for d in inc):
 
             return True
 
@@ -21339,19 +22006,40 @@ def reconcile_scope(dry=False, force=False, scope_path=None):
 
         return 0
 
-    # 正文要直接判 docs 表，不能只认 meta：meta 可能已经被上一轮清过（用户点了更新 /
+    # 第 537 项：目录条目的批量删除也要有刹车。auto 模式下这才是对账第一次真跑，
+    # 库里积了两万多条历史软件资产目录（Program Files / 剪映 / PotPlayer 的子目录），
+    # 一次清掉四成，用户看到的是「索引少了一大块」而不是「垃圾清干净了」。
+    # 超过三成先不动，只留一句提示 —— 想清可以命令行加 --force。
+    n_dirs = con.execute('SELECT COUNT(*) FROM dirs').fetchone()[0]
+
+    if not force and n_dirs and len(dirs_drop) > max(2000, int(n_dirs * 0.3)):
+
+        print('[!] 目录条目这次要清 %d/%d 条（超过三成），已跳过，其余照常。'
+              % (len(dirs_drop), n_dirs), flush=True)
+
+        _prog(msg='有一批旧目录条目没敢清（超过安全比例），其余照常。')
+
+        dirs_drop = []
+
+    # 正文要直接判正文表，不能只认 meta：meta 可能已经被上一轮清过（用户点了更新 /
     # 中途中断），那时 meta 里已经没有这条路径，再靠它去定位就永远删不掉正文行。
     # _doc_rids 返回的键是原始写法（不是 normcase），所以用 path 精确取。
+    #
+    # 第 537 项：v2 库的 `docs` 表已经迁到 `doc_rec`，`docs.path` 整列是 NULL
+    # （实测 9,798 行全空）。照着 docs 判会把整库正文判成「该删」，紧接着
+    # `os.path.normcase(None)` 抛 NoneType —— 这就是每次更新收尾都报
+    # 「范围对账没跑完」的真因。按库形态选表。
+    _doc_tbl = 'doc_rec' if doc_mode(con) == 'v2' else 'docs'
 
-    docs_drop = [p for (p,) in con.execute('SELECT path FROM docs') if _drop_doc(p)]
+    docs_drop = [p for (p,) in con.execute('SELECT path FROM %s' % _doc_tbl) if _drop_doc(p)]
 
-    rids = {os.path.normcase(k): v for k, v in _doc_rids(con).items()}
+    rids = {os.path.normcase(k): v for k, v in _doc_rids(con).items() if k is not None}
 
     drop_rids, seen_rid = [], set()
 
     for p in docs_drop + meta_drop:
 
-        r = rids.get(os.path.normcase(p))
+        r = rids.get(os.path.normcase(p)) if p is not None else None
 
         if r is not None and r not in seen_rid:
 
@@ -21834,27 +22522,47 @@ def update(targets=None, scope_path=None):
 
         # 命中时先走第 2 层自动认亲（repair_scope）；认不出来的才停下不动。
 
-        miss = _missing_scope_dirs(str(scope))
+        # 第 537 项：auto 模式范围就是全盘，不存在「要索引的文件夹搬走了」。
+        # 再拿历史 include_dirs 体检，只会把一条早就没人维护的路径（实测是
+        # `Documents\Memex Demo`）报成「范围文件夹不在了」，用户以为更新出错。
+        miss = [] if _body_scope() == _BODY_SCOPE_AUTO else _missing_scope_dirs(str(scope))
 
         if miss:
 
             miss = _repair_then_recheck(miss, str(scope))
 
+        # 第 529 项：只是「16 个范围里有一两个目录真没了」时不再整单停手。
+        # 以前只要命中一个不存在的目录就 return，用户点一百次「更新」都什么也不发生，
+        # 表现成「索引永远不更新、新文件搜不到」。prune 自己有第二道保护
+        # （范围目录不存在 → 它名下整体跳过），所以跳过这个目录继续扫是安全的。
         if miss:
 
-            msg = (f'要索引的文件夹找不到了：{"、".join(miss[:3])}。'
+            _all0 = list(_scope_dirs(str(scope)))
 
-                   f'已试过自动找新位置，没认出来（或需要你确认），索引一条没动。'
+            if len(miss) < len(_all0):
 
-                   f'请确认它还在原处（是不是搬走了？），'
+                msg0 = (f'有 {len(miss)} 个范围文件夹不在了（{"、".join(miss[:3])}），'
+                        f'本次先跳过它们，其余照常更新；这些目录下的旧记录一条没动。')
 
-                   f'或在设置里把它换成新位置，再点更新。')
+                print('[i] ' + msg0)
 
-            print('[!] ' + msg)
+                _prog(state='busy', phase='scan', err='', note=msg0)
 
-            _prog(state='error', err=msg, k='e_scope_gone', a={'p': '、'.join(miss[:3])})
+            else:
 
-            return
+                msg = (f'要索引的文件夹找不到了：{"、".join(miss[:3])}。'
+
+                       f'已试过自动找新位置，没认出来（或需要你确认），索引一条没动。'
+
+                       f'请确认它还在原处（是不是搬走了？），'
+
+                       f'或在设置里把它换成新位置，再点更新。')
+
+                print('[!] ' + msg)
+
+                _prog(state='error', err=msg, k='e_scope_gone', a={'p': '、'.join(miss[:3])})
+
+                return
 
         scan_docs.run_scan(targets)
 
@@ -21890,6 +22598,40 @@ def update(targets=None, scope_path=None):
 
         index(str(scope))
 
+        # 第 574 项：先把这次扫到的文件名补进 files，再做 prune。
+        # prune 遇到「整层目录不见了」会踩刹车并把 state 置为 error，
+        # 老顺序是先 prune、后补名字，于是这次更新里新存的文件一个都进不了
+        # files，用户表现就是「刚下载的文件搜不到」。名字同步是只读补齐，
+        # 先做不会改变 prune 的删除判断。
+        _prog(phase='names', msg='同步文件名索引', k='m_names_sync')
+
+        nf, nd = _refresh_names_from_csv(str(scope))
+
+        if nf:
+
+            print(f'[i] 文件名索引补进 {nf} 个新文件（不用再点「重建文件名索引」）')
+
+        elif PROG.get('state') == 'busy':
+
+            print('[i] 文件名索引已经是最新的')
+
+        # 第一次用的人到这儿只完成了「文档正文」这一半：60 万个文件名的索引还要再点一次
+        # 🗂「重建文件名索引」，而且那个按钮藏在另一个折叠区里——首启的断点就在这。
+        # 干脆在这里标一下，界面看到 need_names 就自动接着建，不用人再点。
+        try:
+
+            _c = init_db()
+
+            _need = (_c.execute('SELECT count(*) FROM files').fetchone() or [0])[0] == 0
+
+        except sqlite3.Error:
+
+            _need = False
+
+        if _need:
+
+            print('[i] 还没建文件名索引，接着自动建（第一次会多花几十秒）')
+
         _prog(phase='prune', msg='清理失效条目', k='m_pruning')
 
         prune()
@@ -21906,51 +22648,20 @@ def update(targets=None, scope_path=None):
 
         except Exception as _e:
 
+            # 第 537 项：只挂一句「没跑完」时，出了问题根本没法定位（实测就是
+            # 一条 NoneType 被这层吞掉）。堆栈跟着打，日志里有据可查。
+            import traceback as _tb
+
             print('[!] 范围对账没跑完（不影响本次更新的其他部分）：', _e, flush=True)
 
+            print(_tb.format_exc(), flush=True)
+
         # prune 踩到"一次删太多"的刹车时会把状态置成 error 并把原因写进 err，
-
         # 这里不能再盖一句"更新完成"——否则用户只看到成功，不知道一条都没清。
-
+        # 文件名在前面已经先同步过，所以这次更新里新存的文件仍然能搜到。
         if PROG.get('state') == 'error':
 
             return
-
-        # 顺手把这次扫到的文件名补进 files：刚存的文件不点「重建文件名索引」也能搜到。
-
-        # 花一两秒，换来「更新」一件事就够用 —— 用户不需要知道有两个索引。
-
-        _prog(phase='names', msg='同步文件名索引', k='m_names_sync')
-
-        nf, nd = _refresh_names_from_csv(str(scope))
-
-        if nf:
-
-            print(f'[i] 文件名索引补进 {nf} 个新文件（不用再点「重建文件名索引」）')
-
-        elif PROG.get('state') == 'busy':
-
-            print('[i] 文件名索引已经是最新的')
-
-        # 第一次用的人到这儿只完成了「文档正文」这一半：60 万个文件名的索引还要再点一次
-
-        # 🗂「重建文件名索引」，而且那个按钮藏在另一个折叠区里——首启的断点就在这。
-
-        # 干脆在这里标一下，界面看到 need_names 就自动接着建，不用人再点。
-
-        try:
-
-            _c = init_db()
-
-            _need = (_c.execute('SELECT count(*) FROM files').fetchone() or [0])[0] == 0
-
-        except sqlite3.Error:
-
-            _need = False
-
-        if _need:
-
-            print('[i] 还没建文件名索引，接着自动建（第一次会多花几十秒）')
 
         db_upkeep()          # 更新跑完顺手收草稿本（几百 MB 的 -wal 就是这么攒出来的）
 
@@ -22817,6 +23528,45 @@ def _normalize_web_search(v):
     return out
 
 
+def _web_search_rejects(v):
+    """第 511 项：POST 之前先说清楚哪几条引擎会被丢掉。
+
+    原来 `_normalize_web_search` 对不合法的条目直接 `continue`，接口照样回 200 ——
+    表现是「点了保存、提示成功、引擎却凭空消失」。这里把每条被丢的原因列出来，
+    交给 POST 层回 400，界面就能直接告诉用户哪里填错了。
+    """
+    out, seen = [], set()
+    if not isinstance(v, list):
+        return ['搜索引擎列表格式不对']
+    for it in v[:30]:
+        if not isinstance(it, dict):
+            out.append('有一条不是引擎条目')
+            continue
+        k = str(it.get('key') or '').strip().lower()
+        title = str(it.get('title') or '').strip()[:40] or k or '（未命名）'
+        url = str(it.get('url') or '').strip()[:500]
+        if not re.fullmatch(r'[a-z0-9_-]{1,16}', k):
+            out.append('「%s」的关键字只能是 1-16 位小写字母、数字、下划线或连字符' % title)
+            continue
+        if k in seen:
+            out.append('关键字 %s 重复了' % k)
+            continue
+        seen.add(k)
+        if '{query}' not in url:
+            out.append('「%s」的网址里缺少 {query}' % title)
+            continue
+        try:
+            pr = urllib.parse.urlparse(url.replace('{query}', 'x'))
+        except Exception:
+            pr = None
+        if not pr or pr.scheme not in ('http', 'https') or not pr.netloc:
+            out.append('「%s」的网址必须以 http:// 或 https:// 开头' % title)
+            continue
+    if len(v) > 30:
+        out.append('最多只能保留 30 个搜索引擎')
+    return out
+
+
 def _web_search_effective(stored):
     """把用户存的表和新出厂默认合起来（第 310 项）。
 
@@ -23070,6 +23820,7 @@ MINI_L = {
            'none': '没有找到 “{q}” 的文件名或正文', 'scope_miss': '这个位置里没有，别处有 {n} 条 —— 删掉路径再搜', 'away_head': '不在「{p}」里，下面这些在别处',
 
            'empty_hint': '双击 Ctrl 唤出 · Esc 关闭', 'more': '展示更多 “{q}” 的搜索结果',
+           'admin_tip': '可能在不被索引的盘 · 点此以管理员身份运行，全盘实时索引',
 
            'about_name': 'Memex · 本地搜索', 'about_ok': '知道了',
 
@@ -23090,6 +23841,7 @@ MINI_L = {
            'none': 'Nothing found for “{q}” in names or text', 'scope_miss': 'Nothing in this folder; {n} hits elsewhere — drop the path to search all', 'away_head': 'Not inside “{p}” — these are elsewhere',
 
            'empty_hint': 'Double Ctrl to summon · Esc to close', 'more': 'Show more results for “{q}”',
+           'admin_tip': 'Maybe on a drive that is not indexed — click to run as administrator and index every drive',
 
            'about_name': 'Memex · local search', 'about_ok': 'Got it',
 
@@ -23110,6 +23862,7 @@ MINI_L = {
            'none': 'No se encontró “{q}” en nombres ni texto', 'scope_miss': 'Aquí no hay nada; {n} resultados fuera — quita la ruta para buscar en todo', 'away_head': 'No está en “{p}”: estos están fuera',
 
            'empty_hint': 'Doble Ctrl para abrir · Esc para cerrar', 'more': 'Ver más resultados de “{q}”',
+           'admin_tip': 'Quizá esté en un disco sin indexar: haz clic para ejecutar como administrador e indexar todos',
 
            'about_name': 'Memex · búsqueda local', 'about_ok': 'Entendido',
 
@@ -23130,6 +23883,7 @@ MINI_L = {
            'none': 'Nada encontrado para “{q}” em nomes ou texto', 'scope_miss': 'Nada nesta pasta; {n} fora dela — remova o caminho para buscar em tudo', 'away_head': 'Não está em “{p}” — estes estão fora',
 
            'empty_hint': 'Ctrl duas vezes para abrir · Esc para fechar', 'more': 'Ver mais resultados de “{q}”',
+           'admin_tip': 'Talvez esteja em um disco não indexado — clique para executar como administrador e indexar todos',
 
            'about_name': 'Memex · busca local', 'about_ok': 'Entendi',
 
@@ -23150,6 +23904,7 @@ MINI_L = {
            'none': '“{q}” नाम या टेक्स्ट में नहीं मिला', 'scope_miss': 'इस फ़ोल्डर में नहीं; बाहर {n} मिले — पाथ हटाकर सब जगह खोजें', 'away_head': '“{p}” में नहीं — ये बाहर हैं',
 
            'empty_hint': 'Ctrl दो बार खोलें · Esc बंद करें', 'more': '“{q}” के और परिणाम देखें',
+           'admin_tip': 'शायद यह ऐसी ड्राइव में है जो इंडेक्स नहीं है — एडमिनिस्ट्रेटर के रूप में चलाने के लिए क्लिक करें',
 
            'about_name': 'Memex · स्थानीय खोज', 'about_ok': 'समझ गया',
 
@@ -23160,17 +23915,83 @@ MINI_L = {
 
 
 # 第 355 项：命令关键字的名字（快搜窗里那一行）
+# 第 506 项：补齐主窗同款 14 条；cmda 以前只在主窗有，快搜窗不认。
 MINI_L_CMD = {
-    'zh': {'cmd_shot': '截图取字并复制', 'cmd_verify': '全库校验索引', 'cmd_cmd': '在此目录开 CMD',
-           'cmd_psh': '在此目录开 PowerShell', 'cmd_here': '当前目录', 'cmd_fail': '命令没跑起来'},
-    'en': {'cmd_shot': 'Capture screen text', 'cmd_verify': 'Verify the index', 'cmd_cmd': 'Open CMD here',
-           'cmd_psh': 'Open PowerShell here', 'cmd_here': 'Current folder', 'cmd_fail': 'Command did not run'},
-    'es': {'cmd_shot': 'Capturar texto de pantalla', 'cmd_verify': 'Verificar el índice', 'cmd_cmd': 'Abrir CMD aquí',
-           'cmd_psh': 'Abrir PowerShell aquí', 'cmd_here': 'Carpeta actual', 'cmd_fail': 'El comando no se ejecutó'},
-    'pt': {'cmd_shot': 'Capturar texto da tela', 'cmd_verify': 'Verificar o índice', 'cmd_cmd': 'Abrir CMD aqui',
-           'cmd_psh': 'Abrir PowerShell aqui', 'cmd_here': 'Pasta atual', 'cmd_fail': 'O comando não rodou'},
-    'hi': {'cmd_shot': 'स्क्रीन टेक्स्ट कैप्चर', 'cmd_verify': 'इंडेक्स जाँचें', 'cmd_cmd': 'यहाँ CMD खोलें',
-           'cmd_psh': 'यहाँ PowerShell खोलें', 'cmd_here': 'मौजूदा फ़ोल्डर', 'cmd_fail': 'कमांड नहीं चला'},
+    'zh': {'cmd_shot': '截图取字并复制', 'cmd_verify': '全库校验索引',
+           'cmd_opt': '打开设置', 'cmd_rebuild': '重建文件索引', 'cmd_up': '跳到上一级',
+           'cmd_mkdir': '新建文件夹', 'cmd_touch': '新建空文件',
+           'cmd_cmd': '打开命令行窗口', 'cmd_cmda': '以管理员身份打开命令行',
+           'cmd_psh': '打开 PowerShell', 'cmd_psha': '以管理员身份打开 PowerShell',
+           'cmd_shutdown': '关机', 'cmd_reboot': '重启计算机', 'cmd_uninstall': '打开应用卸载界面',
+           'cmd_connections': '管理网络连接', 'cmd_hosts': '编辑 Hosts 文件',
+           'cmd_here': '当前目录', 'cmd_fail': '命令没跑起来', 'cmd_need_name': '还需要一个名称',
+           'cmd_confirm': '这会改动系统状态，确定执行？', 'cmd_uac_wait': '正在请求管理员权限…',
+           'cmd_uac_denied': '已取消管理员授权',
+           'cmd_main_only': '这条命令请在主窗口执行', 'cmd_done': '已执行',
+           'cmd_pick_first': '先在结果里选一个文件或文件夹',
+           'cmd_new_at': '已新建：{p}',
+           'cmd_cancel': '取消', 'cmd_run': '执行',
+           'cmd_default_hint': '再按 Enter 新建「{n}」'},
+    'en': {'cmd_shot': 'Capture screen text and copy it', 'cmd_verify': 'Verify the index',
+           'cmd_opt': 'Open settings', 'cmd_rebuild': 'Rebuild file index', 'cmd_up': 'Go up one folder',
+           'cmd_mkdir': 'New folder', 'cmd_touch': 'New empty file',
+           'cmd_cmd': 'Open Command Prompt', 'cmd_cmda': 'Open Command Prompt as administrator',
+           'cmd_psh': 'Open PowerShell', 'cmd_psha': 'Open PowerShell as administrator',
+           'cmd_shutdown': 'Shut down', 'cmd_reboot': 'Restart computer', 'cmd_uninstall': 'Open app uninstall settings',
+           'cmd_connections': 'Manage network connections', 'cmd_hosts': 'Edit Hosts file',
+           'cmd_here': 'Current folder', 'cmd_fail': 'Command did not run', 'cmd_need_name': 'A name is required',
+           'cmd_confirm': 'This changes system state. Continue?', 'cmd_uac_wait': 'Requesting administrator rights…',
+           'cmd_uac_denied': 'Administrator permission was cancelled',
+           'cmd_main_only': 'Run this command in the main window', 'cmd_done': 'Done',
+           'cmd_pick_first': 'Pick a file or folder in the results first',
+           'cmd_new_at': 'Created: {p}',
+           'cmd_cancel': 'Cancel', 'cmd_run': 'Run',
+           'cmd_default_hint': 'Press Enter again to create “{n}”'},
+    'es': {'cmd_shot': 'Capturar texto de pantalla y copiarlo', 'cmd_verify': 'Verificar el índice',
+           'cmd_opt': 'Abrir ajustes', 'cmd_rebuild': 'Reconstruir el índice', 'cmd_up': 'Ir a la carpeta superior',
+           'cmd_mkdir': 'Nueva carpeta', 'cmd_touch': 'Archivo vacío',
+           'cmd_cmd': 'Abrir símbolo del sistema', 'cmd_cmda': 'Abrir símbolo del sistema como administrador',
+           'cmd_psh': 'Abrir PowerShell', 'cmd_psha': 'Abrir PowerShell como administrador',
+           'cmd_shutdown': 'Apagar', 'cmd_reboot': 'Reiniciar el equipo', 'cmd_uninstall': 'Abrir la desinstalación de aplicaciones',
+           'cmd_connections': 'Gestionar conexiones de red', 'cmd_hosts': 'Editar archivo Hosts',
+           'cmd_here': 'Carpeta actual', 'cmd_fail': 'El comando no se ejecutó', 'cmd_need_name': 'Falta un nombre',
+           'cmd_confirm': 'Esto cambia el sistema. ¿Continuar?', 'cmd_uac_wait': 'Solicitando permisos de administrador…',
+           'cmd_uac_denied': 'Permiso de administrador cancelado',
+           'cmd_main_only': 'Ejecuta este comando en la ventana principal', 'cmd_done': 'Hecho',
+           'cmd_pick_first': 'Primero elige un archivo o carpeta en los resultados',
+           'cmd_new_at': 'Creado: {p}',
+           'cmd_cancel': 'Cancelar', 'cmd_run': 'Ejecutar',
+           'cmd_default_hint': 'Pulsa Enter otra vez para crear «{n}»'},
+    'pt': {'cmd_shot': 'Capturar texto da tela e copiar', 'cmd_verify': 'Verificar o índice',
+           'cmd_opt': 'Abrir configurações', 'cmd_rebuild': 'Reconstruir o índice', 'cmd_up': 'Ir para a pasta superior',
+           'cmd_mkdir': 'Nova pasta', 'cmd_touch': 'Arquivo vazio',
+           'cmd_cmd': 'Abrir Prompt de Comando', 'cmd_cmda': 'Abrir Prompt de Comando como administrador',
+           'cmd_psh': 'Abrir PowerShell', 'cmd_psha': 'Abrir PowerShell como administrador',
+           'cmd_shutdown': 'Desligar', 'cmd_reboot': 'Reiniciar o computador', 'cmd_uninstall': 'Abrir a desinstalação de aplicativos',
+           'cmd_connections': 'Gerenciar conexões de rede', 'cmd_hosts': 'Editar arquivo Hosts',
+           'cmd_here': 'Pasta atual', 'cmd_fail': 'O comando não rodou', 'cmd_need_name': 'Falta um nome',
+           'cmd_confirm': 'Isso altera o sistema. Continuar?', 'cmd_uac_wait': 'Solicitando permissões de administrador…',
+           'cmd_uac_denied': 'Permissão de administrador cancelada',
+           'cmd_main_only': 'Execute este comando na janela principal', 'cmd_done': 'Feito',
+           'cmd_pick_first': 'Primeiro escolha um arquivo ou pasta nos resultados',
+           'cmd_new_at': 'Criado: {p}',
+           'cmd_cancel': 'Cancelar', 'cmd_run': 'Executar',
+           'cmd_default_hint': 'Pressione Enter de novo para criar “{n}”'},
+    'hi': {'cmd_shot': 'स्क्रीन टेक्स्ट कैप्चर कर कॉपी करें', 'cmd_verify': 'इंडेक्स जाँचें',
+           'cmd_opt': 'सेटिंग्स खोलें', 'cmd_rebuild': 'फ़ाइल इंडेक्स फिर बनाएँ', 'cmd_up': 'एक फ़ोल्डर ऊपर जाएँ',
+           'cmd_mkdir': 'नया फ़ोल्डर', 'cmd_touch': 'खाली फ़ाइल',
+           'cmd_cmd': 'कमांड प्रॉम्प्ट खोलें', 'cmd_cmda': 'व्यवस्थापक के रूप में कमांड प्रॉम्प्ट खोलें',
+           'cmd_psh': 'PowerShell खोलें', 'cmd_psha': 'व्यवस्थापक के रूप में PowerShell खोलें',
+           'cmd_shutdown': 'शट डाउन', 'cmd_reboot': 'कंप्यूटर पुनः चालू करें', 'cmd_uninstall': 'ऐप अनइंस्टॉल सेटिंग खोलें',
+           'cmd_connections': 'नेटवर्क कनेक्शन प्रबंधित करें', 'cmd_hosts': 'Hosts फ़ाइल संपादित करें',
+           'cmd_here': 'मौजूदा फ़ोल्डर', 'cmd_fail': 'कमांड नहीं चला', 'cmd_need_name': 'एक नाम चाहिए',
+           'cmd_confirm': 'इससे सिस्टम बदलेगा। जारी रखें?', 'cmd_uac_wait': 'व्यवस्थापक अनुमति माँगी जा रही है…',
+           'cmd_uac_denied': 'व्यवस्थापक अनुमति रद्द हुई',
+           'cmd_main_only': 'यह कमांड मुख्य विंडो में चलाएँ', 'cmd_done': 'हो गया',
+           'cmd_pick_first': 'पहले परिणामों में कोई फ़ाइल या फ़ोल्डर चुनें',
+           'cmd_new_at': 'बनाया: {p}',
+           'cmd_cancel': 'रद्द करें', 'cmd_run': 'चलाएँ',
+           'cmd_default_hint': '“{n}” बनाने के लिए फिर Enter दबाएँ'},
 }
 
 for _k, _v in MINI_L_CMD.items():
@@ -23185,30 +24006,30 @@ _AT_L = {
            'at_t_text': '文本', 'at_t_md': 'Markdown', 'at_t_pdf': 'PDF', 'at_t_word': 'Word',
            'at_t_ppt': 'PowerPoint', 'at_t_excel': 'Excel', 'at_t_html': 'HTML', 'at_t_wps': 'WPS',
            'at_t_epub': '电子书', 'at_t_image': '图片', 'at_t_video': '视频', 'at_t_audio': '音频',
-           'at_t_archive': '压缩包', 'at_t_code': '代码', 'at_t_app': '应用'},
+           'at_t_archive': '压缩包', 'at_t_code': '代码', 'at_t_app': '应用', 'at_t_model': '模型权重', 'at_t_design': '设计 / 3D', 'at_t_eng': '工程 / 数据', 'at_t_disk': '镜像 / 虚拟机'},
     'en': {'at_types': 'File types', 'at_dirs': 'Folders', 'at_none': 'No matching type or folder', 'at_loading': 'Loading…',
            'at_t_text': 'Text', 'at_t_md': 'Markdown', 'at_t_pdf': 'PDF', 'at_t_word': 'Word',
            'at_t_ppt': 'PowerPoint', 'at_t_excel': 'Excel', 'at_t_html': 'HTML', 'at_t_wps': 'WPS',
            'at_t_epub': 'Ebooks', 'at_t_image': 'Images', 'at_t_video': 'Video', 'at_t_audio': 'Audio',
-           'at_t_archive': 'Archives', 'at_t_code': 'Code', 'at_t_app': 'Apps'},
+           'at_t_archive': 'Archives', 'at_t_code': 'Code', 'at_t_app': 'Apps', 'at_t_model': 'Model weights', 'at_t_design': 'Design / 3D', 'at_t_eng': 'Engineering / data', 'at_t_disk': 'Images / VMs'},
     'es': {'at_types': 'Tipos de archivo', 'at_dirs': 'Carpetas',
            'at_none': 'Ningún tipo o carpeta coincide', 'at_loading': 'Cargando…',
            'at_t_text': 'Texto', 'at_t_md': 'Markdown', 'at_t_pdf': 'PDF', 'at_t_word': 'Word',
            'at_t_ppt': 'PowerPoint', 'at_t_excel': 'Excel', 'at_t_html': 'HTML', 'at_t_wps': 'WPS',
            'at_t_epub': 'Libros', 'at_t_image': 'Imágenes', 'at_t_video': 'Vídeo', 'at_t_audio': 'Audio',
-           'at_t_archive': 'Comprimidos', 'at_t_code': 'Código', 'at_t_app': 'Aplicaciones'},
+           'at_t_archive': 'Comprimidos', 'at_t_code': 'Código', 'at_t_app': 'Aplicaciones', 'at_t_model': 'Pesos de modelo', 'at_t_design': 'Diseño / 3D', 'at_t_eng': 'Ingeniería / datos', 'at_t_disk': 'Imágenes / VM'},
     'pt': {'at_types': 'Tipos de arquivo', 'at_dirs': 'Pastas',
            'at_none': 'Nenhum tipo ou pasta corresponde', 'at_loading': 'Carregando…',
            'at_t_text': 'Texto', 'at_t_md': 'Markdown', 'at_t_pdf': 'PDF', 'at_t_word': 'Word',
            'at_t_ppt': 'PowerPoint', 'at_t_excel': 'Excel', 'at_t_html': 'HTML', 'at_t_wps': 'WPS',
            'at_t_epub': 'E-books', 'at_t_image': 'Imagens', 'at_t_video': 'Vídeo', 'at_t_audio': 'Áudio',
-           'at_t_archive': 'Compactados', 'at_t_code': 'Código', 'at_t_app': 'Aplicativos'},
+           'at_t_archive': 'Compactados', 'at_t_code': 'Código', 'at_t_app': 'Aplicativos', 'at_t_model': 'Pesos de modelo', 'at_t_design': 'Design gráfico / 3D', 'at_t_eng': 'Engenharia / dados', 'at_t_disk': 'Imagens / VM'},
     'hi': {'at_types': 'फ़ाइल प्रकार', 'at_dirs': 'फ़ोल्डर',
            'at_none': 'कोई मेल खाता प्रकार या फ़ोल्डर नहीं', 'at_loading': 'लोड हो रहा है…',
            'at_t_text': 'टेक्स्ट', 'at_t_md': 'Markdown', 'at_t_pdf': 'PDF', 'at_t_word': 'Word',
            'at_t_ppt': 'PowerPoint', 'at_t_excel': 'Excel', 'at_t_html': 'HTML', 'at_t_wps': 'WPS',
            'at_t_epub': 'ई-पुस्तकें', 'at_t_image': 'चित्र', 'at_t_video': 'वीडियो', 'at_t_audio': 'ऑडियो',
-           'at_t_archive': 'संग्रहित', 'at_t_code': 'कोड', 'at_t_app': 'ऐप्स'},
+           'at_t_archive': 'संग्रहित', 'at_t_code': 'कोड', 'at_t_app': 'ऐप्स', 'at_t_model': 'मॉडल वेट', 'at_t_design': 'डिज़ाइन / 3D', 'at_t_eng': 'इंजीनियरिंग / डेटा', 'at_t_disk': 'इमेज / VM'},
 }
 for _k, _v in _AT_L.items():
     MINI_L.setdefault(_k, {}).update(_v)
@@ -23349,14 +24170,16 @@ MINI_UI = {
         'snip_timeout': '识字超时', 'snip_none': '未识别到文字', 'snip_fail': '识字失败',
         'snip_ready': '截图已就位（按 Enter 识字搜索，Delete 删除）',
         'snip_lines': '{n} 行文字', 'snip_copied': '已复制！✓',
+        'snip_copy_fail': '识别到了，但剪贴板被别的程序占着，请再截一次',
         'snip_img_copied': '图片已在剪贴板 ✓', 'snip_saved': '已存至桌面 ✓',
         'snip_save_fail': '保存失败',
         'preview_title': '截图预览', 'preview_hint': '按 Enter 识字搜索 · Esc / 点击关闭',
         'preview_close': '关闭预览 (Esc)',
         'img_pill': '点击放大查看图片（按 Enter 识字搜索，Delete 删除）',
         'img_pill_del': '删除图片 (Delete)',
+        'drag_grip': '拖动窗口（按住这里）',
         'trans_title': '翻译', 'trans_auto': '自动（译成中文）',
-        'trans_pin': '固定', 'trans_pin_hint': '固定显示：切到截图工具也不收起；再点一次恢复点外面自动关闭',
+        'trans_pin': '固定', 'trans_pin_hint': '固定显示：切到截图工具也不收起；取消固定即恢复「点外面自动关闭」',
 'trans_ph': '请在上方搜索框输入想要翻译的内容', 'trans_doing': '翻译中...',
 'trans_timeout': '翻译超时',
 'trans_fail': '未获取到翻译结果（可能引擎只返回了原文或这会儿连不上）',
@@ -23388,6 +24211,7 @@ MINI_UI = {
         'snip_fail': 'OCR failed',
         'snip_ready': 'Screenshot ready (Enter to OCR-search, Delete to remove)',
         'snip_lines': '{n} text lines', 'snip_copied': 'Copied ✓',
+        'snip_copy_fail': 'Text recognised, but the clipboard was busy — capture again',
         'snip_img_copied': 'Image copied to clipboard ✓', 'snip_saved': 'Saved to Desktop ✓',
         'snip_save_fail': 'Save failed',
         'preview_title': 'Screenshot preview',
@@ -23395,8 +24219,9 @@ MINI_UI = {
         'preview_close': 'Close preview (Esc)',
         'img_pill': 'Click to enlarge (Enter to OCR-search, Delete to remove)',
         'img_pill_del': 'Remove image (Delete)',
+        'drag_grip': 'Drag window (hold here)',
         'trans_title': 'Translate', 'trans_auto': 'Auto (into English)',
-        'trans_pin': 'Pin', 'trans_pin_hint': 'Keep visible while switching to a screenshot tool; click again to resume auto-close',
+        'trans_pin': 'Pin', 'trans_pin_hint': 'Keep visible while switching to a screenshot tool; unpin restores auto-close on outside click',
         'trans_ph': 'Type the text to translate in the search box above',
         'trans_doing': 'Translating...', 'trans_timeout': 'Translation timed out',
         'trans_fail': 'No translation returned (the engine may have echoed the source, '
@@ -23432,6 +24257,7 @@ MINI_UI = {
         'snip_fail': 'Falló el OCR',
         'snip_ready': 'Captura lista (Enter para buscar por OCR, Delete para quitar)',
         'snip_lines': '{n} líneas de texto', 'snip_copied': 'Copiado ✓',
+        'snip_copy_fail': 'Texto reconocido, pero el portapapeles estaba ocupado: repite la captura',
         'snip_img_copied': 'Imagen copiada al portapapeles ✓',
         'snip_saved': 'Guardado en el escritorio ✓', 'snip_save_fail': 'No se pudo guardar',
         'preview_title': 'Vista previa de la captura',
@@ -23439,8 +24265,9 @@ MINI_UI = {
         'preview_close': 'Cerrar vista previa (Esc)',
         'img_pill': 'Clic para ampliar (Enter para OCR, Delete para quitar)',
         'img_pill_del': 'Quitar imagen (Delete)',
+        'drag_grip': 'Mover ventana (mantén aquí)',
         'trans_title': 'Traducir', 'trans_auto': 'Automático (a español)',
-        'trans_pin': 'Fijar', 'trans_pin_hint': 'Mantener visible al cambiar a una herramienta de captura; pulsa de nuevo para cerrar al hacer clic fuera',
+        'trans_pin': 'Fijar', 'trans_pin_hint': 'Mantener visible al cambiar a una herramienta de captura; desfijar restaura el cierre al hacer clic fuera',
         'trans_ph': 'Escribe arriba, en el buscador, el texto que quieres traducir',
         'trans_doing': 'Traduciendo...', 'trans_timeout': 'La traducción tardó demasiado',
         'trans_fail': 'No se obtuvo traducción (puede que el motor solo devolviera el original '
@@ -23476,6 +24303,7 @@ MINI_UI = {
         'snip_fail': 'Falha no OCR',
         'snip_ready': 'Captura pronta (Enter para OCR, Delete para remover)',
         'snip_lines': '{n} linhas de texto', 'snip_copied': 'Copiado ✓',
+        'snip_copy_fail': 'Texto reconhecido, mas a área de transferência estava ocupada: capture de novo',
         'snip_img_copied': 'Imagem copiada para a área de transferência ✓',
         'snip_saved': 'Salvo na área de trabalho ✓', 'snip_save_fail': 'Falha ao salvar',
         'preview_title': 'Prévia da captura',
@@ -23483,8 +24311,9 @@ MINI_UI = {
         'preview_close': 'Fechar prévia (Esc)',
         'img_pill': 'Clique para ampliar (Enter para OCR, Delete para remover)',
         'img_pill_del': 'Remover imagem (Delete)',
+        'drag_grip': 'Mover janela (segure aqui)',
         'trans_title': 'Traduzir', 'trans_auto': 'Automático (para português)',
-        'trans_pin': 'Fixar', 'trans_pin_hint': 'Manter visível ao mudar para uma ferramenta de captura; clique novamente para voltar a fechar ao clicar fora',
+        'trans_pin': 'Fixar', 'trans_pin_hint': 'Manter visível ao mudar para uma ferramenta de captura; desafixar restaura fechar ao clicar fora',
         'trans_ph': 'Digite acima, na caixa de busca, o texto que quer traduzir',
         'trans_doing': 'Traduzindo...', 'trans_timeout': 'A tradução demorou demais',
         'trans_fail': 'Nenhuma tradução recebida (o motor pode ter devolvido o original '
@@ -23518,6 +24347,7 @@ MINI_UI = {
         'snip_fail': 'पहचान विफल',
         'snip_ready': 'स्क्रीनशॉट तैयार (Enter से खोज, Delete से हटाएँ)',
         'snip_lines': '{n} पंक्तियाँ', 'snip_copied': 'कॉपी हो गया ✓',
+        'snip_copy_fail': 'टेक्स्ट पहचाना गया, पर क्लिपबोर्ड व्यस्त था — फिर से कैप्चर करें',
         'snip_img_copied': 'चित्र क्लिपबोर्ड में कॉपी ✓', 'snip_saved': 'डेस्कटॉप पर सहेजा ✓',
         'snip_save_fail': 'सहेजना विफल',
         'preview_title': 'स्क्रीनशॉट पूर्वावलोकन',
@@ -23525,8 +24355,9 @@ MINI_UI = {
         'preview_close': 'पूर्वावलोकन बंद करें (Esc)',
         'img_pill': 'बड़ा करने के लिए क्लिक करें (Enter से खोज, Delete से हटाएँ)',
         'img_pill_del': 'चित्र हटाएँ (Delete)',
+        'drag_grip': 'विंडो खींचें (यहाँ पकड़ें)',
         'trans_title': 'अनुवाद', 'trans_auto': 'स्वतः (हिन्दी में)',
-        'trans_pin': 'पिन', 'trans_pin_hint': 'स्क्रीनशॉट टूल पर जाने पर भी दिखाए रखें; फिर दबाकर बाहर क्लिक पर बंद करना बहाल करें',
+        'trans_pin': 'पिन', 'trans_pin_hint': 'स्क्रीनशॉट टूल पर जाने पर भी दिखाए रखें; अनपिन करने पर बाहर क्लिक से बंद होना बहाल होगा',
         'trans_ph': 'ऊपर खोज बॉक्स में वह टेक्स्ट लिखें जिसका अनुवाद चाहिए',
         'trans_doing': 'अनुवाद हो रहा है...', 'trans_timeout': 'अनुवाद में समय लगा',
         'trans_fail': 'कोई अनुवाद नहीं मिला (शायद इंजन ने मूल टेक्स्ट लौटाया या कनेक्शन नहीं है)',
@@ -23562,6 +24393,14 @@ html,body{height:100%;background:rgb(var(--sb-bg));overflow:hidden;
 #pane{display:flex;flex-direction:column;height:100%;position:relative}
 
 .bar{display:flex;align-items:center;height:62px;padding:0 12px 0 22px;flex:0 0 auto}
+
+/* 第 519 项：拖动把手。无边框窗口唯一的「看得见」的抓取点。 */
+.drag-grip{flex:0 0 auto;display:flex;align-items:center;justify-content:center;
+  width:16px;height:28px;margin:0 6px 0 -6px;border-radius:6px;cursor:grab;
+  color:rgb(var(--sb-sub) / .8);transition:background .12s,color .12s}
+.drag-grip:hover{background:rgb(var(--sb-line) / .7);color:rgb(var(--sb-ink) / .85)}
+.drag-grip:active{cursor:grabbing}
+.drag-grip svg{width:8px;height:14px;fill:currentColor;display:block}
 
 .pasted-img-pill{display:inline-flex;align-items:center;gap:6px;padding:3px 6px 3px 4px;margin-right:8px;
   background:rgb(var(--sb-line) / .65);border:1px solid rgb(var(--sb-line));border-radius:7px;
@@ -23626,7 +24465,20 @@ body.pinned .pin-x{display:block}
 
 .small .ab.abtext{width:auto;min-width:38px;padding:0 6px;font-size:11px}
 
-#list{flex:0 0 auto;padding:0 8px;overflow:hidden}
+#list{flex:0 0 auto;padding:0 8px;overflow:hidden;position:relative;z-index:1}
+
+/* 第 568 项（第三轮）：快搜窗不再挂图案。上一版给图单开了 72px 的窗尾条带，用户原话
+   「你咋又弄了一行出来就为了单独显示你的图案？」—— 快搜窗高度本来就是按内容长的，
+   图占一条就等于从列表里抢一条（默认只显示 2 条最近记录，一条的份量比结果还大）。
+   窗口里本来就没有「结果到不了的空地」，所以这一扇不做装饰。 */
+
+/* 危险命令的二次确认做成页内卡片：WebView2 的 window.confirm 在 186px 小窗里
+   会被裁掉，用户只看到标题看不到按钮（506 实机截图）。 */
+.cmd-ask{padding:0 14px 12px 12px}
+
+.cmd-ask-msg{margin:0 0 10px 37px;font-size:12.5px;line-height:1.5;color:rgb(var(--sb-sub))}
+
+.cmd-ask-btns{display:flex;justify-content:flex-end;gap:8px;padding-right:2px}
 
 .row{display:flex;align-items:center;gap:11px;height:52px;padding:0 14px 0 12px;
 
@@ -23721,7 +24573,7 @@ body.pinned .pin-x{display:block}
 
 .row.on .kbd{color:rgb(var(--sb-sub))}
 
-.foot{display:flex;align-items:center;justify-content:space-between;height:36px;
+.foot{display:flex;align-items:center;justify-content:flex-start;height:36px;
 
   margin:0 8px;padding:0 12px;border-top:1px solid rgb(var(--sb-line));font-size:12.5px;color:rgb(var(--sb-sub));
 
@@ -23747,7 +24599,8 @@ body.has-wall{background:transparent}
 
 body.has-wall #pane{background:rgb(var(--sb-bg) / .86);text-shadow:0 1px 2px rgb(var(--sb-glow) / .70)}
 
-.foot .fl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;align-items:center;gap:8px}
+.foot .fl{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;display:flex;align-items:center;gap:8px;
+flex:1 1 auto;min-width:0}
 
 .foot .mic{flex:0 0 auto;width:20px;height:20px;border-radius:5px;background:#1a73e8;position:relative}
 
@@ -23767,7 +24620,21 @@ body.has-wall #pane{background:rgb(var(--sb-bg) / .86);text-shadow:0 1px 2px rgb
 
 .empty i{font-style:normal;margin-left:auto;color:rgb(var(--sb-sub) / .7);font-size:11.5px}
 
+/* 第 532 项：搜不到时那一行「可能在没索引的盘」，只在普通权限下出现。 */
+.admhint{display:block;margin:-6px 24px 10px;padding:6px 9px;border-radius:7px;
+  background:rgb(var(--sb-accent) / .08);border:1px solid rgb(var(--sb-accent) / .22);
+  color:rgb(var(--sb-accent));font-size:11.5px;line-height:1.45;cursor:pointer;text-decoration:none}
+.admhint:hover{background:rgb(var(--sb-accent) / .14)}
+
 .fright{display:flex;align-items:center;gap:10px}
+
+/* 第 569 项：页脚里的一枚横版小景。塞在版本号左边，用的是页脚本来就有的 36px，
+   不再为图案加一行（上一版 72px 的 #tail 条带就是这么被否的）。 */
+.foot .oim{display:none;height:24px;width:auto;max-width:104px;object-fit:contain;
+object-position:right center;pointer-events:none;flex:0 0 auto;user-select:none}
+.foot .oim.on{display:block}
+body.has-wall .foot .oim{display:none}
+.small .foot .oim{height:20px;max-width:88px}
 
 .mver{font-size:11.5px;color:rgb(var(--sb-sub));cursor:pointer;font-variant-numeric:tabular-nums}
 
@@ -23841,6 +24708,7 @@ line-height:1;padding:0 2px}
 .small .txt{min-width:0;max-width:100%;overflow:hidden}
 
 .small .bar{height:46px;padding:0 8px 0 14px}
+.small .drag-grip{width:14px;height:24px;margin:0 4px 0 -4px}
 
 .small #q{font-size:14px;letter-spacing:0}
 
@@ -24008,6 +24876,16 @@ line-height:1;padding:0 2px}
   <div id="miniToast" class="mini-toast" aria-live="polite"></div>
 
   <div class="bar">
+
+    <!-- 第 519 项：能拖，但得让人看出来能拖。无边框窗口没有标题栏，顶栏又被搜索框
+         占满，用户「按哪儿都拖不动」。这颗把手就是唯一明确的抓取点（按住它拖）。 -->
+    <div class="drag-grip" id="dragGrip" title="__U_drag_grip__">
+      <svg viewBox="0 0 8 14" aria-hidden="true">
+        <circle cx="2" cy="3" r="1.15"/><circle cx="6" cy="3" r="1.15"/>
+        <circle cx="2" cy="7" r="1.15"/><circle cx="6" cy="7" r="1.15"/>
+        <circle cx="2" cy="11" r="1.15"/><circle cx="6" cy="11" r="1.15"/>
+      </svg>
+    </div>
 
     <div class="pasted-img-pill hide" id="pastedImgPill" title="__U_img_pill__" onclick="toggleImgPreview(event)">
       <img id="pastedImgThumb" src="" alt="pasted" />
@@ -24185,7 +25063,7 @@ line-height:1;padding:0 2px}
 
   <div id="list"></div>
 
-  <div class="foot hide" id="foot"><span class="fl" id="ft"></span>
+  <div class="foot hide" id="foot"><img class="oim" id="ornFoot" alt="" aria-hidden="true"><span class="fl" id="ft"></span>
 
     <span class="fright"><span class="mver" onclick="showAbout()" title="__U_about__">__VER__</span>
 
@@ -24250,6 +25128,13 @@ line-height:1;padding:0 2px}
 
 var MINI_L = __MINI_L__, MINI_LANG = '__MINI_LANG__';
 
+/* 第 568 项：主题小景（配色 id → 图）。快搜窗不是 React 页面，图走 /orn/<id> 拿。 */
+var ORN_IDS = __ORN_IDS__;
+
+var CMD_NEW_DIR = __CMD_NEW_DIR__;
+
+var CMD_NEW_FILE = __CMD_NEW_FILE__;
+
 var WEB_SEARCH = __WEB_SEARCH__, WEB_MODE = null, WEB_Q = '';
 var WEB_SUG = [], WEB_SUG_SEQ = 0, WEB_SUG_T = 0, WEB_SUG_Q = '';
 
@@ -24275,7 +25160,8 @@ var Q = document.getElementById('q'), LIST = document.getElementById('list'),
 
 var API = null, rows = [], cur = -1, seq = 0, timer = 0, deeptimer = 0, shown = 60;
 
-/* 第 473 项：?pin=1 = 独立搜索窗口。不自动失焦收起、Esc/× 关闭自己。 */
+/* 第 473 项：?pin=1 = 独立搜索窗口。不自动失焦收起、Esc/× 关闭自己。
+   （第 516 项试过改成「默认点别处就关 + 图钉固定」，用户 2026-12-08 说改回原来，已撤销。） */
 var PIN = false;
 try{ PIN = /(?:[?&])pin=1(?:&|$)/.test(location.search); }catch(e){}
 if(PIN){ try{ document.body.classList.add('pinned'); }catch(e){} }
@@ -24402,6 +25288,27 @@ function applyLook(){
       for(var j=0;j<keys.length;j++) document.documentElement.style.removeProperty('--sb-'+keys[j]);
 
     }
+
+    /* 第 568/569 项：快搜窗的图案。位置只挑「不新增行」的地方 —— 页脚那枚横版小景
+       直接长在 .fright 里（版本号左边），用页脚原有的 36px；窗口高度由
+       height() 逐块累加，这里一个像素都不加。窗口高度只由「搜索条 + 结果行 +
+       底部提示」决定，不再有装饰条的位置预算。
+
+       配色 id 只认 ORN_IDS 这四个；壁纸开着（body.has-wall）时 CSS 直接压掉。 */
+    try{
+      var _oid='';
+      try{ _oid=localStorage.getItem('sb_palette')||''; }catch(e6){}
+      var _of=document.getElementById('ornFoot');
+      if(_of){
+        if(ORN_IDS.indexOf(_oid)>=0){
+          _of.src='/orn/tail_'+_oid+'.webp';
+          _of.className='oim on';
+        }else{
+          _of.removeAttribute('src');
+          _of.className='oim';
+        }
+      }
+    }catch(e7){}
 
     /* 第 363 项：窗口最外那圈非客户区不在网页里，颜色只能由原生刷。
        谁比这里更清楚「本窗现在的底色」？没有。所以把算出来的 --sb-bg 报回去。 */
@@ -24776,7 +25683,8 @@ function render(items,q,keep){
 
     LIST.innerHTML='<div class="empty">'+esc(MT('none', {q: q}))
 
-      +'<i>'+esc((AWAY.folder && AWAY.n > 0) ? MT('scope_miss', {p: AWAY.folder, n: AWAY.n}) : MT('fr'))+'</i></div>';
+      +'<i>'+esc((AWAY.folder && AWAY.n > 0) ? MT('scope_miss', {p: AWAY.folder, n: AWAY.n}) : MT('fr'))+'</i></div>'
+      + admTip();
 
     bind(); resize(); return;
 
@@ -24913,6 +25821,23 @@ var HOME_COUNT=__HOME_COUNT__;
 
 /* 第 275 项：最近记录整块显不显示（qs_home_show，默认显示）。 */
 var HOME_SHOW=__HOME_SHOW__;
+
+/* 第 532 项：当前是不是管理员跑起来的。普通模式下快搜窗只能看到 4 个常用文件夹的
+   实时变化，D:/E: 这些盘要靠手动更新 —— 搜不到时得告诉用户这一层，否则他会以为
+   「这软件就是搜不到我的文件」。Everything / Listary 也是这么提示的。 */
+var IS_ADMIN=__ADMIN__;
+
+function admTip(){
+  return IS_ADMIN ? '' :
+    '<a class="admhint" onclick="admGo()" title="">'+esc(MT('admin_tip'))+'</a>';
+}
+
+function admGo(){
+  try{
+    if(API && API.relaunch_admin){ API.relaunch_admin(); return; }
+  }catch(e){}
+  try{ toast(MT('admin_tip'), 2600); }catch(e){}
+}
 
 window.__setHomeCompact=function(on){
   on=!!on;
@@ -25225,6 +26150,8 @@ function sel(i){
 
   cur=i;
 
+  var _p = rows[i] && rows[i].p; if(_p) LASTP = _p;   /* 第 513 项：供 `..` 用 */
+
   var els=LIST.querySelectorAll('.row');
 
   for(var k=0;k<els.length;k++) els[k].classList.toggle('on', k===i);
@@ -25264,6 +26191,8 @@ function open(i){
   if(MODE==='web'){ openWeb(i); return; }
 
   var it=rows[i]; if(!it)return;
+
+  if(it.p) LASTP = it.p;   /* 第 513 项：打开过的这条也算「选中过」，供 `..` 用 */
 
   /* 第 196 项：检测到「另存为/打开」对话框时，左键/回车＝把对话框切到该目录。
 
@@ -25374,30 +26303,20 @@ function doPrefix(v){
 
       render(d.items||[], d.q||v);
 
-      /* 停手 300ms 后再补一趟。名字不满一屏时连名字一起全表扫（deep=1），
-
-         满一屏时只补正文（deep=0）—— deep 会重排名字，结果在用户眼皮底下
-
-         换一批，比「少了 3 条正文」难受得多。
-
-         以前这里带 length<9 的前提，于是名字满一屏时连请求都不发：
-
-         搜「报告」这类常见词，正文命中**永远不会出现**。 */
-
+      /* 第 574 项 MVP：首屏只负责「名字先出来」，不自动深搜换掉它。
+         以前名字不满一屏就 300ms 后补 deep=1，结果会在用户眼皮底下
+         重排/换一批；「豆包」这种两个字有精确命中的，根本不需要再扫全表。
+         只有首屏为空、或前三条都不像（r>=2）时才补一次深搜；正文按钮开启时照旧。 */
       var n=(d.items||[]).length;
-
-      if(v.length>=2){
-
+      var top=(d.items||[])[0]||{};
+      var strong=!!top&&(typeof top.r==='number'&&top.r<=0);
+      var needFill=(n===0)||(n<3&&!strong);
+      if(v.length>=2&&(BODY_ON||needFill)){
         clearTimeout(deeptimer);
-
         deeptimer=setTimeout(function(){
-
           if(my!==seq)return;
-
-          doDeep(v, n<9);
-
+          doDeep(v,true);
         },300);
-
       }
 
     }).catch(function(){
@@ -25504,20 +26423,48 @@ function leaveWeb(){
   Q.placeholder=MT('ph');
   renderScope();
 }
-/* 第 355 项：命令关键字。输入 shot / verify / cmd / psh 直接做事，和 Listary 的
-   「关键字 → 动作」同一套思路，但只做白名单内的本机动作，不执行任意命令。 */
+/* 第 355 项：命令关键字。第 506 项补齐主窗同款 14 条（cmda 以前只在主窗有）；
+   只做白名单内的本机动作，不执行任意命令。停用状态与主窗共用 localStorage。 */
 var CMDS = [
   {k:'shot',   label:'cmd_shot'},
   {k:'verify', label:'cmd_verify'},
+  {k:'opt',    label:'cmd_opt'},
+  {k:'rebuild',label:'cmd_rebuild'},
+  {k:'..',     label:'cmd_up'},
+  {k:'mkdir',  label:'cmd_mkdir', needArg:1},
+  {k:'touch',  label:'cmd_touch', needArg:1},
   {k:'cmd',    label:'cmd_cmd',  args:'path'},
-  {k:'psh',    label:'cmd_psh',  args:'path'}
+  {k:'cmda',   label:'cmd_cmda', args:'path', admin:1},
+  {k:'psh',    label:'cmd_psh',  args:'path'},
+  {k:'psha',   label:'cmd_psha', args:'path', admin:1},
+  {k:'shutdown',   label:'cmd_shutdown', confirm:1},
+  {k:'reboot',     label:'cmd_reboot', confirm:1},
+  {k:'uninstall',  label:'cmd_uninstall', confirm:1},
+  {k:'connections',label:'cmd_connections'},
+  {k:'hosts',      label:'cmd_hosts', confirm:1, admin:1}
 ];
 var CMD_MODE = null;
 
+/* 第 513 项：上一次「用户自己选中的结果」路径。`..` 在快搜窗里没有文件夹浏览态，
+   能做的就是「打开我刚选中的那个东西所在的目录」，所以记住显式选过的那一条
+   （↑↓ / 鼠标移入 / 回车打开），而不是自动高亮的第一行 —— 否则敲 `..` 时
+   先搜一遍 ".." 的结果会把记下的路径换成无关键。 */
+var LASTP = '';
+
+function cmdOffSet(){
+  var off = {};
+  try{
+    var a = JSON.parse(localStorage.getItem('sb_cmd_disabled') || '[]');
+    for(var i=0;i<a.length;i++) off[String(a[i])] = 1;
+  }catch(e){}
+  return off;
+}
+
 function matchCmd(v){
-  var s = String(v||''), i, e;
+  var s = String(v||''), i, e, off = cmdOffSet();
   for(i=0;i<CMDS.length;i++){
     e = CMDS[i];
+    if(off[e.k]) continue;
     if(s === e.k) return {cmd:e, arg:''};
     if(s.length > e.k.length && s.slice(0, e.k.length) === e.k
        && s.charAt(e.k.length) === ' ') return {cmd:e, arg:s.slice(e.k.length+1).trim()};
@@ -25538,13 +26485,18 @@ function renderCmd(m){
   var ids=['rh','empty','foot','sc','jm'], i, el;
   for(i=0;i<ids.length;i++){ el=document.getElementById(ids[i]); if(el) el.classList.add('hide'); }
   var lbl = MT(m.cmd.label);
-  var sub = m.arg ? m.arg : (cmdTarget('') || MT('cmd_here'));
+  var sub = '';
+  if(m.cmd.needArg && !m.arg) sub = m.armed
+    ? MT('cmd_default_hint', {n: (m.cmd.k === 'touch' ? CMD_NEW_FILE : CMD_NEW_DIR)})
+    : MT('cmd_need_name');
+  else if(m.arg) sub = m.arg;
+  else if(m.cmd.args === 'path' || m.cmd.needArg) sub = cmdTarget('') || MT('cmd_here');
   LIST.className='';
   LIST.innerHTML = '<div class="row" id="cmdRow">'
     + '<span class="ico">' + esc('>') + '</span>'
     + '<span class="txt"><span class="nm">' + esc(lbl) + '</span></span>'
     + '<span class="kbd">Enter</span></div>'
-    + '<div class="empty">' + esc(sub) + '</div>';
+    + (sub ? '<div class="empty">' + esc(sub) + '</div>' : '');
   var r = document.getElementById('cmdRow');
   if(r) r.onclick = function(){ runCmd(); };
   resize();
@@ -25556,28 +26508,160 @@ function leaveCmd(){
   if(MODE === 'cmd') MODE = 'empty';
 }
 
-function runCmd(){
-  var m = CMD_MODE; if(!m) return;
+/* 危险命令的页内确认。不能再用 window.confirm：快搜窗只有 186px 高，
+   WebView2 的原生确认框会被窗口裁掉，按钮根本露不出来。 */
+function renderCmdAsk(m){
+  MODE = 'cmd'; CMD_MODE = m; m.ask = 1;
+  seq++; clearTimeout(timer); clearTimeout(deeptimer);
+  rows = []; cur = -1;
+  var ids=['rh','empty','foot','sc','jm'], i, el;
+  for(i=0;i<ids.length;i++){ el=document.getElementById(ids[i]); if(el) el.classList.add('hide'); }
+  LIST.className='';
+  LIST.innerHTML = '<div class="row on" id="cmdRow">'
+    + '<span class="ico">' + esc('!') + '</span>'
+    + '<span class="txt"><span class="nm">' + esc(MT(m.cmd.label)) + '</span></span>'
+    + '<span class="kbd">Enter</span></div>'
+    + '<div class="cmd-ask">'
+    +   '<div class="cmd-ask-msg">' + esc(MT('cmd_confirm')) + '</div>'
+    +   '<div class="cmd-ask-btns">'
+    +     '<button class="pbtn gray" id="cmdCancel">' + esc(MT('cmd_cancel')) + '</button>'
+    +     '<button class="pbtn blue" id="cmdRun">' + esc(MT('cmd_run')) + '</button>'
+    +   '</div>'
+    + '</div>';
+  var c = document.getElementById('cmdCancel');
+  if(c) c.onclick = function(e){ if(e){e.preventDefault();e.stopPropagation();} cancelCmdAsk(); };
+  var r = document.getElementById('cmdRun');
+  if(r) r.onclick = function(e){ if(e){e.preventDefault();e.stopPropagation();} runCmd(); };
+  resize();
+}
+
+function cancelCmdAsk(){
+  CMD_MODE = null;
+  Q.focus();
+  if(Q.value.trim()) schedule(); else renderHome();
+}
+
+function cmdPost(kind, dir, name, unique){
   var done = false;
   function bye(){ if(done) return; done = true; try{ if(API && API.hide) API.hide(); }catch(e){} }
-  if(m.cmd.k === 'shot'){
+  fetch('/api/run_cmd', {method:'POST', headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({kind:kind, dir:dir || '', name:name || '', unique:!!unique})})
+    .then(function(r){return r.json()})
+    .then(function(d){
+      if(!d || !d.ok){
+        toast(d && d.err === 'uac' ? MT('cmd_uac_denied') : MT('cmd_fail'));
+      } else {
+        toast(MT('cmd_done'));
+        /* 第 514 项：光说「已执行」不够——窗口马上就收了，用户得知道东西落在哪。
+           用托盘气泡报完整路径（小窗的 toast 一行放不下路径）。 */
+        if(d.path && API && API.balloon){
+          try{ API.balloon(MT('cmd_new_at', {p: d.path})); }catch(e){}
+        }
+      }
+      bye();
+    })
+    .catch(function(){ toast(MT('cmd_fail')); bye(); });
+  setTimeout(bye, 800);
+}
+
+/* 第 512 项：`shot` 的收尾。窗口在截图前就收了，只能轮询 /api/snip/result，
+   等到识别完成再用托盘气泡说一句结果。60 × 300ms ≈ 18 秒兜底，超时就不吵人。 */
+function shotWatch(startTs){
+  var tries = 0;
+  var t = setInterval(function(){
+    tries++;
+    if(tries > 60){ clearInterval(t); return; }
+    fetch('/api/snip/result?_t=' + Date.now()).then(function(r){ return r.json(); }).then(function(res){
+      if(!res || !res.status) return;
+      if(res.status === 'cancelled'){ clearInterval(t); return; }
+      if(res.status === 'error'){ clearInterval(t); shotSay(res.error || '', false); return; }
+      if(res.status !== 'done') return;
+      if(res.ts && res.ts < startTs) return;      // 还是上一次截图的旧结果
+      clearInterval(t);
+      shotSay(res.text || '', !!res.copied);
+    }).catch(function(){});
+  }, 300);
+}
+
+function shotSay(txt, copied){
+  var msg;
+  if(!txt || !String(txt).trim()){
+    msg = MT('snip_none');
+  } else if(copied){
+    var n = String(txt).split('\n').length;
+    msg = MT('snip_copied') + ' · ' + MT('snip_lines', {n: n});
+  } else {
+    // 识别到了但没写进剪贴板（剪贴板被别的程序占着）：让用户知道要自己点一下
+    msg = MT('snip_copy_fail');
+  }
+  try{ if(API && API.balloon) API.balloon(msg); }catch(e){}
+}
+
+function runCmd(){
+  var m = CMD_MODE; if(!m) return;
+  var k = m.cmd.k, done = false;
+  function bye(){ if(done) return; done = true; try{ if(API && API.hide) API.hide(); }catch(e){} }
+  if(k === 'shot'){
+    /* 第 512 项：这条命令叫「截图取字并复制」，但以前只发了 ocr:true，
+       识别出来的字停在 /api/snip/result 里没人接手，用户看到的就只有一张截图。
+       现在：① 带上 copy_text，OCR 完成由后端直接写剪贴板；② 窗口收起后轮询结果，
+       用托盘气泡说一句「已复制」—— 快搜窗已经收了，只能在系统层面回话。 */
+    var shotStart = Date.now() / 1000;
     fetch('/api/snip/trigger', {method:'POST', headers:{'Content-Type':'application/json'},
-      body:JSON.stringify({ocr:true})}).then(bye).catch(bye);
+      body:JSON.stringify({ocr:true, copy_text:true})}).then(bye).catch(bye);
     setTimeout(bye, 600);
+    shotWatch(shotStart);
     return;
   }
-  if(m.cmd.k === 'verify'){
+  if(k === 'verify'){
     fetch('/api/index/verify', {method:'POST', headers:{'Content-Type':'application/json'},
       body:'{}'}).then(bye).catch(bye);
     setTimeout(bye, 600);
     return;
   }
-  var dir = cmdTarget(m.arg);
-  fetch('/api/shell_open', {method:'POST', headers:{'Content-Type':'application/json'},
-    body:JSON.stringify({kind:m.cmd.k, dir:dir})}).then(function(r){return r.json()})
-    .then(function(d){ if(!d || !d.ok) toast(MT('cmd_fail')); bye(); })
-    .catch(function(){ toast(MT('cmd_fail')); bye(); });
-  setTimeout(bye, 600);
+  if(k === 'opt'){
+    /* 第 513 项：以前这里只弹一句「这条命令请在主窗口执行」，等于把活推回给用户 ——
+       快搜窗本来就是「敲完就走」的入口，能自己做完的事别再让人找一遍。
+       现在直接收起快搜窗、把主窗开到设置页（和托盘「设置」同一个入口）。 */
+    var okSet = false;
+    try{ okSet = !!(API && API.open_settings && API.open_settings()); }catch(e){ okSet = false; }
+    if(!okSet){ toast(MT('cmd_fail')); return; }   /* 失败就别收窗，否则连提示都看不见 */
+    bye();
+    return;
+  }
+  if(k === '..'){
+    /* 第 513 项：同一句「在主窗执行」的毛病。快搜窗没有文件夹浏览，
+       「上一级」在这里的意思是「打开我刚选中的那条所在的目录」。 */
+    if(!LASTP){ toast(MT('cmd_pick_first')); return; }
+    var okUp = false;
+    try{ okUp = !!(API && API.reveal && API.reveal(LASTP)); }catch(e){ okUp = false; }
+    if(!okUp){ toast(MT('cmd_fail')); return; }
+    toast(MT('ctx_folder'));
+    setTimeout(bye, 500);
+    return;
+  }
+  if(m.cmd.confirm && !m.ask){ renderCmdAsk(m); return; }
+  if(k === 'rebuild'){
+    fetch('/api/discover', {method:'POST', headers:{'Content-Type':'application/json'},
+      body:'{}'}).then(function(r){return r.json()}).then(function(d){
+        toast(d && d.ok ? MT('cmd_done') : MT('cmd_fail')); bye();
+      }).catch(function(){ toast(MT('cmd_fail')); bye(); });
+    setTimeout(bye, 800);
+    return;
+  }
+  if(m.cmd.needArg && !m.arg){
+    if(k !== 'mkdir' && k !== 'touch'){ toast(MT('cmd_need_name')); return; }
+    if(!m.armed){
+      m.armed = 1;
+      renderCmd(m);
+      return;
+    }
+    cmdPost(k, cmdTarget(''), k === 'touch' ? CMD_NEW_FILE : CMD_NEW_DIR, true);
+    return;
+  }
+  if(m.cmd.admin) toast(MT('cmd_uac_wait'));
+  if(k === 'mkdir' || k === 'touch') cmdPost(k, cmdTarget(''), m.arg);
+  else cmdPost(k, cmdTarget(m.arg), '');
 }
 
 function sugFetch(q){
@@ -26014,6 +27098,11 @@ Q.addEventListener('keydown',function(e){
   }
 
   else if(k==='Escape'){
+    if(MODE === 'cmd' && CMD_MODE && CMD_MODE.ask){
+      e.preventDefault();
+      cancelCmdAsk();
+      return;
+    }
     var pb = document.getElementById('imgPreviewBox');
     if(pb && !pb.classList.contains('hide')){
       e.preventDefault();
@@ -26039,6 +27128,64 @@ Q.addEventListener('keydown',function(e){
 });
 
 document.getElementById('btnDetail').onclick=detail;
+
+/* 第 518/519 项：快搜窗能拖了。无边框窗口以前没有任何可拖的地方，多开几个就只能
+   干瞪眼。按住顶栏空白处或底部提示条 → 前端逐帧算位移、后端 SetWindowPos 挪窗
+   （和主窗自绘标题栏第 182 项同一套）。
+   ⚠️ 别改回 WM_NCLBUTTONDOWN 那套：第 518 项试过，pywebview 的 JS 桥线程里
+   SendMessage 被封送到 UI 线程，系统进不了拖动循环，用户按着拖完全不动。
+   输入框、按钮、结果行、各个浮层都排除，免得「想选中文字结果把窗口拖走了」。 */
+function bindDrag(el){
+  if(!el) return;
+  el.addEventListener('pointerdown', function(e){
+    if(e.button !== 0 || e.pointerType === 'touch') return;
+    var t = e.target;
+    if(t && t.closest && t.closest('input,textarea,button,a,.row,.act,.ab,.at-pop,.sc,.jm,.cb-wrap,.trans-box,.snip-box')){
+      return;
+    }
+    var base = null, ax = e.screenX, ay = e.screenY, lax = ax, lay = ay;
+    var dpr = window.devicePixelRatio || 1, pending = false;
+    try{ el.setPointerCapture(e.pointerId); }catch(err){}
+    function frame(){
+      pending = false;
+      if(!base) return;
+      try{ API.drag_move(Math.round(base[0] + (lax - ax) * dpr),
+                         Math.round(base[1] + (lay - ay) * dpr)); }catch(err){}
+    }
+    function onMove(ev){
+      lax = ev.screenX; lay = ev.screenY;
+      if(!base || pending) return;
+      pending = true;
+      requestAnimationFrame(frame);
+    }
+    function onUp(){
+      window.removeEventListener('pointermove', onMove, true);
+      window.removeEventListener('pointerup', onUp, true);
+      window.removeEventListener('pointercancel', onUp, true);
+      try{ el.releasePointerCapture(e.pointerId); }catch(err){}
+      base = null;
+    }
+    /* 挂在 window 上而不是 el 上：窗口跟着鼠标跑时指针会短暂跑到窗口外，
+       只挂 el 会漏事件、窗口就停在半路（capture 成功时事件也照样冒到 window）。 */
+    window.addEventListener('pointermove', onMove, true);
+    window.addEventListener('pointerup', onUp, true);
+    window.addEventListener('pointercancel', onUp, true);
+    try{
+      if(API && API.drag_begin){
+        API.drag_begin().then(function(r){
+          if(!r || typeof r[0] !== 'number') return;
+          base = [r[0], r[1]];      /* 拿到窗口原点的时间点当锚点，避免起手一跳 */
+          ax = lax; ay = lay;
+        });
+      }
+    }catch(err){}
+  });
+}
+/* 第 519 项补：挂在整个 body 上，而不是只挂顶栏 —— 顶栏被搜索框占满了，
+   真正能按的空白只有边上一两像素，用户按哪儿都像「拖不动」。现在窗口里任何
+   非交互区域（行间空隙、结果下方的空白、底部提示条）都能拖着走。 */
+bindDrag(document.body);
+
 document.addEventListener('click', function(e){
   if(CMENU && !CMENU.contains(e.target)) hideCMenu();
 });
@@ -27088,6 +28235,18 @@ function showAbout(){document.getElementById('about').classList.add('on');docume
 
 function hideAbout(){document.getElementById('about').classList.remove('on');document.getElementById('amask').classList.remove('on')}
 
+/* 574：快搜页一打开就先把后端烫一遍。用户从唤起到敲第一个字通常有几百毫秒，
+   这段空档正好用来付首连/首查的成本；否则第一次“豆包”会把首屏拖到几百毫秒。
+   每个 WebView 会话只做一次，不占用户后续输入的请求。 */
+try {
+  if (!sessionStorage.getItem('miniWarm')) {
+    sessionStorage.setItem('miniWarm', '1');
+    setTimeout(function(){
+      try { mfetch('/api/mini?q=' + encodeURIComponent('豆包') + '&deep=0&body=0&fb=0&warm=1', 8000).catch(function(){}); } catch(e) {}
+    }, 0);
+  }
+} catch(e) {}
+
 /* 503：主脚本完整跑完的标记。首屏看门狗只认这个；没置真就自动重载。 */
 try { sessionStorage.removeItem('miniReload'); } catch(e) {}
 window.__miniReady = true;
@@ -27141,6 +28300,15 @@ def _sb_err(handler):
     给一个能看懂的错误页，并把 traceback 写进 debug.log。"""
 
     import traceback
+
+    # 第 521 项：打字时每敲一个字，浏览器都会把上一个 /api/mini 请求掐掉
+    # （Chrome 主动 FIN），以前一律当成「请求失败」把整段 traceback 写进
+    # debug.log —— 打一句话就刷几十行，真错误反而被埋了。这类客户端主动断开
+    # 只记一行，也不去写 500 错误页（连接都断了，写了也没人收）。
+    exc = sys.exc_info()[1]
+    if isinstance(exc, (ConnectionAbortedError, ConnectionResetError, BrokenPipeError)):
+        _log_file('client closed %s' % (getattr(handler, 'path', '?'),))
+        return
 
     tb = traceback.format_exc()
 
@@ -27218,9 +28386,9 @@ def web_ui_dir():
 
     if getattr(sys, 'frozen', False):
 
-        # 打包后由 PyInstaller 放进 _internal/web（build 时把 web/dist 整个拷进去）
-        # mac BUNDLE 的 _internal 在 Contents/Frameworks，sys.executable 兄弟目录
-        # 不一定有；再用 sys._MEIPASS 兜一次。
+        # 打包后由 PyInstaller 放进 _internal/web（build 时把 web/dist 整个拷进去）。
+        # mac 的 BUNDLE 把 _internal 放到 Contents/Frameworks，sys.executable 的
+        # 兄弟目录不一定有 _internal；所以再用 sys._MEIPASS 兜一次。
 
         cands.insert(0, Path(sys.executable).parent / '_internal' / 'web')
 
@@ -28002,23 +29170,106 @@ def _cmd_dir(d=None):
     return os.path.normpath(d)
 
 
-def fs_new(kind, d=None, name=''):
+def system_ui_lang():
+    """Windows 界面语言（不是 Memex 自己的界面语言）。
+
+    `mkdir` 第二次回车会用系统资源管理器同款的默认文件夹名，所以这里必须
+    读 GetUserDefaultUILanguage，而不是 boot_lang()。
+    """
+    try:
+        langid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
+    except Exception:
+        return 'en'
+    prim = langid & 0x3FF
+    sub = langid >> 10
+    if prim == 0x04:
+        # 繁体中文（台湾 / 香港 / 澳门）资源管理器叫「新增資料夾」
+        return 'zh-tw' if sub in (1, 3, 5) else 'zh'
+    return {0x09: 'en', 0x0A: 'es', 0x16: 'pt', 0x39: 'hi'}.get(prim, 'en')
+
+
+_NEW_DIR_NAMES = {
+    'zh': '新建文件夹',
+    'zh-tw': '新增資料夾',
+    'en': 'New folder',
+    'es': 'Nueva carpeta',
+    'pt': 'Nova pasta',
+    'hi': 'नया फ़ोल्डर',
+}
+
+_NEW_FILE_NAMES = {
+    'zh': '新建文本文档.txt',
+    'zh-tw': '新增文字文件.txt',
+    'en': 'New Text Document.txt',
+    'es': 'Nuevo documento de texto.txt',
+    'pt': 'Novo documento de texto.txt',
+    'hi': 'नया टेक्स्ट दस्तावेज़.txt',
+}
+
+
+def default_new_dir_name():
+    return _NEW_DIR_NAMES.get(system_ui_lang(), _NEW_DIR_NAMES['en'])
+
+
+def desktop_dir():
+    """真实桌面路径（OneDrive 把那四个文件夹重定向后是 …\\OneDrive\\桌面）。
+
+    第 514 项：`mkdir` / `touch` 没带目录时，以前落在**用户主目录**，
+    用户敲完回桌面一看什么都没有，以为命令没跑。资源管理器和 Listary
+    的习惯都是「没上下文就建在桌面」，这里跟着改；拿不到桌面再退回主目录。
+    """
+    try:
+        import ctypes
+        buf = ctypes.create_unicode_buffer(260)
+        # CSIDL_DESKTOPDIRECTORY = 0x10，SHGFP_TYPE_CURRENT = 0：认注册表里的当前位置，
+        # 所以 OneDrive 重定向过的机器也能拿到真实桌面，不写死 %USERPROFILE%\\Desktop。
+        if ctypes.windll.shell32.SHGetFolderPathW(None, 0x10, None, 0, buf) == 0:
+            p = str(buf.value or '')
+            if p and os.path.isdir(p):
+                return p
+    except Exception:
+        pass
+    p = os.path.join(os.path.expanduser('~'), 'Desktop')
+    if os.path.isdir(p):
+        return p
+    return os.path.expanduser('~')
+
+
+def default_new_file_name():
+    return _NEW_FILE_NAMES.get(system_ui_lang(), _NEW_FILE_NAMES['en'])
+
+
+def fs_new(kind, d=None, name='', unique=False):
     """命令关键字 mkdir / touch 的落地：在指定目录下新建文件夹或空文件。
 
     只允许「一个名字」，不接受带路径分隔符的名字 —— 否则 mkdir ../../x
     就能在任意位置落盘。目录不存在、名字非法、目标已存在都明确报错。
+    unique=True 时按资源管理器习惯自动加 " (2)"、" (3)"，用于「连按两次
+    回车，直接用默认名建一个」。
     """
     if kind not in ('mkdir', 'touch'):
         return {'ok': False, 'err': 'kind'}
     d = str(d or '').strip()
     name = str(name or '').strip().strip('"')
     if not d:
-        d = os.path.expanduser('~')
+        d = desktop_dir()      # 第 514 项：没上下文就建在桌面（以前是用户主目录，看不见）
     if not os.path.isdir(d):
         return {'ok': False, 'err': 'dir'}
     if (not name or name in ('.', '..') or name != os.path.basename(name)
             or any(ch in name for ch in '\\/:*?"<>|')):
         return {'ok': False, 'err': 'name'}
+    if unique:
+        base = name
+        i = 1
+        while os.path.exists(os.path.join(d, name)):
+            i += 1
+            if kind == 'mkdir':
+                name = '%s (%d)' % (base, i)
+            else:
+                # 资源管理器对文件是「New Text Document (2).txt」，
+                # 后缀要留在最后，不能变成「...txt (2)」。
+                root, ext = os.path.splitext(base)
+                name = '%s (%d)%s' % (root, i, ext)
     p = os.path.join(d, name)
     try:
         if kind == 'mkdir':
@@ -28053,14 +29304,14 @@ def sys_cmd(kind):
             return {'ok': False, 'err': repr(e)[:120]}
         return {'ok': True}
     if kind == 'uninstall':
-        exe = Path(sys.executable).parent / 'Uninstall.exe'
-        if not exe.is_file():
-            return {'ok': False, 'err': 'uninstaller', 'path': str(exe)}
+        # 用户要的是 Windows 的「应用和功能 / 已安装的应用」页面，不是 Memex
+        # 自己的 Uninstall.exe。ms-settings:appsfeatures 在 Win10/11 都可直达；
+        # 卸载仍由系统界面里的 Memex 条目执行，避免命令一键静默删程序。
         try:
-            subprocess.Popen([str(exe)], cwd=str(exe.parent))
+            os.startfile('ms-settings:appsfeatures')
         except Exception as e:
-            return {'ok': False, 'err': repr(e)[:120], 'path': str(exe)}
-        return {'ok': True, 'path': str(exe)}
+            return {'ok': False, 'err': 'uninstaller', 'path': 'ms-settings:appsfeatures'}
+        return {'ok': True, 'path': 'ms-settings:appsfeatures'}
     if kind == 'connections':
         try:
             os.startfile('ncpa.cpl')
@@ -28252,7 +29503,7 @@ def make_server(port=8765):
 
 
 
-    def _set_autostart(on):
+    def _set_run_autostart(on):
 
         """开机启动开关。on=True 写注册表，on=False 删值。"""
 
@@ -28298,6 +29549,72 @@ def make_server(port=8765):
 
 
 
+    def _autostart_payload():
+
+        """开机启动的真实状态：普通 Run 键和管理员计划任务合并成一个结果。
+
+        用户只知道「开机启动」这一件事，不能让他看到计划任务已经会拉起，
+        常规页却还显示未勾选。source 用来告诉界面当前是谁在接管。"""
+
+        run_on, cmd, _val = _autostart_info()
+
+        adm = _admin_autostart_info()
+
+        admin_on = bool(adm.get('on'))
+
+        return {
+            'on': bool(run_on or admin_on),
+            'run_on': bool(run_on),
+            'admin_on': admin_on,
+            'source': 'admin' if admin_on else ('run' if run_on else ''),
+            'cmd': cmd,
+        }
+
+
+
+    def _set_autostart(on):
+
+        """开机启动总开关：普通 Run 键 + 管理员计划任务一起管。
+
+        - 开：已经有管理员任务就保持它，不再写普通 Run（避免登录两份）；
+        - 关：删普通 Run；管理员任务也要删，且不能让 schtasks 的 off 分支把
+          普通自启又恢复回来（restore=False）。"""
+
+        on = bool(on)
+
+        if on:
+
+            if _admin_autostart_info().get('on'):
+
+                _set_run_autostart(False)
+
+                return {'ok': True, 'pending': False}
+
+            return {'ok': _set_run_autostart(True), 'pending': False}
+
+        ok = _set_run_autostart(False)
+
+        adm = _admin_autostart_info()
+
+        if adm.get('on'):
+
+            r = _admin_autostart_set(False, restore=False)
+
+            if not isinstance(r, dict):
+
+                r = {'ok': bool(r)}
+
+            if not r.get('ok'):
+
+                return {'ok': False, 'pending': False,
+                        'err': str(r.get('err') or '')}
+
+            return {'ok': True, 'pending': bool(r.get('pending'))}
+
+        return {'ok': bool(ok), 'pending': False}
+
+
+
     def _subs(html, total=None, nfiles=None, lang=None):
 
         """统一替换模板里的版本 / 索引量 / 运行环境等占位符。
@@ -28339,9 +29656,9 @@ def make_server(port=8765):
         # 改完下次开窗就生效。
         _hc = bool(_settings_read().get('qs_home_compact', False))
         try:
-            _hn = int(_settings_read().get('qs_home_count', 4) or 4)
+            _hn = int(_settings_read().get('qs_home_count', 2) or 2)
         except Exception:
-            _hn = 4
+            _hn = 2
         _hn = max(1, min(10, _hn))      # 第 275 项：条数 1..10，越界夹紧
         _hs = bool(_settings_read().get('qs_home_show', True))   # 第 275 项：整块显不显示
         # 第 280 项：悬停说明跟界面语言走（三个图标 + 立即翻译按钮 + 两条点击提示）。
@@ -28386,6 +29703,7 @@ def make_server(port=8765):
                     .replace('__HOME_SHOW__', 'true' if _hs else 'false')
                     .replace('__HOME_COUNT__', str(_hn))
                     .replace('__HOME_COMPACT__', 'true' if _hc else 'false')
+                    .replace('__ADMIN__', 'true' if _is_admin() else 'false')
                     .replace('__BODYSEARCH__', '1' if _bs else '0')
                     .replace('__VER__', APP_VERSION)
 
@@ -28846,15 +30164,16 @@ def make_server(port=8765):
                         'model': item.get('model') or '',
                         'appid': item.get('appid') or '',
                         'secret': translator.mask_secret(item.get('secret')),
+                        # 第 570 项：连接地址不是秘密，原样回给界面填回输入框
+                        'base': item.get('base') or '',
                     }
                 body = json.dumps({
                     'ok': True,
                     'ready': ready,
                     'masked': masked,
-                    'specs': [{'id': pid, 'name': translator.BYOK_SPECS[pid]['name'],
-                               'note': translator.BYOK_SPECS[pid]['note'],
-                               'required': list(translator.BYOK_REQUIRED[pid])}
-                              for pid in translator.BYOK_IDS],
+                    # 第 570 项：specs 现在带默认地址 / 接口路径 / 当前实际地址，
+                    # 前端显示的「请求：POST …」与后端真正打的是同一份。
+                    'specs': translator.byok_specs(cfg),
                 }, ensure_ascii=False).encode('utf-8')
                 ctype = 'application/json; charset=utf-8'
 
@@ -28938,6 +30257,8 @@ def make_server(port=8765):
                 # 官方地址也从这里发：前端只负责显示，改地址得动这个文件（跟着 exe 编译）。
 
                 body = json.dumps({'app': 'second-brain', 'ver': APP_VERSION,
+
+                                   'platform': sys.platform,
 
                                    'build_date': BUILD_DATE,
 
@@ -29178,11 +30499,15 @@ def make_server(port=8765):
 
                 ctype = 'application/json; charset=utf-8'
 
+            elif self.path.startswith('/api/admin_autostart'):
+
+                body = json.dumps(_admin_autostart_info(), ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
             elif self.path.startswith('/api/autostart'):
 
-                on, cmd, val = _autostart_info()
-
-                body = json.dumps({'on': on, 'cmd': cmd}, ensure_ascii=False).encode()
+                body = json.dumps(_autostart_payload(), ensure_ascii=False).encode()
 
                 ctype = 'application/json; charset=utf-8'
 
@@ -29522,6 +30847,23 @@ def make_server(port=8765):
 
 
 
+            elif self.path.startswith('/api/boot_guard'):
+
+                # 第 571 项：本次是否跑在安全模式、连续失败几次。只读，不写用户数据。
+                try:
+
+                    import boot_guard as _bg
+
+                    _st = _bg.state()
+
+                except Exception:
+
+                    _st = {'safe': False, 'fail_streak': 0, 'limit': 3}
+
+                body = json.dumps(dict({'ok': True}, **_st), ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
             elif self.path.startswith('/api/lan'):
 
                 # 第 447 项：局域网开关状态。跟 /api/indexmode 一样，GET 必须单独进这条链，
@@ -29653,7 +30995,6 @@ def make_server(port=8765):
             elif self.path.split('?')[0] == '/api/ocr_accel':
 
                 # 第 553 项：OCR 显卡加速状态（运行时包 / 显卡 / worker 预热状态）。
-                # macOS / Linux 也返回 200 + supported=false，前端不必把 404 当异常。
                 try:
                     import ocr_accel
                     out = ocr_accel.status()
@@ -29724,6 +31065,9 @@ def make_server(port=8765):
                 # 第 275 项：快搜窗空状态「最近打开」是否紧凑显示，默认关（原样两排）。
                 d.setdefault('qs_home_compact', False)
                 d.setdefault('qs_home_show', True)      # 第 275 项：最近记录整块，默认显示
+                # 第 532 项：管理员提醒状态（见 POST 白名单）。老配置里没有，按「没表过态」算。
+                d.setdefault('admin_nag', '')
+                d.setdefault('admin_nag_at', 0)
                 # 第 307 项：在资源管理器里点一下，开着的文件对话框跟过去。
                 # 默认开 —— 用户提这个需求就是希望「不用再去找」；嫌它爱管闲事
                 # 可以在设置 → 文件搜索里关掉。
@@ -29736,6 +31080,11 @@ def make_server(port=8765):
                 d.setdefault('sb_time', True)
                 # 第 338 项：左栏类型后面那列数字（全部 109763 / 图片 22842…）默认**关**。
                 d.setdefault('sb_counts', False)
+                # 第 565 项：左栏「大小」筛选默认关 —— 多数搜索用不上，
+                # 要的人到 设置 → 左栏 自己打开（和「文件夹分组」同款口径）。
+                d.setdefault('sb_size', False)
+                # 第 565 项返工：这组字的写法，缺键给「短词 + 区间」（前端也按这个兜底）
+                d.setdefault('sb_size_style', 'both')
                 # 第 386 项：详情栏「默认展开」默认**关** —— 保持原来那条窄栏，
                 # 谁喜欢一选中就摊开看大图，在设置 → 常规里自己打开。
                 d.setdefault('dtl_expand', False)
@@ -29745,11 +31094,17 @@ def make_server(port=8765):
                     d['row_h'] = max(4, min(28, int(d.get('row_h', 14) or 14)))
                 except Exception:
                     d['row_h'] = 14
-                # 第 275 项：空状态列几条（默认 4，1..10）。
+                # 第 511 项：界面字号（整体缩放 %）现在也落 settings.json，
+                # 缺键 / 脏值一律按 100；老版本只写 localStorage 的由前端首屏兜底。
                 try:
-                    d['qs_home_count'] = max(1, min(10, int(d.get('qs_home_count', 4) or 4)))
+                    d['ui_zoom'] = max(80, min(200, int(d.get('ui_zoom', 100) or 100)))
                 except Exception:
-                    d['qs_home_count'] = 4
+                    d['ui_zoom'] = 100
+                # 第 275 项：空状态列几条（第 532 项起默认 2，1..10）。
+                try:
+                    d['qs_home_count'] = max(1, min(10, int(d.get('qs_home_count', 2) or 2)))
+                except Exception:
+                    d['qs_home_count'] = 2
                 d.setdefault('web_search', DEFAULT_WEB_SEARCH)
                 # 第 270 项：全删光的情况也要自洽 —— 用户把整表删空后 settings 里
                 # 只剩一个 []，而快搜侧 web_search_items() 遇到空表本来就会回落到
@@ -29921,6 +31276,14 @@ def make_server(port=8765):
                                    'count': cnt, 'err': NAMES.get('err', ''),
 
                                    'k': NAMES.get('k', '')}, ensure_ascii=False).encode()
+
+                ctype = 'application/json; charset=utf-8'
+
+            elif self.path.startswith('/api/usn'):
+
+                # 第 530 项：全卷实时索引（USN Journal）的状态。
+                # 没管理员权限时 ready=False、err=not_admin，界面据此提示怎么开。
+                body = json.dumps(usn_status(), ensure_ascii=False).encode()
 
                 ctype = 'application/json; charset=utf-8'
 
@@ -30279,6 +31642,10 @@ def make_server(port=8765):
 
                 q = (qs.get('q', [''])[0] or '').strip()
 
+                # 第 574 项：快搜页首屏预热只烫缓存，不能覆盖 LAST_Q；
+                # 否则用户没打字就点「详细搜索」，会莫名带着「豆包」过去。
+                warm = qs.get('warm', ['0'])[0] in ('1', 'true')
+
                 syn_m = parse_qsyn(q)
 
                 if q:
@@ -30289,7 +31656,9 @@ def make_server(port=8765):
 
                     global LAST_Q
 
-                    LAST_Q = q
+                    if not warm:
+
+                        LAST_Q = q
 
                     q = syn_m['q']
 
@@ -30317,11 +31686,14 @@ def make_server(port=8765):
 
                 try:
 
-                    with con_lock:
+                    # 第 573 项：快搜窗以前跟索引写入抢同一把 con_lock。更新/重建
+                    # 索引进程一跑，用户敲「豆包」会卡到 30 秒超时，界面只剩最近打开。
+                    # 搜索是纯读，走只读连接（WAL 一写多读），更新期间也能立即出结果。
+                    with ro_db('/api/mini') as c:
 
                         # 第 229 项五轮：ext/size/dm 语法会把 9 条的池子筛光，
                         # 先捞大池子，语法筛完在下面截回一屏（有关键词才放大）。
-                        d = mini_search(conn(), q,
+                        d = mini_search(c, q,
                                         (300 if syn_m['folder'] else 60)
                                         if (q and (syn_m['ext']
                                                    or syn_m['size'] != (None, None)
@@ -30333,9 +31705,11 @@ def make_server(port=8765):
 
                     d = {'items': [], 'deep': deep, 'ms': 0, 'n': 0, 'err': str(e)}
 
-                # 第 487 项：FTS 没命中/命中不够时补语义结果。语义索引没建好会回空，
-                # 主搜索不受影响；结果带 sem=1，前端标「语义」，避免和正文命中混淆。
-                if q and semantic is not None and _semantic_enabled():
+                # 第 574 项：快搜窗首屏只查名字/目录，语义留给 deep 补搜。
+                # 语义缓存第一次读向量要几秒；把它塞进每个键的前缀请求，
+                # 用户看到的就是「先卡住、再突然换一批结果」。MVP 先保证
+                # 输入即出本地名字结果，停手后的深搜再考虑语义。
+                if deep and q and semantic is not None and _semantic_enabled():
                     try:
                         sem_items = semantic_search_fast(q, limit=(9 if not scope else 20),
                                                     prefix=scope or '')
@@ -30366,9 +31740,9 @@ def make_server(port=8765):
 
                     try:
 
-                        with con_lock:
+                        with ro_db('/api/mini:syn') as c:
 
-                            m_items, _m_total = syntax_only_items(conn(), syn_m, 9)
+                            m_items, _m_total = syntax_only_items(c, syn_m, 9)
 
                         d = {'items': m_items, 'deep': False, 'ms': 0, 'n': len(m_items)}
 
@@ -31444,7 +32818,14 @@ def make_server(port=8765):
                 wj = json.dumps(web_search_items(), ensure_ascii=False).replace('</', '<' + chr(92) + '/')
                 body = _subs(MINI_TPL, lang=lang).replace(
                     '__MINI_L__', mj).replace('__MINI_LANG__', lang).replace(
-                    '__WEB_SEARCH__', wj).encode()
+                    '__WEB_SEARCH__', wj).replace(
+                    # 第 568 项：哪些配色有小景图（决定 /mini 要不要挂 <img>）
+                    '__ORN_IDS__',
+                    json.dumps(list(theme_orn.ORN_IDS), ensure_ascii=False)).replace(
+                    '__CMD_NEW_DIR__',
+                    json.dumps(default_new_dir_name(), ensure_ascii=False)).replace(
+                    '__CMD_NEW_FILE__',
+                    json.dumps(default_new_file_name(), ensure_ascii=False)).encode()
 
                 ctype = 'text/html; charset=utf-8'
 
@@ -31505,6 +32886,41 @@ def make_server(port=8765):
                                   ensure_ascii=False).encode()
 
                 ctype = 'application/json; charset=utf-8'
+
+            elif self.path.split('?')[0].startswith('/orn/'):
+
+                # 第 568 项：主题小景图。只认白名单里的四个 id，别让路径拼出别处的文件。
+
+                orn_id = self.path.split('?')[0][len('/orn/'):].strip().lower()
+
+                if orn_id.endswith('.webp'):
+
+                    orn_id = orn_id[:-5]
+
+                f = None
+
+                # 第 569 项：横版（tail_<id>）也走这条路由，给详情栏、侧栏脚、快搜窗页脚用
+                if orn_id.startswith('tail_'):
+
+                    orn_id = orn_id[5:]
+
+                    f = theme_orn.tail_path_of(orn_id) if orn_id in theme_orn.ORN_IDS else None
+
+                else:
+
+                    f = theme_orn.path_of(orn_id) if orn_id in theme_orn.ORN_IDS else None
+
+                if f is None:
+
+                    self.send_response(404)
+
+                    self.end_headers()
+
+                    return
+
+                body = f.read_bytes()
+
+                ctype = 'image/webp'
 
             elif self.path.split('?')[0] in ('/logo.png', '/appicon.png'):
 
@@ -31884,6 +33300,38 @@ def make_server(port=8765):
                 self.send_response(400)
 
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
+
+                self.end_headers()
+
+                self.wfile.write(body)
+
+                return
+
+            # 第 571 项：安全模式出口。界面点「退出安全模式并重启」时先清计数，
+            # 再由前端调 pywebview 的 restart_app 重启 —— 这样下一轮是干净的正常启动。
+            if self.path.startswith('/api/boot_guard'):
+
+                try:
+
+                    import boot_guard as _bg
+
+                    if req.get('clear'):
+
+                        _bg.clear()
+
+                    out = dict({'ok': True}, **_bg.state())
+
+                except Exception as _e:
+
+                    out = {'ok': False, 'err': str(_e)[:120]}
+
+                body = json.dumps(out, ensure_ascii=False).encode()
+
+                self.send_response(200 if out.get('ok') else 500)
+
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+
+                self.send_header('Cache-Control', 'no-store')
 
                 self.end_headers()
 
@@ -32339,7 +33787,25 @@ def make_server(port=8765):
                 do_tr = req.get('translate') if isinstance(req, dict) else False
                 if not do_tr and 'translate' in qs:
                     do_tr = qs['translate'][0] in ('1', 'true', 'True')
-                ok = snip_ocr.trigger_snip(do_ocr=bool(do_ocr), do_translate=bool(do_tr))
+                # 第 512 项：copy_text=1 → OCR 完成后自动把文字写进剪贴板。
+                # 快搜窗的 `shot` 命令用它：窗口在截图前已经收起，界面上没有「复制」可点。
+                do_copy = req.get('copy_text') if isinstance(req, dict) else False
+                if not do_copy and 'copy_text' in qs:
+                    do_copy = qs['copy_text'][0] in ('1', 'true', 'True')
+                # 第 538 项：这条入口是唯一没有打点的截图来源。535 加了四个 `snip: xxx`
+                # 之后用户仍报「一直在弹」，而 debug.log 里一条都没有 —— 说明触发的是
+                # 这条 HTTP 路（WebView2 里 `window.pywebview.api` 不可用时，前端会退到
+                # `POST /api/snip/trigger`；在普通浏览器里打开 127.0.0.1:8765/web/ 也是这条）。
+                # UA / Referer 能直接看出是谁点的。
+                try:
+                    _log_file('snip: http trigger ocr=%s translate=%s copy=%s ua=%r ref=%r'
+                              % (bool(do_ocr), bool(do_tr), bool(do_copy),
+                                 (self.headers.get('User-Agent') or '')[:120],
+                                 (self.headers.get('Referer') or '')[:120]))
+                except Exception:
+                    pass
+                ok = snip_ocr.trigger_snip(do_ocr=bool(do_ocr), do_translate=bool(do_tr),
+                                           copy_text=bool(do_copy))
                 cur_id = int(ok) if isinstance(ok, (int, float)) and ok > 0 else snip_ocr.get_snip_result().get('snip_id', 0)
                 body = json.dumps({'ok': bool(ok), 'snip_id': cur_id}, ensure_ascii=False).encode('utf-8')
                 self.send_response(200)
@@ -32495,8 +33961,10 @@ def make_server(port=8765):
                     masked[pid] = {'key': translator.mask_secret(it.get('key')),
                                    'model': it.get('model') or '',
                                    'appid': it.get('appid') or '',
-                                   'secret': translator.mask_secret(it.get('secret'))}
-                body = json.dumps({'ok': ok, 'why': why, 'ready': ready, 'masked': masked},
+                                   'secret': translator.mask_secret(it.get('secret')),
+                                   'base': it.get('base') or ''}
+                body = json.dumps({'ok': ok, 'why': why, 'ready': ready, 'masked': masked,
+                                   'specs': translator.byok_specs()},
                                   ensure_ascii=False).encode('utf-8')
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
@@ -32568,13 +34036,41 @@ def make_server(port=8765):
                 self.wfile.write(data)
                 return
 
+            if self.path.startswith('/api/admin_autostart'):
+
+                on = bool(req.get('on', False))
+
+                r = _admin_autostart_set(on)
+
+                body = json.dumps(r, ensure_ascii=False).encode()
+
+                self.send_response(200)
+
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+
+                self.end_headers()
+
+                self.wfile.write(body)
+
+                return
+
             if self.path.startswith('/api/autostart'):
 
                 on = bool(req.get('on', False))
 
-                ok = _set_autostart(on)
+                r = _set_autostart(on)
 
-                body = json.dumps({'ok': ok, 'on': on}, ensure_ascii=False).encode()
+                st = _autostart_payload()
+
+                st['ok'] = bool(r.get('ok'))
+
+                st['pending'] = bool(r.get('pending'))
+
+                if r.get('err'):
+
+                    st['err'] = str(r.get('err'))
+
+                body = json.dumps(st, ensure_ascii=False).encode()
 
                 self.send_response(200)
 
@@ -32683,11 +34179,12 @@ def make_server(port=8765):
                 _kind = str(req.get('kind') or '')
                 _dir = str(req.get('dir') or '').strip()
                 _name = str(req.get('name') or '')
+                _unique = bool(req.get('unique'))
 
                 if _kind in ('cmd', 'psh', 'cmda', 'psha'):
                     out = shell_open(_kind, _dir)
                 elif _kind in ('mkdir', 'touch'):
-                    out = fs_new(_kind, _dir, _name)
+                    out = fs_new(_kind, _dir, _name, unique=_unique)
                 elif _kind in ('shutdown', 'reboot', 'uninstall',
                                'connections', 'hosts'):
                     out = sys_cmd(_kind)
@@ -33058,11 +34555,17 @@ def make_server(port=8765):
 
                 # 第 327 项：左栏三块（类型分类 / 文件夹分组 / 时间筛选）可以关掉，
                 # 关掉只是不显示，筛选状态还在，重新打开照旧。
-                for _sbk in ('sb_types', 'sb_folders', 'sb_time', 'sb_counts', 'dtl_expand'):
+                for _sbk in ('sb_types', 'sb_folders', 'sb_time', 'sb_counts', 'sb_size', 'dtl_expand'):
 
                     if _sbk in req:
 
                         patch[_sbk] = bool(req[_sbk])
+
+                # 第 565 项返工：左栏「大小」四档的写法是字符串，不能进上面那个 bool 循环。
+                # 只认 'range' / 'word' / 'both'，脏值一律回落 'both'（前端 sizeStyleOf 同口径）。
+                if 'sb_size_style' in req:
+                    _ssz = str(req['sb_size_style'] or '')
+                    patch['sb_size_style'] = _ssz if _ssz in ('range', 'word', 'both') else 'both'
 
                 if 'qs_home_count' in req:
 
@@ -33070,6 +34573,23 @@ def make_server(port=8765):
                         patch['qs_home_count'] = max(1, min(10, int(req['qs_home_count'])))
                     except Exception:
                         pass
+
+                # 第 532/563 项：管理员提醒状态。'' 没表过态 / 'later3' 三天冷却 /
+                # 'later7' 七天冷却。第 563 项去掉「永久不再提醒」；
+                # 旧客户端发来的 'later' / 'done' 一律折算成七天，避免老配置继续永久隐藏。
+                if 'admin_nag' in req:
+
+                    _an = str(req['admin_nag'] or '')
+
+                    if _an in ('', 'later3', 'later7', 'later', 'done'):
+
+                        if _an in ('later', 'done'):
+
+                            _an = 'later7'
+
+                        patch['admin_nag'] = _an
+
+                        patch['admin_nag_at'] = int(time.time()) if _an in ('later3', 'later7') else 0
 
                 # 第 411 项：结果列表行高（px），设置页三个档位：紧凑 6 / 标准 14 / 宽松 22
                 if 'row_h' in req:
@@ -33081,7 +34601,27 @@ def make_server(port=8765):
 
                 if 'web_search' in req:
 
+                    # 第 511 项：不合法的引擎原来被静默丢弃（接口照回 200），
+                    # 现在直接回 400 并写明哪一条哪里不对，界面会把这句话显示出来。
+                    bad = _web_search_rejects(req['web_search'])
+                    if bad:
+                        body = json.dumps({'ok': False, 'k': 'e_bad_web_search',
+                                           'err': '有搜索引擎没保存：' + '；'.join(bad[:3])},
+                                          ensure_ascii=False).encode()
+                        self.send_response(400)
+                        self.send_header('Content-Type', 'application/json; charset=utf-8')
+                        self.end_headers()
+                        self.wfile.write(body)
+                        return
                     patch['web_search'] = _normalize_web_search(req['web_search'])
+
+                # 第 511 项：界面字号（整体缩放 %）以前只存 localStorage，
+                # 换机 / 恢复备份就丢。现在跟 row_h 一样落进 settings.json。
+                if 'ui_zoom' in req:
+                    try:
+                        patch['ui_zoom'] = max(80, min(200, int(req['ui_zoom'])))
+                    except Exception:
+                        pass
 
                 if 'welcome_seen' in req:
 
@@ -33403,6 +34943,12 @@ def make_server(port=8765):
 
                 exc = [str(d).strip() for d in req.get('exclude_dirs', []) if str(d).strip()]
 
+                # 第 537 项：body_scope 不传就沿用当前值 —— 老前端只 POST 两个目录数组，
+                # 不能因为它不知道这个字段就把 auto 打回 list（那样一保存就退回白名单）。
+                _req_scope = str(req.get('body_scope') or '').strip().lower()
+
+                scope_mode = _req_scope if _req_scope in (_BODY_SCOPE_AUTO, _BODY_SCOPE_LIST) else _body_scope()
+
                 dirs = safe_scope_list(raw, True)  # 显式添加的共享盘也收；其余仍只收本机存在的目录
 
                 # 第 294 项：网络位置（NAS / 共享盘）是 Pro 位 net_index。
@@ -33414,7 +34960,7 @@ def make_server(port=8765):
 
                                       ensure_ascii=False).encode()
 
-                elif not dirs:
+                elif not dirs and scope_mode != _BODY_SCOPE_AUTO:
 
                     body = json.dumps({'ok': False, 'err': '至少要添加一个文件夹', 'k': 'e_need_dir'},
 
@@ -33444,7 +34990,14 @@ def make_server(port=8765):
 
                         sc_old.setdefault('scan_csv', 'scan_raw.csv')
 
-                        sc_old['include_dirs'] = dirs
+                        # 第 537 项：auto 模式下界面只改「排除目录」，一个文件夹都不传。
+                        # 这时不能把 include_dirs 写成空数组 —— 那是用户以前显式加过的
+                        # 目录，清掉之后万一切回 list 就一地空白。没传就别碰。
+                        if 'include_dirs' in req:
+
+                            sc_old['include_dirs'] = dirs
+
+                        sc_old['body_scope'] = scope_mode
 
                         sc_old['exclude_dirs'] = exc
 
@@ -33462,7 +35015,9 @@ def make_server(port=8765):
 
                         body = json.dumps({'ok': True, 'include_dirs': dirs,
 
-                                           'exclude_dirs': exc, 'dropped': dropped},
+                                           'exclude_dirs': exc, 'dropped': dropped,
+
+                                           'body_scope': scope_mode},
 
                                           ensure_ascii=False).encode()
 
@@ -33815,7 +35370,17 @@ def make_server(port=8765):
 
                     raw = b''
 
-                body = json.dumps(settings_backup.restore(app_dir(), raw),
+                out = settings_backup.restore(app_dir(), raw)
+
+                # 第 511 项：还原成功就把热键 / 截图热键 / 代理立刻重挂，
+                # 不然用户看到「已还原」但快捷键和代理还是旧的（要重启才生效）。
+                if out.get('ok'):
+                    try:
+                        out['warn_keys'] = _settings_reapply()
+                    except Exception:
+                        out['warn_keys'] = []
+
+                body = json.dumps(out,
 
                                   ensure_ascii=False).encode()
 
@@ -34376,6 +35941,26 @@ def make_server(port=8765):
 
 
 
+    def _warm_boot_index():
+        """同步预热 acr 缩写索引和第一页文件表。
+
+        只做一次只读 SELECT，启动前多花约 100–150ms，但用户第一次敲
+        「豆包」时不用再现场 build_acr_index（冷库上这一步实测 500ms+）。
+        放后台线程会跟启动维护抢写锁，反而可能卡住第一次搜索，所以放在
+        bind 之前同步做；服务还没对外，用户感知不到这 100ms。
+        """
+        try:
+            t_warm = time.perf_counter()
+            with ro_db('boot-warm') as c:
+                if not _ACR['built']:
+                    build_acr_index(c)
+                c.execute('SELECT 1 FROM files LIMIT 1').fetchone()
+                mini_search(c, '豆包', limit=1, deep=False, body=False,
+                            content_only=False, force_body=False)
+            _log_file('boot warm done %.0fms' % ((time.perf_counter() - t_warm) * 1000))
+        except Exception as e:
+            _log_file('boot warm failed: %r' % (e,))
+
     def _boot_maint():
 
         # 启动维护放后台：把 VACUUM 这类重活放在 bind 之前，双开时两个进程会同时抠库
@@ -34429,6 +36014,9 @@ def make_server(port=8765):
 
     threading.Thread(target=_boot_maint, daemon=True).start()
 
+    # 第 572 项：老库迁移备份的保留策略（最新 1 份 + 14 天内最多 2 份）
+    threading.Thread(target=_backup_prune_boot, daemon=True, name='bak-prune').start()
+
     # 老库的 bigram 旁表回填（2 字中文查询提速）：分块后台跑，断点续跑。
 
     # 回填完才把 2 字查询路由过去（_bigram_ready），没完成前照旧走 LIKE，不回退。
@@ -34463,6 +36051,10 @@ def make_server(port=8765):
 
     # 第 323 项：后台验活 —— 库里已经不存在的路径定时清掉（列表里就不会再出现死行）。
     threading.Thread(target=_gone_reconcile_loop, daemon=True, name='gone-reconcile').start()
+
+    # 第 574 项：在 bind 前同步把 acr 缩写索引和第一页文件表烫热。
+    # 此时服务还没对外，用户感知不到这 100–150ms，但第一次搜索不用等冷库。
+    _warm_boot_index()
 
     host = '0.0.0.0' if _lan_on() else '127.0.0.1'
     return QuietServer((host, port), H)
@@ -34539,6 +36131,21 @@ def _perf_proc_stats(pid):
 
         k32 = ctypes.windll.kernel32
         psapi = ctypes.windll.psapi
+        # 64 位下 HANDLE 是指针。不声明 restype 时 ctypes 默认按 c_int 截断，
+        # 句柄一旦越过 2^31 就成了垃圾值，后面 psapi 全部失败 —— 面板上就是
+        # 「内存 0MB / 线程 0 / 句柄 0」，pids 却正常。
+        # 以前这里指望 env_check._probe_resources() 先把签名设好（它确实设了），
+        # 但体检不是每次启动都跑，于是「开过体检就正常，没开就全 0」。
+        # 这里自己声明，不依赖调用顺序；类型与 env_check 保持一致，避免互相覆盖。
+        k32.OpenProcess.restype = ctypes.c_void_p
+        k32.OpenProcess.argtypes = (wt.DWORD, wt.BOOL, wt.DWORD)
+        k32.CloseHandle.restype = wt.BOOL
+        k32.CloseHandle.argtypes = (ctypes.c_void_p,)
+        k32.GetProcessTimes.argtypes = ((ctypes.c_void_p,) +
+                                       (ctypes.POINTER(wt.FILETIME),) * 4)
+        k32.GetProcessHandleCount.argtypes = (ctypes.c_void_p, ctypes.POINTER(wt.DWORD))
+        psapi.GetProcessMemoryInfo.argtypes = (ctypes.c_void_p, ctypes.c_void_p, wt.DWORD)
+        psapi.GetProcessMemoryInfo.restype = wt.BOOL
         h = k32.OpenProcess(0x0410, False, int(pid))     # QUERY_INFORMATION | VM_READ
         if not h:
             h = k32.OpenProcess(0x1000, False, int(pid))  # LIMITED（至少能读内存以外）
@@ -34836,6 +36443,10 @@ def cli(argv=None):
         # Claude Desktop 的 args 写的是 --mcp-stdio（第 446 项），以前只认不带横线的，
         # 客户端一启动就被当成未知命令、打一行用法就退出（第 450 项实测发现）。
         sys.exit(ai_stdio_bridge())
+    # 第 553 项：OCR 显卡加速 worker 的兜底入口（正常走 app_window --ocr-worker）。
+    if cmd in ('ocr-worker', '--ocr-worker'):
+        import ocr_worker
+        sys.exit(ocr_worker.main(argv[1:]))
     _attach_console()
 
     if cmd == 'index':

@@ -27,6 +27,7 @@ from pathlib import Path
 APP_NAME = 'Memex'
 BASE_PORT = 8765
 PORT_TRIES = 12
+IDLE_SLEEP = 3600
 
 
 def _log(msg: str) -> None:
@@ -37,8 +38,8 @@ def _log(msg: str) -> None:
         d.mkdir(parents=True, exist_ok=True)
         with open(d / 'memex-mac.log', 'a', encoding='utf-8') as f:
             f.write('%s %s\n' % (time.strftime('%Y-%m-%d %H:%M:%S'), line))
-    except Exception:
-        pass
+    except Exception as e:
+        print('[memex-mac] 日志写入失败：%r' % (e,), file=sys.stderr, flush=True)
 
 
 def _port_free(port: int) -> bool:
@@ -76,20 +77,142 @@ def _single_instance_lock():
 
 def _start_backend(port: int):
     import brain
+    # macOS 用系统标题栏（左上角红黄绿）。Windows 那套自绘按钮在 WKWebView
+    # 里没有 pywebview 桥，点下去只会像坏按钮；这里直接把自绘标题栏关掉。
+    try:
+        brain.TITLEBAR_ACTIVE = False
+    except Exception as e:
+        _log('关闭自绘标题栏失败：%r' % (e,))
     srv = brain.make_server(port)
     t = threading.Thread(target=srv.serve_forever, daemon=True, name='memex-http')
     t.start()
     # 桌面进程里不弹 AI 确认小窗；mac 第一版没有对应窗口。
     try:
         brain.AI_POPUP = False
-    except Exception:
-        pass
+    except Exception as e:
+        _log('设置 AI_POPUP 失败：%r' % (e,))
     return srv
+
+
+class MacApi:
+    """给前端补上 macOS 真正能用的 pywebview 桥。
+
+    Windows 的 app_window 暴露了 titlebar_cmd / pick_folder / read_clipboard_image
+    等一串方法；pywebview 不写 js_api 时 window.pywebview.api 是 undefined，
+    前端所有 `bridge()?.xxx` 都会静默失败。这里只实现 Mac 第一版真正需要的，
+    不假装有托盘/热键/截图浮层。
+    """
+
+    def __init__(self) -> None:
+        self.window = None
+
+    def titlebar_cmd(self, cmd: str):
+        try:
+            if cmd == 'min':
+                self.window.minimize()
+            elif cmd == 'max':
+                self.window.maximize()
+            elif cmd == 'restore':
+                self.window.restore()
+            elif cmd == 'close':
+                self.window.destroy()
+            return {'ok': True}
+        except Exception as e:
+            return {'ok': False, 'err': str(e)}
+
+    def pick_folder(self):
+        try:
+            import webview
+            r = self.window.create_file_dialog(webview.FOLDER_DIALOG, allow_multiple=False)
+            return (r[0] if r else '') or ''
+        except Exception as e:
+            _log('pick_folder 失败：%r' % (e,))
+            return ''
+
+    def pick_file(self):
+        try:
+            import webview
+            r = self.window.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=False)
+            return (r[0] if r else '') or ''
+        except Exception as e:
+            _log('pick_file 失败：%r' % (e,))
+            return ''
+
+    def read_clipboard_image(self):
+        """从 macOS 剪贴板读图片；优先 AppKit，失败再退回 PIL。"""
+        try:
+            import base64
+            import io
+
+            # AppKit 是 macOS 自带，pywebview 依赖里已经有 pyobjc；直接读 pasteboard
+            # 比 ImageGrab 稳定，也不依赖 screencapture 的屏幕录制权限。
+            try:
+                from AppKit import NSPasteboard, NSPasteboardTypePNG, NSPasteboardTypeTIFF
+                pb = NSPasteboard.generalPasteboard()
+                data = pb.dataForType_(NSPasteboardTypePNG) or pb.dataForType_(NSPasteboardTypeTIFF)
+                if data:
+                    raw = bytes(data)
+                    from PIL import Image
+                    im = Image.open(io.BytesIO(raw))
+                    buf = io.BytesIO()
+                    im.convert('RGB').save(buf, format='PNG')
+                    return {'has_image': True,
+                            'data_url': 'data:image/png;base64,' +
+                                        base64.b64encode(buf.getvalue()).decode('ascii')}
+            except Exception as e:
+                _log('AppKit 读剪贴板失败，改试 PIL：%r' % (e,))
+
+            from PIL import ImageGrab
+            im = ImageGrab.grabclipboard()
+            if im is None or not hasattr(im, 'save'):
+                return {'has_image': False}
+            buf = io.BytesIO()
+            im.convert('RGB').save(buf, format='PNG')
+            return {'has_image': True,
+                    'data_url': 'data:image/png;base64,' + base64.b64encode(buf.getvalue()).decode('ascii')}
+        except Exception as e:
+            _log('read_clipboard_image 失败：%r' % (e,))
+            return {'has_image': False}
+
+    def hide_main(self):
+        try:
+            self.window.hide()
+            return True
+        except Exception:
+            return False
+
+    def reveal(self, p: str):
+        """在 Finder 中显示。Windows 版用 explorer /select，这里用 open -R。"""
+        try:
+            if not p or not os.path.exists(p):
+                return False
+            import subprocess
+            subprocess.Popen(['open', '-R', p])
+            return True
+        except Exception as e:
+            _log('reveal 失败：%r' % (e,))
+            return False
+
+    def set_dark(self, _dark: bool, _bg: str | None = None):
+        # macOS 用系统原生标题栏，窗口外框由系统画；前端调这个只是保持接口一致。
+        return True
+
+    def open_mini(self):
+        # P5 的独立快搜窗还没搬；返回 False，前端会留在主窗。
+        return False
+
+    def set_tray_visible(self, _visible: bool):
+        # macOS 第一版没有托盘；设置页已按平台隐藏。
+        return False
+
+    def restart_app(self):
+        return {'ok': False, 'err': 'macOS 第一版请在 Dock 退出后重开'}
 
 
 def _open_window(url: str) -> None:
     import webview
-    webview.create_window(
+    api = MacApi()
+    window = webview.create_window(
         APP_NAME,
         url,
         width=1280,
@@ -97,7 +220,9 @@ def _open_window(url: str) -> None:
         min_size=(900, 600),
         resizable=True,
         text_select=True,
+        js_api=api,
     )
+    api.window = window
     webview.start(debug=False)
 
 
@@ -131,11 +256,11 @@ def main(argv=None) -> int:
             # CI 用它判断“后端真的起来了”，不要依赖窗口。
             print('READY %s' % url, flush=True)
             while True:
-                time.sleep(3600)
+                time.sleep(IDLE_SLEEP)
         if args.no_browser:
             _log('no-browser: %s' % url)
             while True:
-                time.sleep(3600)
+                time.sleep(IDLE_SLEEP)
         try:
             _open_window(url)
         except Exception as e:
@@ -143,7 +268,7 @@ def main(argv=None) -> int:
             _log(traceback.format_exc())
             webbrowser.open(url)
             while True:
-                time.sleep(3600)
+                time.sleep(IDLE_SLEEP)
         return 0
     except KeyboardInterrupt:
         return 0
@@ -152,13 +277,13 @@ def main(argv=None) -> int:
             try:
                 srv.shutdown()
                 srv.server_close()
-            except Exception:
-                pass
+            except Exception as e:
+                _log('HTTP 服务关闭失败：%r' % (e,))
         if lock is not None:
             try:
                 lock.close()
-            except Exception:
-                pass
+            except Exception as e:
+                _log('单实例锁释放失败：%r' % (e,))
 
 
 if __name__ == '__main__':

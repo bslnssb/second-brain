@@ -45,6 +45,55 @@ export const CMD_GROUP_LABEL: Record<CmdGroup, string> = {
 
 export type ParsedCmd = { def: CmdDef; arg: string }
 
+/* ---------------------- 第 506 项：单条命令启停 ---------------------- */
+
+const CMD_OFF_KEY = 'sb_cmd_disabled'
+export const CMD_CHANGED_EVENT = 'memex-commands-changed'
+
+/** 停用的命令 id。存 localStorage，坏了就当全部启用，不能因为一条脏数据把命令锁死。 */
+export function disabledCommands(): Set<string> {
+  try {
+    if (typeof window === 'undefined') return new Set()
+    const raw = window.localStorage.getItem(CMD_OFF_KEY)
+    const arr = raw ? JSON.parse(raw) : []
+    const known = new Set(COMMANDS.map((c) => c.id))
+    return new Set(
+      (Array.isArray(arr) ? arr : []).filter(
+        (x): x is string => typeof x === 'string' && known.has(x),
+      ),
+    )
+  } catch {
+    return new Set()
+  }
+}
+
+export function isCommandEnabled(id: string): boolean {
+  return !disabledCommands().has(id)
+}
+
+/** 设置页勾选框：关掉后同一关键字不再被当成命令，会退回普通文件搜索。 */
+export function setCommandEnabled(id: string, on: boolean): void {
+  const off = disabledCommands()
+  if (on) off.delete(id)
+  else off.add(id)
+  try {
+    window.localStorage.setItem(CMD_OFF_KEY, JSON.stringify([...off].sort()))
+  } catch {
+    /* 隐私模式/存储满：本次仍生效，只是下次打开恢复启用 */
+  }
+  try {
+    window.dispatchEvent(new Event(CMD_CHANGED_EVENT))
+  } catch {
+    /* 非浏览器环境（测试）没有 window 事件，不影响解析 */
+  }
+}
+
+/** 主窗用这个：停用的关键字不弹命令条，按普通搜索词处理。 */
+export function parseEnabledCommand(q: string): ParsedCmd | null {
+  const p = parseCommand(q)
+  return p && isCommandEnabled(p.def.id) ? p : null
+}
+
 /**
  * 只认「完整关键字」或「完整关键字 + 空格 + 参数」。
  * 不做前缀补全：输入 `s` 时列表里不会突然冒出 shutdown，避免误按回车关机。

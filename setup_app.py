@@ -5,6 +5,7 @@
 双击 → 选安装位置 → 装好 → 建快捷方式 → 直接启动。
 装完之后程序、数据库、设置都在你选的那个文件夹里（写不进去会自动退到 LOCALAPPDATA）。
 """
+import logging
 import os
 import shutil
 import subprocess
@@ -17,11 +18,16 @@ from pathlib import Path
 APP_ZH = 'Memex'
 APP_EN = 'Memex'
 DIR_NAME = 'Memex'   # 安装目录固定英文名，不跟界面语言变
-VERSION = '0.9.85'
+VERSION = '0.9.86'
 
 SILENT = os.environ.get('SB_SILENT') == '1'
 NO_LAUNCH = os.environ.get('SB_NO_LAUNCH') == '1'
 FORCE_DIR = os.environ.get('SB_INSTALL_DIR')
+
+# 安装器的等待节奏：UAC 是人的操作，不能靠一次 WaitForSingleObject 赌。
+# 放在这里而不是 tuning.py —— 安装器是独立 exe，payload 里没有 tuning。
+ADMIN_POLL_GAP = 0.4
+ADMIN_WAKE_GAP = 0.5
 
 # WebView2 运行时：Win11 和打了补丁的 Win10 自带，但 LTSC 2019 / Server /
 # 各种精简版系统**没有**。缺它的话装完双击是白屏或闪退，用户根本不知道
@@ -419,6 +425,133 @@ def _launch(exe):
         pass
 
 
+ADMIN_TASK = 'MemexAdminAutostart'
+
+
+def admin_plan(checked, exists, force_dir=False, disabled=False):
+    """安装时怎么处理管理员启动：skip / exists / create。
+
+    纯函数，测试用；也避免 worker 里一长串 if 把「更新时别重复弹 UAC」写丢。
+    """
+    if force_dir or disabled:
+        return 'skip'
+    if exists:
+        return 'exists'
+    return 'create' if checked else 'skip'
+
+
+def admin_task_exists():
+    """最高权限计划任务在不在。查询不需要管理员。"""
+    try:
+        p = subprocess.run(['schtasks', '/Query', '/TN', ADMIN_TASK],
+                           capture_output=True, text=True, errors='replace',
+                           timeout=15, creationflags=0x08000000)
+        return p.returncode == 0
+    except Exception:
+        return False
+
+
+def admin_task_matches(exe):
+    """任务里的 exe 是不是当前这份。
+
+    只看「任务存在」不够：旧版卸载器不删任务，卸载后重装到别的目录，
+    任务还指着已经不存在的旧 exe，必须重建而不是当成已设置。
+    """
+    try:
+        p = subprocess.run(['schtasks', '/Query', '/TN', ADMIN_TASK, '/XML'],
+                           capture_output=True, text=True, errors='replace',
+                           timeout=15, creationflags=0x08000000)
+        if p.returncode != 0:
+            return False
+        import html
+        return str(Path(exe)).lower() in html.unescape(p.stdout or '').lower()
+    except Exception:
+        return False
+
+
+def enable_admin_autostart(exe, timeout=120):
+    """让刚装好的 Memex 自己注册「登录即以最高权限启动」的计划任务。
+
+    安装器本身不申请管理员（装到当前用户、不碰 Program Files），所以这里用
+    ShellExecuteW runas 调 `Memex.exe --admin-autostart on`，由程序自己建任务、
+    顺手拆掉 HKCU Run —— 两份自启会抢单实例锁，这正是「开机有时是普通权限」的根因。
+
+    返回：ok / declined（用户拒绝 UAC）/ failed / timeout。
+    """
+    exe = Path(exe)
+    state = exe.parent / 'admin_autostart.json'
+    try:
+        st0 = state.stat()
+        before_sig = (st0.st_mtime_ns, st0.st_size)
+        before_raw = state.read_bytes()
+    except OSError:
+        before_sig = None
+        before_raw = b''
+    try:
+        import ctypes
+        se = ctypes.windll.shell32.ShellExecuteW
+        se.restype = ctypes.c_void_p
+        se.argtypes = (ctypes.c_void_p, ctypes.c_wchar_p, ctypes.c_wchar_p,
+                       ctypes.c_wchar_p, ctypes.c_wchar_p, ctypes.c_int)
+        rc = se(None, 'runas', str(exe), '--admin-autostart on', str(exe.parent), 1)
+        if int(rc or 0) <= 32:
+            return 'declined'
+    except Exception:
+        return 'failed'
+    end = time.time() + timeout
+    while time.time() < end:
+        try:
+            if state.exists():
+                st1 = state.stat()
+                sig = (st1.st_mtime_ns, st1.st_size)
+                raw = state.read_bytes()
+                if sig != before_sig or raw != before_raw:
+                    import json
+                    data = json.loads(raw.decode('utf-8', 'replace'))
+                    return 'ok' if data.get('ok') else 'failed'
+        except Exception:
+            logging.debug('读取 admin_autostart 状态失败', exc_info=True)
+        time.sleep(ADMIN_POLL_GAP)
+    return 'timeout'
+
+
+def wake_main_window(timeout=25.0):
+    """计划任务起来的是 `--silent` 实例，发一次命名事件把主窗叫出来。"""
+    try:
+        import ctypes
+        k = ctypes.WinDLL('kernel32', use_last_error=True)
+        k.OpenEventW.restype = ctypes.c_void_p
+        k.OpenEventW.argtypes = (ctypes.c_ulong, ctypes.c_int, ctypes.c_wchar_p)
+        k.SetEvent.argtypes = (ctypes.c_void_p,)
+        k.CloseHandle.argtypes = (ctypes.c_void_p,)
+        end = time.time() + timeout
+        while time.time() < end:
+            h = k.OpenEventW(0x0002, False, 'SecondBrain_Activate_v1')
+            if h:
+                k.SetEvent(ctypes.c_void_p(h))
+                k.CloseHandle(ctypes.c_void_p(h))
+                return True
+            time.sleep(ADMIN_WAKE_GAP)
+    except Exception:
+        logging.debug('唤醒主窗失败', exc_info=True)
+    return False
+
+
+def launch_admin(exe):
+    """装完直接以管理员身份打开：跑计划任务，再唤醒主窗。失败才退回普通启动。"""
+    try:
+        p = subprocess.run(['schtasks', '/Run', '/TN', ADMIN_TASK],
+                           capture_output=True, text=True, errors='replace',
+                           timeout=15, creationflags=0x08000000)
+        if p.returncode != 0:
+            _launch(exe)
+            return
+    except Exception:
+        _launch(exe)
+        return
+    wake_main_window()
+
+
 def install_cli(payload, dest, lang='zh'):
     def p(done, total, name):
         if done % 100 == 0 or done == total:
@@ -560,6 +693,10 @@ def memex_running():
 
 def close_memex():
     try:
+        # 提权实例 taskkill 不掉（拒绝访问），先让计划任务把它结束；
+        # 否则覆盖安装时 exe 还被占用，装完又撞单实例锁。
+        subprocess.run(['schtasks', '/End', '/TN', 'MemexAdminAutostart'],
+                       capture_output=True, timeout=15, creationflags=0x08000000)
         subprocess.run(['taskkill', '/F', '/IM', 'Memex.exe'],
                        capture_output=True, timeout=15)
         time.sleep(1.2)
@@ -585,7 +722,13 @@ U = {
         'done': '装好了：%s', 'open': '打开 Memex',
         'sc_ok': '已创建桌面快捷方式', 'sc_no': '没能创建快捷方式（可以直接双击目录里的 exe）',
         'as_ok': '已设置开机启动', 'as_no': '未开启开机启动（可在设置里打开）',
-        'foot': '装到当前用户，不需要管理员权限',
+        'admin': '开机时以管理员身份启动（推荐）',
+        'admin_wait': '正在设置管理员启动，请在 UAC 窗口点「是」…',
+        'admin_hint': '全盘实时索引 · 需一次 UAC 确认',
+        'admin_ok': '已设置管理员启动（全盘每个分区实时索引）',
+        'admin_no': '未开启管理员启动（进应用后可在顶部提示条里开）',
+        'admin_bad': '管理员启动没设置成功（可进应用后再开）',
+        'foot': '装到当前用户；管理员启动只需一次 UAC，之后开机不再询问',
         'upd_lock': '已检测到安装，目录固定在这里：升级只覆盖程序文件，索引和设置都会保留。',
         'update': '更新', 'updating': '正在更新…',
         'bad_dir': '这个文件夹写不进去，换一个吧', 'failed': '安装失败：%s',
@@ -614,7 +757,13 @@ U = {
         'done': 'Done: %s', 'open': 'Open Memex',
         'sc_ok': 'Desktop shortcut created', 'sc_no': 'No shortcut (you can run the exe in that folder)',
         'as_ok': 'Starts with Windows', 'as_no': 'Will not start with Windows (can enable later in Settings)',
-        'foot': 'Installs for the current user — no admin rights needed',
+        'admin': 'Start as administrator at login (recommended)',
+        'admin_wait': 'Setting up administrator startup — click Yes in the UAC prompt…',
+        'admin_hint': 'Live index of every drive · one UAC prompt',
+        'admin_ok': 'Administrator startup enabled (every drive indexed live)',
+        'admin_no': 'Administrator startup not enabled (you can turn it on from the banner in the app)',
+        'admin_bad': 'Could not enable administrator startup (you can try again in the app)',
+        'foot': 'Installs for the current user — administrator startup needs one UAC prompt, then never again',
         'upd_lock': 'Existing install found, the folder is fixed: updating only replaces program files, your index and settings stay.',
         'update': 'Update', 'updating': 'Updating…',
         'bad_dir': 'That folder is not writable, pick another', 'failed': 'Install failed: %s',
@@ -643,7 +792,13 @@ U = {
         'done': 'Listo: %s', 'open': 'Abrir Memex',
         'sc_ok': 'Acceso directo creado', 'sc_no': 'Sin acceso directo (puedes abrir el exe de la carpeta)',
         'as_ok': 'Se inicia con Windows', 'as_no': 'No se iniciará con Windows (puedes activarlo luego)',
-        'foot': 'Se instala para el usuario actual, sin permisos de administrador',
+        'admin': 'Iniciar como administrador al arrancar (recomendado)',
+        'admin_wait': 'Configurando el inicio como administrador: pulsa Sí en el aviso de UAC…',
+        'admin_hint': 'Índice en vivo de todos los discos · un aviso de UAC',
+        'admin_ok': 'Inicio como administrador activado (todos los discos en vivo)',
+        'admin_no': 'Inicio como administrador no activado (puedes activarlo desde el aviso de la app)',
+        'admin_bad': 'No se pudo activar el inicio como administrador (puedes intentarlo en la app)',
+        'foot': 'Se instala para el usuario actual; el inicio como administrador pide un UAC y luego no vuelve a preguntar',
         'upd_lock': 'Instalación existente detectada: la carpeta queda fija. Actualizar solo reemplaza los programas; tu índice y ajustes se conservan.',
         'update': 'Actualizar', 'updating': 'Actualizando…',
         'bad_dir': 'Esa carpeta no se puede escribir, elige otra', 'failed': 'Error al instalar: %s',
@@ -672,7 +827,13 @@ U = {
         'done': 'Pronto: %s', 'open': 'Abrir o Memex',
         'sc_ok': 'Atalho criado', 'sc_no': 'Sem atalho (você pode abrir o exe da pasta)',
         'as_ok': 'Inicia com o Windows', 'as_no': 'Não inicia com o Windows (pode ativar depois)',
-        'foot': 'Instala para o usuário atual, sem precisar de administrador',
+        'admin': 'Iniciar como administrador ao ligar (recomendado)',
+        'admin_wait': 'Configurando o início como administrador — clique Sim no aviso do UAC…',
+        'admin_hint': 'Índice ao vivo de todos os discos · um aviso do UAC',
+        'admin_ok': 'Início como administrador ativado (todos os discos ao vivo)',
+        'admin_no': 'Início como administrador não ativado (você pode ativar pelo aviso no app)',
+        'admin_bad': 'Não foi possível ativar o início como administrador (tente no app)',
+        'foot': 'Instala para o usuário atual — o início como administrador pede um UAC e depois não pergunta mais',
         'upd_lock': 'Instalação existente encontrada: a pasta fica fixa. Atualizar só substitui os arquivos do programa; seu índice e configurações ficam.',
         'update': 'Atualizar', 'updating': 'Atualizando…',
         'bad_dir': 'Essa pasta não permite gravação, escolha outra', 'failed': 'Falha na instalação: %s',
@@ -701,7 +862,13 @@ U = {
         'done': 'हो गया: %s', 'open': 'Memex खोलें',
         'sc_ok': 'शॉर्टकट बन गया', 'sc_no': 'शॉर्टकट नहीं बना (फ़ोल्डर का exe सीधे खोल सकते हैं)',
         'as_ok': 'Windows के साथ शुरू होगा', 'as_no': 'Windows के साथ शुरू नहीं होगा (सेटिंग से बाद में चालू करें)',
-        'foot': 'मौजूदा उपयोगकर्ता के लिए इंस्टॉल, एडमिन अधिकार नहीं चाहिए',
+        'admin': 'लॉगिन पर एडमिनिस्ट्रेटर के रूप में शुरू करें (सुझाव)',
+        'admin_wait': 'एडमिनिस्ट्रेटर स्टार्टअप सेट हो रहा है — UAC में “हाँ” दबाएँ…',
+        'admin_hint': 'हर ड्राइव का लाइव इंडेक्स · एक UAC पुष्टि',
+        'admin_ok': 'एडमिनिस्ट्रेटर स्टार्टअप चालू (हर ड्राइव लाइव इंडेक्स)',
+        'admin_no': 'एडमिनिस्ट्रेटर स्टार्टअप चालू नहीं (ऐप के बैनर से चालू कर सकते हैं)',
+        'admin_bad': 'एडमिनिस्ट्रेटर स्टार्टअप सेट नहीं हो सका (ऐप में फिर कोशिश करें)',
+        'foot': 'मौजूदा उपयोगकर्ता के लिए इंस्टॉल; एडमिनिस्ट्रेटर स्टार्टअप में एक UAC, फिर दोबारा नहीं',
         'upd_lock': 'मौजूदा इंस्टॉल मिला: फ़ोल्डर तय है। अपडेट सिर्फ़ प्रोग्राम फ़ाइलें बदलता है; आपका इंडेक्स और सेटिंग्स बने रहते हैं।',
         'update': 'अपडेट', 'updating': 'अपडेट हो रहा है…',
         'bad_dir': 'इस फ़ोल्डर में लिखा नहीं जा सकता, दूसरा चुनें', 'failed': 'इंस्टॉल विफल: %s',
@@ -926,8 +1093,9 @@ def install_gui(payload, lang):
 
     # ── 自绘复选框（原生 Checkbutton 的系统方块是「土」的主要来源）──
     class Check:
-        def __init__(self, parent, var, key):
+        def __init__(self, parent, var, key, cmd=None):
             self.var = var
+            self.cmd = cmd
             self.cv = tk.Canvas(parent, width=16, height=16, bg=BG, highlightthickness=0,
                                 bd=0, cursor='hand2')
             self.lbl = tk.Label(parent, bg=BG, fg=INK, font=('Microsoft YaHei UI', 9),
@@ -940,6 +1108,8 @@ def install_gui(payload, lang):
 
         def toggle(self):
             self.var.set(not self.var.get())
+            if self.cmd:
+                self.cmd()
 
         def draw(self):
             c = self.cv
@@ -956,8 +1126,19 @@ def install_gui(payload, lang):
 
     keep = tk.BooleanVar(value=True)
     boot = tk.BooleanVar(value=True)
+    _inst0 = installed_dir()
+    _base0 = Path(_inst0[0]) if _inst0 else dest
+    # 只有「已装过 + 任务指向这份安装」才显示已设置；全新安装即使有旧任务，
+    # 也让用户看到勾选框（自定义目录时 worker 会按新路径重建）。
+    st['admin_on'] = bool(_inst0) and admin_task_matches(_base0 / 'Memex.exe')
+    adm = tk.BooleanVar(value=not st['admin_on'])
     chk_keep = Check(p2, keep, 'keep')
-    chk_boot = Check(p2, boot, 'boot')
+    chk_boot = Check(p2, boot, 'boot', cmd=lambda: boot.get() or adm.set(False))
+    chk_adm = Check(p2, adm, 'admin', cmd=lambda: adm.get() and boot.set(True))
+    # 「推荐」两个字单独用琥珀色，跟复选框正文区分开，别把整句染成告警色
+    admin_hint = tk.Label(p2, bg=BG, fg='#b26a00',
+                          font=('Microsoft YaHei UI', 8))
+    texts.append((admin_hint, 'admin_hint'))
 
     app_lang_lbl = tk.Label(p2, bg=BG, fg=SUB, font=('Microsoft YaHei UI', 9))
     texts.append((app_lang_lbl, 'applang'))
@@ -1034,7 +1215,19 @@ def install_gui(payload, lang):
         app_lang_lbl.place(x=364, y=y + 1)
         app_lang_btn.place(x=364 + 56, y=y - 3)
         app_lang_btn.configure(text=dict(APP_LANGS)[st['applang']])
-        y += 40
+        y += 32
+        if st.get('admin_on'):
+            # 更新场景：任务已经在了，别再摆一个勾选框让人以为能在这里关
+            chk_adm.cv.place_forget()
+            chk_adm.lbl.place_forget()
+            admin_hint.place(x=36, y=y, width=468)
+            admin_hint.configure(text=tr('admin_ok'), fg='#1a7f37')
+            y += 28
+        else:
+            chk_adm.place(36, y)
+            admin_hint.place(x=60, y=y + 22, width=444)
+            admin_hint.configure(text=tr('admin_hint'), fg='#b26a00')
+            y += 52
         bar_cv.place(x=36, y=y, width=468, height=6)
         if last['pct'] <= 0:
             bar_cv.place_forget()
@@ -1170,7 +1363,11 @@ def install_gui(payload, lang):
         go_btn.configure(bg=ACC if not b else '#c8d2f8')
 
     def open_app():
-        if st['exe']:
+        if not st['exe']:
+            return
+        if st.get('admin_res') == 'ok' or st.get('admin_on'):
+            launch_admin(st['exe'])
+        else:
             _launch(st['exe'])
 
     def go():
@@ -1180,7 +1377,7 @@ def install_gui(payload, lang):
             open_app()
             root.destroy()
             return
-        target = Path(get_path())
+        target = Path(get_path()).resolve()
         if st['installed']:
             old, ver = st['installed']
             zh = st['lang'] == 'zh'
@@ -1219,22 +1416,38 @@ def install_gui(payload, lang):
             hint_lbl.configure(text='payload.zip: %d entries · main exe %s'
                                     % (n, 'ok' if has_exe else 'MISSING'))
             return
-        threading.Thread(target=worker, args=(target,), daemon=True).start()
+        threading.Thread(target=worker, args=(target, keep.get(), boot.get(), adm.get()),
+                         daemon=True).start()
 
-    def finish_ok(target, exe, sc, auto):
+    def finish_ok(target, exe, sc, auto, admin_res=''):
         st['done'] = True
         st['exe'] = exe
         st['sc'] = sc
+        st['admin_res'] = admin_res
         last['pct'] = 1.0
         rebar()
+
+        def result_hint():
+            out = [tr('sc_ok') if sc else tr('sc_no')]
+            if admin_res == 'ok':
+                out.append(tr('admin_ok'))
+            elif admin_res == 'declined':
+                out.append(tr('admin_no'))
+            elif admin_res:
+                out.append(tr('admin_bad'))
+            elif auto:
+                out.append(tr('as_ok'))
+            else:
+                out.append(tr('as_no'))
+            return '\n'.join(out)
+
         wv = wv2_version()
         if not wv:
             zh = st['lang'] == 'zh'
             status.configure(text='已安装，但还缺 WebView2 运行时' if zh
                                  else 'Installed, but WebView2 Runtime is missing',
                              fg='#b26a00')
-            hint_lbl.configure(text=(tr('sc_ok') if sc else tr('sc_no')) + '\n'
-                                    + (tr('as_ok') if auto else tr('as_no')))
+            hint_lbl.configure(text=result_hint())
             try:
                 go_btn.configure(text=('下载 WebView2' if zh else 'Get WebView2'),
                                  bg=ACC, cursor='hand2')
@@ -1257,8 +1470,7 @@ def install_gui(payload, lang):
                 pass
             return
         status.configure(text=trf('done', target), fg='#1a7f37')
-        hint_lbl.configure(text=(tr('sc_ok') if sc else tr('sc_no')) + '\n'
-                                + (tr('as_ok') if auto else tr('as_no')))
+        hint_lbl.configure(text=result_hint())
         go_btn.configure(text=tr('open'), bg=ACC)
         set_busy(False)
         if not NO_LAUNCH:
@@ -1270,7 +1482,7 @@ def install_gui(payload, lang):
         rebar()
         status.configure(text=trf('failed', err), fg='#c0392b')
 
-    def worker(target):
+    def worker(target, keep_on, boot_on, admin_on):
         try:
             def prog(done, total, name):
                 last['pct'] = done / max(total, 1)
@@ -1290,11 +1502,22 @@ def install_gui(payload, lang):
                                    else tr('empty_pack'))
             write_lang(target, st.get('applang') or st['lang'])
             sc = False
-            if (keep.get() and not FORCE_DIR
+            if (keep_on and not FORCE_DIR
                     and os.environ.get('SB_NO_SHORTCUT') != '1'):
                 sc = make_shortcut(exe, DIR_NAME)
-            auto = set_autostart(exe, boot.get())
-            root.after(0, lambda: finish_ok(target, exe, sc, auto))
+            plan = admin_plan(admin_on, admin_task_matches(exe), bool(FORCE_DIR),
+                              os.environ.get('SB_NO_ADMIN') == '1')
+            admin_res = ''
+            if plan == 'exists':
+                admin_res = 'ok'
+            elif plan == 'create':
+                root.after(0, lambda: status.configure(text=tr('admin_wait'),
+                                                       fg='#b26a00'))
+                admin_res = enable_admin_autostart(exe)
+            # 管理员任务本身是 ONLOGON，已经覆盖开机启动；再写 HKCU Run 会两份自启抢锁
+            auto = True if admin_res == 'ok' else set_autostart(exe, boot_on)
+            root.after(0, lambda r=admin_res, a=auto:
+                       finish_ok(target, exe, sc, a, r))
         except Exception as e:
             root.after(0, lambda err=e: finish_err(err))
 

@@ -8,6 +8,7 @@
 5. 针对高 DPI 与多显示器进行像素级校准，杜绝位移与缩放模糊。
 """
 
+import breadcrumb  # 第 543 项：遮罩窗的失败要留痕（这块最容易「静默白屏」）
 import io
 import os
 import tempfile
@@ -22,14 +23,24 @@ try:
     import System
     from System.Windows.Forms import (
         Form, FormBorderStyle, FormStartPosition, Cursors, Screen,
-        MouseButtons, Keys, DialogResult, SystemInformation, ControlStyles
+        MouseButtons, Keys, DialogResult, SystemInformation, ControlStyles, Timer
     )
     from System.Drawing import (
         Color, SolidBrush, Pen, Rectangle, Bitmap, Graphics, Point, Size, Font, FontStyle, Brushes
     )
+    # 第 538 项：背景位图改成「句柄关闭即删」的文件流（见 SnipOverlayForm.__init__）
+    from System.IO import FileStream, FileMode, FileAccess, FileShare, FileOptions
     HAS_WINFORMS = True
 except Exception:
     HAS_WINFORMS = False
+
+# 第 531 项：静置自动退出。以前浮层会一直挂在全屏置顶位置，用户去干别的回来发现
+# 桌面被一张半透明遮罩压着，只能右键关（主线程忙的时候连右键都要等）。
+# 现在 12 秒没有任何鼠标/键盘动作就自己撤，左上角常驻一行「Esc 取消」的小字。
+# 第 535 项：原来是 5 秒 —— 用户框选前盯着屏幕找目标，一停就超时，浮层自己没了；
+# 再按一次热键又弹一次，来回几次就成了「截图一直在弹」。12 秒足够决定框哪块，
+# 真走开也不会一直挂着一层全屏遮罩。
+IDLE_LIMIT = 12.0
 
 # 第 369 项：最近一次框选的屏幕矩形 (x, y, w, h)，WinForms 屏幕坐标（= DIP）。
 # 截图翻译要把译文卡片贴在选区原位，必须知道选区在哪 —— 以前只回图，位置信息随窗销毁丢了。
@@ -48,7 +59,13 @@ if HAS_WINFORMS:
             os.makedirs(tmp_dir, exist_ok=True)
             self._tmp_bmp = os.path.join(tmp_dir, f'snip_bg_{os.getpid()}_{int(time.time()*1000)}.bmp')
             pil_bg.save(self._tmp_bmp, format='BMP')
-            self.bg_bmp = Bitmap(self._tmp_bmp)
+            # 第 538 项：DeleteOnClose。以前只在 Dispose 里 os.unlink，而部署时
+            # Stop-Process -Force 不会走 Dispose —— 一天就在 %TEMP%\MemexSnip 里
+            # 攒下 573 个文件 / 974 MB，每张还是 24.8 MB 的 2560×1440 全屏位图。
+            # 改成「句柄关闭即删」：进程正常退出、被杀、崩溃，文件都由系统回收。
+            self._bmp_stream = FileStream(self._tmp_bmp, FileMode.Open, FileAccess.Read,
+                                          FileShare.Read, 4096, FileOptions.DeleteOnClose)
+            self.bg_bmp = Bitmap(self._bmp_stream)
 
             # 开启双缓冲防闪烁 + 自定义绘制
             self.SetStyle(
@@ -92,7 +109,17 @@ if HAS_WINFORMS:
             self.mask_brush = SolidBrush(Color.FromArgb(95, 0, 0, 0))
             self.border_pen = Pen(Color.FromArgb(255, 79, 110, 247), 2)
             self.tip_brush = SolidBrush(Color.FromArgb(220, 24, 27, 33))
+            self.hint_brush = SolidBrush(Color.FromArgb(190, 24, 27, 33))
             self.font = Font("Segoe UI", 9.0, FontStyle.Regular)
+            self.small_font = Font("Segoe UI", 8.5, FontStyle.Regular)
+
+            # 第 531 项：静置计时。last_active 在每次鼠标/键盘动作时刷新，
+            # 计时器 250ms 走一次，够 5 秒没动静就自己关掉，免得遮罩赖在屏幕上。
+            self.last_active = time.monotonic()
+            self._idle_left = int(IDLE_LIMIT)
+            self.timer = Timer()
+            self.timer.Interval = 250
+            self.timer.Tick += self._handle_tick
 
             # 必须绑定 .NET public events（Python.NET 中无法直接重写 C# protected virtual 方法）
             self.Paint += self._handle_paint
@@ -101,6 +128,44 @@ if HAS_WINFORMS:
             self.MouseUp += self._handle_mouse_up
             self.MouseDoubleClick += self._handle_double_click
             self.KeyDown += self._handle_key_down
+            self.Shown += self._handle_shown
+
+        def _handle_shown(self, sender, e):
+            try:
+                self.Activate()
+                self.Focus()
+            except Exception:
+                pass
+            self.last_active = time.monotonic()
+            try:
+                self.timer.Start()
+            except Exception:
+                pass
+
+        def _touch(self):
+            self.last_active = time.monotonic()
+            if self._idle_left < int(IDLE_LIMIT):
+                self._idle_left = int(IDLE_LIMIT)
+                self.Invalidate()
+
+        def _handle_tick(self, sender, e):
+            try:
+                # 正在拖拽 = 用户在场，不计静置（手按着不放不代表人走了）
+                if self.is_dragging:
+                    self.last_active = time.monotonic()
+                    return
+                left = IDLE_LIMIT - (time.monotonic() - self.last_active)
+                if left <= 0:
+                    self.timer.Stop()
+                    self.DialogResult = DialogResult.Cancel
+                    self.Close()
+                    return
+                n = max(1, int(left + 0.999))
+                if n != self._idle_left:
+                    self._idle_left = n
+                    self.Invalidate()
+            except Exception:
+                pass
 
         def _calc_rect(self):
             if not self.start_p or not self.cur_p:
@@ -164,10 +229,19 @@ if HAS_WINFORMS:
                 else:
                     # 未拖拽选区时全屏半透明遮罩
                     g.FillRectangle(self.mask_brush, rect_screen)
+
+                # 4. 第 531 项：左上角常驻提示 —— 遮罩一出来就告诉用户怎么撤，
+                # 以前只有拖出选区才看得到操作提示，什么都不做只能干等或右键摸索。
+                #    末尾带倒计时，用户知道它会不会自己消失。
+                hint = f"Esc 取消 · 右键取消 · {self._idle_left}s 无操作自动退出"
+                hs = g.MeasureString(hint, self.small_font)
+                g.FillRectangle(self.hint_brush, 12, 12, int(hs.Width) + 12, int(hs.Height) + 8)
+                g.DrawString(hint, self.small_font, Brushes.White, 18, 16)
             except Exception:
                 pass
 
         def _handle_mouse_down(self, sender, e):
+            self._touch()
             if e.Button == MouseButtons.Right:
                 self.DialogResult = DialogResult.Cancel
                 self.Close()
@@ -181,11 +255,13 @@ if HAS_WINFORMS:
                 self.Invalidate()
 
         def _handle_mouse_move(self, sender, e):
+            self._touch()
             if self.is_dragging:
                 self.cur_p = e.Location
                 self.Invalidate()
 
         def _handle_mouse_up(self, sender, e):
+            self._touch()
             if e.Button == MouseButtons.Left and self.is_dragging:
                 self.is_dragging = False
                 self.Capture = False
@@ -198,6 +274,7 @@ if HAS_WINFORMS:
                     self.Invalidate()
 
         def _handle_double_click(self, sender, e):
+            self._touch()
             if e.Button == MouseButtons.Left:
                 x, y, w, h = self._calc_rect()
                 if w > 8 and h > 8:
@@ -209,6 +286,7 @@ if HAS_WINFORMS:
                     self.Close()
 
         def _handle_key_down(self, sender, e):
+            self._touch()
             if e.KeyCode == Keys.Escape:
                 self.DialogResult = DialogResult.Cancel
                 self.Close()
@@ -224,6 +302,10 @@ if HAS_WINFORMS:
 
         def _confirm(self, x, y, w, h):
             global LAST_RECT
+            try:
+                self.timer.Stop()
+            except Exception:
+                pass
             try:
                 cw = max(1, self.ClientSize.Width)
                 ch = max(1, self.ClientSize.Height)
@@ -250,11 +332,28 @@ if HAS_WINFORMS:
 
         def Dispose(self, disposing=True):
             try:
+                if getattr(self, 'timer', None):
+                    self.timer.Stop()
+                    self.timer.Dispose()
+            except Exception:
+                pass
+            try:
                 if self.mask_brush: self.mask_brush.Dispose()
                 if self.border_pen: self.border_pen.Dispose()
                 if self.tip_brush: self.tip_brush.Dispose()
+                if getattr(self, 'hint_brush', None): self.hint_brush.Dispose()
                 if self.font: self.font.Dispose()
+                if getattr(self, 'small_font', None): self.small_font.Dispose()
                 if self.bg_bmp: self.bg_bmp.Dispose()
+            except Exception:
+                pass
+            # 第 538 项：位图先释放，再关文件流 —— DeleteOnClose 在这个句柄关闭时
+            # 就把 snip_bg_*.bmp 删掉，不必依赖下面那次 os.unlink（那条清理一次
+            # 都没跑成过：文件被 GDI+ 锁着时 unlink 必然失败）。
+            try:
+                if getattr(self, '_bmp_stream', None) is not None:
+                    self._bmp_stream.Dispose()
+                    self._bmp_stream = None
             except Exception:
                 pass
             try:
@@ -268,8 +367,49 @@ if HAS_WINFORMS:
                 pass
 
 
+def cleanup_stale(bmp_age=3600.0, png_age=21600.0):
+    """第 538 项：清掉历史版本留在 %TEMP%\\MemexSnip 的垃圾。
+
+    旧版把全屏位图写成文件、只靠 Dispose 里的 unlink 删，进程被强杀就永久留着：
+    实测一天攒到 **573 个文件 / 974 MB**。新版有 DeleteOnClose 兜底，但旧文件不会
+    自己消失，所以启动预热时顺手扫一遍。
+
+    只动这个目录、只删自己命名的 snip_bg_*.bmp / snip_*.png，且分两档：
+    - bmp：超过 1 小时就删（它只服务于那一次截图，早就没用了）；
+    - png：超过 6 小时才删（这张图可能是剪贴板 CF_HDROP 的落点，
+      用户半小时内还在粘贴的话不能动）。
+    """
+    try:
+        d = os.path.join(tempfile.gettempdir(), 'MemexSnip')
+        if not os.path.isdir(d):
+            return 0
+        now = time.time()
+        n = 0
+        for name in os.listdir(d):
+            if name.startswith('snip_bg_') and name.endswith('.bmp'):
+                age = bmp_age
+            elif name.startswith('snip_') and name.endswith('.png'):
+                age = png_age
+            else:
+                continue
+            p = os.path.join(d, name)
+            try:
+                if os.path.isfile(p) and (now - os.path.getmtime(p)) > age:
+                    os.unlink(p)
+                    n += 1
+            except OSError:
+                pass
+        return n
+    except Exception:
+        return 0
+
+
 def prewarm():
     """在后台线程预热 WinForms / GDI+，消除首次截图时的加载延迟。"""
+    try:
+        cleanup_stale()
+    except Exception:
+        pass
     try:
         if HAS_WINFORMS:
             _ = SystemInformation.VirtualScreen
@@ -301,8 +441,10 @@ def capture_with_overlay():
                 if ret == DialogResult.OK:
                     res['img'] = form.cropped_pil
                 form.Dispose()
-            except Exception:
-                pass
+            except Exception as e:
+                # 遮罩窗构造/ShowDialog 失败 = 用户按了截图键但什么都没出现，
+                # 这是最容易被报成「截图坏了」却查不到的一条，必须留痕
+                breadcrumb.fail('overlay_dialog', e)
 
         th = ST.Thread(ST.ThreadStart(worker))
         th.SetApartmentState(ST.ApartmentState.STA)
@@ -316,8 +458,8 @@ def capture_with_overlay():
                 if ret == DialogResult.OK:
                     res['img'] = form.cropped_pil
                 form.Dispose()
-            except Exception:
-                pass
+            except Exception as e:
+                breadcrumb.fail('overlay_dialog_fb', e)
         t = threading.Thread(target=worker2)
         t.start()
         t.join()

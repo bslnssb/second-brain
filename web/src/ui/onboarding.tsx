@@ -307,6 +307,7 @@ export function Onboarding({ onOpenSettings, onIndexed, replay = 0 }: Props) {
       <div className="fixed bottom-4 right-4 z-50 w-[380px] rounded-xl border border-line bg-bg p-4 shadow-2xl">
         <div className="text-[13px] font-medium">{t('ob_err_title')}</div>
         <div className="mt-1.5 text-[11.5px] leading-relaxed text-sub">{t('ob_err_sub')}</div>
+        {st.msg && <div className="mt-1 text-[11.5px] leading-relaxed text-ink/80">{st.msg}</div>}
         {errBar}
         <div className="mt-3 flex justify-end gap-2">
           <button

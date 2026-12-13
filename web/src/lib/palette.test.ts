@@ -28,8 +28,8 @@ beforeEach(() => {
 })
 
 describe('PALETTES', () => {
-  it('15 套、id 不重复、auto 排第一', () => {
-    expect(PALETTES).toHaveLength(15)
+  it('21 套、id 不重复、auto 排第一', () => {
+    expect(PALETTES).toHaveLength(21)
     const ids = PALETTES.map((p) => p.id)
     expect(new Set(ids).size).toBe(ids.length)
     expect(ids[0]).toBe('auto')
@@ -47,15 +47,15 @@ describe('applyPalette', () => {
     const { dark } = applyPalette('paper', false)
     expect(dark).toBe(false)
     expect(document.documentElement.dataset.theme).toBe('light')
-    expect(document.documentElement.style.getPropertyValue('--sb-bg')).toBe('246 240 229')
-    expect(document.documentElement.style.getPropertyValue('--sb-accent')).toBe('176 118 60')
+    expect(document.documentElement.style.getPropertyValue('--sb-bg')).toBe('253 253 251')
+    expect(document.documentElement.style.getPropertyValue('--sb-accent')).toBe('156 108 56')
   })
 
   it('把配色写进 sb_vars，快搜窗（第 195 项）才能跟着换', () => {
     applyPalette('paper', false)
     const a = JSON.parse(localStorage.getItem('sb_vars') || 'null')
     expect(a?.dark).toBe(false)
-    expect(a?.vars?.accent).toBe('176 118 60')
+    expect(a?.vars?.accent).toBe('156 108 56')
     applyPalette('auto', false)
     const b = JSON.parse(localStorage.getItem('sb_vars') || 'null')
     expect(b?.vars).toBeNull()
@@ -88,7 +88,7 @@ describe('applyPalette', () => {
 
 describe('paletteBgHex', () => {
   it('自定义配色取自己的底色', () => {
-    expect(paletteBgHex('paper', false)).toBe('#f6f0e5')
+    expect(paletteBgHex('paper', false)).toBe('#fdfdfb')
     expect(paletteBgHex('night', false)).toBe('#121826')
   })
 

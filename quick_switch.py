@@ -459,13 +459,6 @@ def open_folders(limit=6):
 
 
 # ------------------------------------------------------------------ 目录归属（第 197 项）
-def foreground_hwnd():
-    try:
-        return int(_backend().fg_hwnd() or 0)
-    except Exception:
-        return 0
-
-
 def class_of(hwnd):
     """窗口类名（拿不到返回空串）。"""
     try:

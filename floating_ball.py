@@ -5,7 +5,9 @@
 功能：
 1. 桌面轻量悬浮图标（品牌标，无窗体边框，支持拖拽定位与跨开机记忆）；
 2. 单击：唤出 / 收起 Memex 快搜栏；
-3. 长点（长按 >= 400ms）：触发屏幕截图；
+3. 右键菜单：唤出快搜、详细搜索、屏幕截图、聚合翻译、设置、隐藏悬浮球
+   （第 535 项删掉了「长按 400ms 截图」——它跟拖动抢手势，用户按住球想挪位置
+   就弹一层全屏遮罩，反复几次像「截图一直在弹」）；
 4. 右键菜单：唤出快搜、屏幕截图、设置、隐藏悬浮球（文案跟随界面语言，第 284 项）；
 5. 开关：设置里控制，默认关闭。
 
@@ -48,19 +50,19 @@ import threading
 # 右键菜单文案（第 284 项）：原来四项硬编码中文，切到英文/西语/葡语/印地语界面
 # 还是中文。这里按 brain.boot_lang() 现取，每次弹菜单前重刷一遍。
 BALL_L = {
-    'zh': {'search': '🔍 唤出快搜栏', 'detail': '🔎 详细搜索框', 'snip': '✂️ 屏幕截图 (长点)',
+    'zh': {'search': '🔍 唤出快搜栏', 'detail': '🔎 详细搜索框', 'snip': '✂️ 屏幕截图',
            'translate': '🌐 聚合翻译', 'settings': '⚙️ 设置', 'hide': '❌ 隐藏悬浮球'},
     'en': {'search': '🔍 Open quick search', 'detail': '🔎 Full search window',
-           'snip': '✂️ Screenshot (long press)', 'translate': '🌐 Translate',
+           'snip': '✂️ Screenshot', 'translate': '🌐 Translate',
            'settings': '⚙️ Settings', 'hide': '❌ Hide floating ball'},
     'es': {'search': '🔍 Abrir búsqueda rápida', 'detail': '🔎 Ventana de búsqueda',
-           'snip': '✂️ Capturar pantalla (mantener)', 'translate': '🌐 Traducir',
+           'snip': '✂️ Capturar pantalla', 'translate': '🌐 Traducir',
            'settings': '⚙️ Ajustes', 'hide': '❌ Ocultar la bolita'},
     'pt': {'search': '🔍 Abrir busca rápida', 'detail': '🔎 Janela de busca',
-           'snip': '✂️ Capturar tela (segurar)', 'translate': '🌐 Traduzir',
+           'snip': '✂️ Capturar tela', 'translate': '🌐 Traduzir',
            'settings': '⚙️ Configurações', 'hide': '❌ Ocultar a bolinha'},
     'hi': {'search': '🔍 त्वरित खोज खोलें', 'detail': '🔎 विस्तृत खोज विंडो',
-           'snip': '✂️ स्क्रीनशॉट (देर तक दबाएँ)', 'translate': '🌐 अनुवाद',
+           'snip': '✂️ स्क्रीनशॉट', 'translate': '🌐 अनुवाद',
            'settings': '⚙️ सेटिंग्स', 'hide': '❌ फ़्लोटिंग बॉल छिपाएँ'},
 }
 
@@ -726,11 +728,10 @@ if HAS_WINFORMS:
             self._spawn('on_disable', self._on_disable)
 
         def _on_long_press_tick(self, sender, args):
-            if self._is_down and not self._dragged:
-                self._long_pressed = True
-                self._long_timer.Stop()
-                self.Invalidate()
-                self._fire_snip()
+            # 第 535 项：这里原来 `_fire_snip()` —— 按住 400ms 就截图。用户按住
+            # 球想拖动时，位移还没到阈值就先弹全屏遮罩，松手也拖不动，反复几次
+            # 就是「截图一直弹」。现在长按什么都不做，截图只走右键菜单。
+            self._long_timer.Stop()
 
         # -- 鼠标（订阅式） --------------------------------------------
         def _on_mouse_down(self, sender, e):
@@ -744,7 +745,7 @@ if HAS_WINFORMS:
                     self.Capture = True       # 拖到球外松手也能收到 MouseUp
                 except Exception:
                     pass
-                self._long_timer.Start()
+                # 第 535 项：不再启动长按计时（见 _on_long_press_tick）
             elif e.Button == MouseButtons.Right:
                 self._refresh_menu_labels()
                 self._menu.Show(self, e.Location)
@@ -774,6 +775,7 @@ if HAS_WINFORMS:
             except Exception:
                 pass
             _log('松手 down=%s dragged=%s long=%s' % (was_down, self._dragged, self._long_pressed))
+            # 第 535 项：这里以前会因为 long=1 而吞掉单击；现在 long 恒 False。
             if was_down and not self._dragged and not self._long_pressed:
                 self._fire_click()
             elif self._dragged:

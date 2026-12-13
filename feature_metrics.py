@@ -472,20 +472,6 @@ def failing(top=4):
     return out[:top]
 
 
-def health_line():
-    """体检面板用的一句话：有失败的功能按 bad_rate 排序。"""
-    feats = [r for r in snapshot()['features'] if r['h24']['calls']]
-    if not feats:
-        return ''
-    bad = [r for r in feats if r['h24']['bad']]
-    if not bad:
-        return 'ok'
-    bad.sort(key=lambda r: r['h24']['bad_rate'], reverse=True)
-    return '; '.join('%s %.0f%%(%d/%d)' % (r['name'], r['h24']['bad_rate'] * 100,
-                                          r['h24']['bad'], r['h24']['calls'])
-                     for r in bad[:3])
-
-
 try:
     atexit.register(flush, True)
 except Exception:                                     # pragma: no cover

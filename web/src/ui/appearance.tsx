@@ -13,6 +13,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { t } from '../lib/i18n'
 import { PALETTES, paletteDark, type Palette } from '../lib/palette'
+import { hasOrn, ThemeOrn } from './themeOrn'
 import {
   clearWall,
   pickFile,
@@ -24,7 +25,7 @@ import {
 
 /** 缩略图用 rgb() 拼：数据里是三元组，Tailwind 的 alpha 语法在这儿用不上 */
 const rgb = (v: string) => `rgb(${v.split(/\s+/).join(', ')})`
-
+/** 带透明度的同色，插画缩略图要压一层底 */
 function Swatch({
   p,
   active,
@@ -52,9 +53,24 @@ function Swatch({
     >
       <div
         className="relative h-[60px] w-full overflow-hidden rounded-md"
-        style={{ background: rgb(bg) }}
+        // 第 329 项：配色自带底纹的，缩略图里也要有 —— 否则用户挑的和真正看到的
+        // 不是一回事。光雾那几套只有 60px 高，按 cover 等于取正中（没光斑的地方），
+        // 所以放大到 220% 并从左上角起，让那团光晕露出来。
+        // 第 568 项：有矢量小景的主题，缩略图直接画那个小景（贴右下角），
+        // 纯色底 + 角落图案 —— 和主窗里看到的一模一样，也不用再拿插画去裁。
+        style={{
+          backgroundColor: rgb(bg),
+          backgroundImage: p.tex ? `url("${p.tex}")` : undefined,
+          backgroundSize: p.tex ? '220% 220%' : undefined,
+          backgroundPosition: p.tex ? 'left top' : undefined,
+        }}
         aria-hidden="true"
       >
+        {hasOrn(p.id) && (
+          <span className="pointer-events-none absolute bottom-0 right-1 block h-[52px] w-[64px]">
+            <ThemeOrn id={p.id} />
+          </span>
+        )}
         <div
           className="absolute left-2.5 top-3 h-[4px] w-[62%] rounded-full"
           style={{ background: rgb(ink), opacity: 0.55 }}

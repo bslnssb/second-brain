@@ -26,6 +26,21 @@ export type PaletteVars = {
   side: string
 }
 
+/**
+ * 底纹（第 329 项）：用户要「有点图片感，但图不能抢视觉」。
+ * 这里不放照片，只放一层自己算出来的低对比色雾（角上一个暖/冷光斑 + 细颗粒），
+ * 铺在窗口最底下，卡片和面板都是实色，所以只有留白处能看见它。
+ */
+import texPaper from '../assets/tex/paper.webp'
+import texMint from '../assets/tex/mint.webp'
+import texSakura from '../assets/tex/sakura.webp'
+import texCyber from '../assets/tex/cyber.webp'
+import texMist from '../assets/tex/mist.webp'
+import texDusk from '../assets/tex/dusk.webp'
+// 第 568 项：四张插画（lake/wheat/doodle/star.webp）已经不再当底图用了，
+// 换成 `ui/themeOrn.tsx` 里的矢量小景；文件先留着，产品图/宣传还能用。
+
+
 export type Palette = {
   id: string
   /** 底色族：决定 data-theme（滚动条、阴影、原生窗口外框都按它走） */
@@ -37,6 +52,15 @@ export type Palette = {
   legacy?: boolean
   /** 不填 = 用 index.css 的默认值 */
   vars?: PaletteVars
+  /** 底纹图（第 329 项）：有就在窗口最底层铺这张，卡片/面板都是实色压在上面 */
+  tex?: string
+  /**
+   * 底纹上压多厚的一层底色（0~1，不填 = 0）。
+   * 光雾那几套本身就很淡，不用压；**插画那几套必须压**（0.45~0.66），
+   * 否则侧栏和列表的字直接压在画上，读不下去 —— 这是和「壁纸」同一个思路，
+   * 只是壁纸的遮罩由用户调，主题写死一档。
+   */
+  texScrim?: number
 }
 
 /** 覆盖顺序固定：清空时按这个表清，漏一个就会残留上一套配色的颜色 */
@@ -52,19 +76,24 @@ export const PALETTES: Palette[] = [
   { id: 'dark', dark: true, group: 'basic' },
 
   // ── 纸墨质感：暖色底，长时间看文档比纯白舒服 ──
+  // 2026-12-10 用户反馈：「除了跟随系统、深色、高对比，其他看着都不舒服」。
+  // 病根是这四套把**字色也染上了调子**（暖纸的墨是棕、清新绿的墨是绿、樱花粉的墨
+  // 是紫红），整窗像蒙了一层色片，十几分钟就累。改法：色调只在底/卡片/线上表达，
+  // 字色回到接近中性（只带一点点同色偏），accent 也压一档饱和度。
   {
     id: 'paper',
     dark: false,
     group: 'paper',
     vars: {
-      bg: '246 240 229',
-      card: '255 252 245',
-      ink: '58 48 36',
-      sub: '118 103 82',
-      line: '232 221 203',
-      accent: '176 118 60',
-      side: '138 122 100',
+      bg: '253 253 251',
+      card: '255 254 250',
+      ink: '36 34 30',
+      sub: '110 105 97',
+      line: '234 228 218',
+      accent: '156 108 56',
+      side: '132 127 119',
     },
+    tex: texPaper,
   },
   {
     id: 'amber',
@@ -103,14 +132,15 @@ export const PALETTES: Palette[] = [
     dark: false,
     group: 'soft',
     vars: {
-      bg: '240 248 243',
-      card: '250 255 252',
-      ink: '28 52 44',
-      sub: '92 118 106',
-      line: '214 234 222',
-      accent: '22 140 96',
-      side: '110 134 122',
+      bg: '252 253 252',
+      card: '253 255 254',
+      ink: '28 36 33',
+      sub: '100 112 107',
+      line: '222 233 227',
+      accent: '24 124 90',
+      side: '118 129 124',
     },
+    tex: texMint,
   },
   {
     id: 'blue',
@@ -147,17 +177,16 @@ export const PALETTES: Palette[] = [
     dark: false,
     group: 'soft',
     vars: {
-      bg: '253 243 246',
-      card: '255 250 252',
-      ink: '62 36 48',
-      sub: '130 96 108',
-      line: '244 219 228',
-      accent: '214 90 130',
-      side: '148 112 124',
+      bg: '253 252 253',
+      card: '255 253 254',
+      ink: '38 33 36',
+      sub: '112 102 107',
+      line: '242 228 232',
+      accent: '192 86 114',
+      side: '130 120 125',
     },
+    tex: texSakura,
   },
-
-  // ── 深邃暗色：夜里用，对比度别调太高（纯黑白反而刺眼） ──
   {
     id: 'graphite',
     legacy: true,
@@ -222,16 +251,114 @@ export const PALETTES: Palette[] = [
     dark: true,
     group: 'deep',
     vars: {
-      /* 第 202 项：原来和 dark(24 27 33) 都是近黑，改成明显偏青的深蓝绿 */
-      bg: '4 40 56',
-      card: '10 52 70',
-      ink: '220 246 250',
-      sub: '120 170 180',
-      line: '32 58 66',
-      accent: '34 200 220',
-      side: '120 170 180',
+      /* 第 202 项：原来和 dark(24 27 33) 都是近黑，改成明显偏青的深蓝绿。
+         2026-12-10：用户说这套「看着不舒服」—— 原来底和字全偏青（底 4 40 56、
+         字 220 246 250），一屏青色发闷。现在底回到近中性深蓝（8 13 21），
+         只留青色 accent 当「赛博」的那点电，字色也是正常冷白。 */
+      bg: '8 13 21',
+      card: '14 21 32',
+      ink: '228 236 245',
+      sub: '141 158 180',
+      line: '39 49 63',
+      accent: '32 198 216',
+      side: '141 158 180',
+    },
+    tex: texCyber,
+  },
+  {
+    /* 第 329 项新增：冷调浅色，光晕在右上 —— 和暖纸正好对位 */
+    id: 'mist',
+    dark: false,
+    group: 'soft',
+    vars: {
+      bg: '250 251 253',
+      card: '255 255 255',
+      ink: '27 34 44',
+      sub: '99 110 126',
+      line: '229 235 244',
+      accent: '54 110 192',
+      side: '112 124 142',
+    },
+    tex: texMist,
+  },
+  {
+    /* 第 329 项新增：夜里的暖调暗色，光晕在右下（琥珀），不刺眼 */
+    id: 'dusk',
+    dark: true,
+    group: 'deep',
+    vars: {
+      bg: '20 18 16',
+      card: '27 24 21',
+      ink: '238 234 227',
+      sub: '159 149 137',
+      line: '46 41 37',
+      accent: '212 158 98',
+      side: '159 149 137',
+    },
+    tex: texDusk,
+  },
+  {
+    /* 第 568 项：这四套从「整张插画 + 同色遮罩」改成「纯色底 + 右下角矢量小景」
+       （`ui/themeOrn.tsx`）。用户上一轮的原话是「等于自定义了个图片，然后改了下
+       透明度，不是很好看」——所以 bg 全部收成近白/近黑，图只在内容到不了的角落出现。
+       配色 id 不动：id 一改，之前选过的人在 localStorage 里就找不到自己那套。 */
+    id: 'lake',
+    dark: false,
+    group: 'soft',
+    vars: {
+      bg: '245 250 253',
+      card: '255 255 255',
+      ink: '24 34 46',
+      sub: '92 108 126',
+      line: '222 232 241',
+      accent: '46 108 170',
+      side: '104 120 138',
     },
   },
+  {
+    id: 'wheat',
+    dark: false,
+    group: 'paper',
+    vars: {
+      bg: '252 250 245',
+      card: '255 254 250',
+      ink: '42 34 22',
+      sub: '118 104 84',
+      line: '238 231 219',
+      accent: '176 122 46',
+      side: '130 118 100',
+    },
+  },
+  {
+    id: 'doodle',
+    dark: false,
+    group: 'soft',
+    vars: {
+      bg: '251 252 253',
+      card: '255 255 255',
+      ink: '26 30 40',
+      sub: '100 108 122',
+      line: '230 232 238',
+      accent: '58 118 218',
+      side: '108 116 130',
+    },
+  },
+  {
+    id: 'star',
+    dark: true,
+    group: 'deep',
+    vars: {
+      bg: '12 16 24',
+      card: '19 24 34',
+      ink: '230 237 246',
+      sub: '146 160 178',
+      line: '40 48 62',
+      accent: '120 168 230',
+      side: '146 160 178',
+    },
+  },
+
+  // ── 深邃暗色：夜里用，对比度别调太高（纯黑白反而刺眼） ──
 ]
 
 export const PALETTE_IDS = PALETTES.map((p) => p.id)
@@ -282,6 +409,20 @@ export function paletteVarsOf(id: string, systemDark: boolean): PaletteVars {
 /** 基础三档不带 vars —— App 用它决定「要不要把底色报给原生窗口」 */
 export function hasOwnVars(id: string): boolean {
   return !!getPalette(id).vars
+}
+
+/**
+ * 这套配色的底纹地址（没有就空串）。
+ * 不写进 CSS 变量，是因为 Vite 打包后是带 hash 的 ./assets/xxx.webp，
+ * 塞进 `--sb-tex` 再做 `url(var(...))` 会多一层解析，不如直接给 style。
+ */
+export function paletteTex(id: string): string {
+  return getPalette(id).tex || ''
+}
+
+/** 底纹上压的底色浓度（0~1）。插画主题 > 0，光雾主题是 0（本身就很淡） */
+export function paletteScrim(id: string): number {
+  return getPalette(id).texScrim || 0
 }
 
 export function readPalette(): string {

@@ -38,13 +38,14 @@ hiddenimports += [
     'pdf_engine', 'pdf_ipc', 'pdf_worker',
     'ocr_engine', 'ocr_accel', 'ocr_worker',
     'scan_docs', 'env_check', 'env_msgs', 'translator',
-    'netproxy', 'netretry', 'feature_metrics', 'breadcrumb',
+    'netproxy', 'netretry', 'feature_metrics', 'feature_maturity', 'breadcrumb',
     'theme_orn', 'error_report', 'settings_backup', 'license_core',
     'apprank', 'data_sources', 'audio_probe', 'app_entries', 'sys_apps',
-    'doc_render', 'quick_switch',
+    'doc_render', 'quick_switch', 'boot_guard', 'capacity_watchdog',
+    'defaults', 'hygiene', 'tuning', 'winpath', 'plat', 'plat.paths', 'plat.shell',
     # 这些是 brain 在函数里延迟 import 的，静态分析收不到
     'semantic', 'tts', 'zstandard', 'zstandard.backend_c',
-    'PIL.Image', 'cv2', 'numpy',
+    'PIL.Image', 'PIL.ImageGrab', 'cv2', 'numpy',
 ]
 
 # 前端产物。CI 会先 npm run build；本地没构建时也不至于让 spec 直接失败，
@@ -129,8 +130,8 @@ app = BUNDLE(
     info_plist={
         'CFBundleName': 'Memex',
         'CFBundleDisplayName': 'Memex',
-        'CFBundleShortVersionString': '0.9.85',
-        'CFBundleVersion': '0.9.85',
+        'CFBundleShortVersionString': '0.9.86',
+        'CFBundleVersion': '0.9.86',
         'LSMinimumSystemVersion': '12.0',
         'NSHighResolutionCapable': True,
         'NSRequiresAquaSystemAppearance': False,

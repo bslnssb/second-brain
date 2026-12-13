@@ -1,5 +1,16 @@
-import { describe, expect, it } from 'vitest'
-import { cleanArg, COMMANDS, parseCommand } from './commands'
+import { beforeEach, describe, expect, it } from 'vitest'
+import {
+  cleanArg,
+  COMMANDS,
+  disabledCommands,
+  parseCommand,
+  parseEnabledCommand,
+  setCommandEnabled,
+} from './commands'
+
+beforeEach(() => {
+  window.localStorage.clear()
+})
 
 describe('Listary 关键字命令（第 493 项）', () => {
   it('覆盖截图里的 14 条命令', () => {
@@ -33,5 +44,23 @@ describe('Listary 关键字命令（第 493 项）', () => {
   it('清掉用户手打的引号', () => {
     expect(cleanArg('"D:\\项目"')).toBe('D:\\项目')
     expect(cleanArg('  D:\\项目  ')).toBe('D:\\项目')
+  })
+
+  it('单条命令可以停用，停用后不再命中命令（第 506 项）', () => {
+    setCommandEnabled('cmda', false)
+    expect(disabledCommands().has('cmda')).toBe(true)
+    expect(parseCommand('cmda')?.def.id).toBe('cmda')
+    expect(parseEnabledCommand('cmda')).toBeNull()
+    // 只停这一条，其他命令不受影响
+    expect(parseEnabledCommand('cmd')?.def.id).toBe('cmd')
+
+    setCommandEnabled('cmda', true)
+    expect(parseEnabledCommand('cmda')?.def.id).toBe('cmda')
+  })
+
+  it('停用记录坏掉时按全部启用处理（第 506 项）', () => {
+    window.localStorage.setItem('sb_cmd_disabled', '{bad json')
+    expect(disabledCommands().size).toBe(0)
+    expect(parseEnabledCommand('hosts')?.def.id).toBe('hosts')
   })
 })

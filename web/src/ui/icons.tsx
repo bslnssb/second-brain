@@ -41,6 +41,19 @@ export const IconClock = (p: IconProps) => (
   </Svg>
 )
 
+/** 第 565 项：左栏「大小」筛选的图标 —— 一把斜放的尺子。
+ *  前三版都留不住：5 道刻度在 16px 下挤成灰方块；三根竖线太散、像信号格；
+ *  横放的尺子又短又胖，看着像电池/胶囊。斜放之后它才被当成「一个物件」，
+ *  和上面「文件夹 / 文档 / 相机 / 时钟」那排同一语气。 */
+export const IconSize = (p: IconProps) => (
+  <Svg {...p}>
+    <g transform="rotate(-45 10 10)">
+      <rect x="2.6" y="7.3" width="14.8" height="5.4" rx="1.3" />
+      <path d="M6.6 7.3v2.2M9.8 7.3v2.8M13 7.3v2.2" />
+    </g>
+  </Svg>
+)
+
 export const IconGrid = (p: IconProps) => (
   <Svg {...p}>
     <rect x="3" y="3" width="6" height="6" rx="1.4" />

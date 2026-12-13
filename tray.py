@@ -23,6 +23,7 @@ IDI_FEEDBACK = 1006
 IDI_HELP = 1007
 IDI_IDX_PAUSE = 1008
 IDI_IDX_FAST = 1009
+IDI_ADMIN = 1010
 
 _DEBUG = bool(os.environ.get('SB_DEBUG'))
 
@@ -31,42 +32,96 @@ _DEBUG = bool(os.environ.get('SB_DEBUG'))
 # 托盘右键菜单的文案：以前硬编码中文，用户把界面切成英文后菜单还是中文。
 # 这里按 brain.boot_lang() 现取，每次弹菜单时重新算（改语言后下一次右键就变）。
 TRAY_L = {
-    'zh': {'main': '打开详细搜索', 'mini': '快搜窗口（双击 Ctrl）', 'settings': '设置…',
+    'zh': {'main': '打开详细搜索（双击 Alt）', 'mini': '快搜窗口（双击 Ctrl）', 'settings': '设置…',
            'about': '关于 Memex', 'help': '使用帮助', 'feedback': '反馈 / 报错', 'quit': '退出',
            'idx_idle': '索引：空闲', 'idx_paused': '索引：已暂停', 'idx_fast': '索引：全速中',
+           'idx_fast_progress': '索引：全速中 · 已补 {d} 篇 · 还剩 {n} 篇',
+           'idx_fast_left': '索引：全速中 · 还剩 {n} 篇',
+           'idx_fast_wrap': '索引：全速中 · 收尾中…',
            'idx_pending': '索引：{n} 篇待补，空闲时继续',
            'idx_pause': '暂停索引', 'idx_resume': '继续索引',
            'idx_go_fast': '全速完成剩余索引', 'idx_normal': '恢复常速',
-           'idx_done': '索引：全部完成', 'idx_go_fast_done': '已全部索引完'},
-    'en': {'main': 'Open the search window', 'mini': 'Quick search (double Ctrl)', 'settings': 'Settings…',
+           'idx_done': '索引：全部完成', 'idx_go_fast_done': '已全部索引完',
+           'admin': '以管理员身份重启（全盘实时索引）'},
+    'en': {'main': 'Open full search (double Alt)', 'mini': 'Quick search (double Ctrl)', 'settings': 'Settings…',
            'about': 'About', 'help': 'Help', 'feedback': 'Feedback / report a bug', 'quit': 'Quit',
            'idx_idle': 'Index: idle', 'idx_paused': 'Index: paused', 'idx_fast': 'Index: full speed',
+           'idx_fast_progress': 'Index: full speed · {d} added · {n} left',
+           'idx_fast_left': 'Index: full speed · {n} left',
+           'idx_fast_wrap': 'Index: full speed · finishing…',
            'idx_pending': 'Index: {n} pending, continues when idle',
            'idx_pause': 'Pause indexing', 'idx_resume': 'Resume indexing',
            'idx_go_fast': 'Finish remaining at full speed', 'idx_normal': 'Back to normal speed',
-           'idx_done': 'Index: all done', 'idx_go_fast_done': 'Everything is indexed'},
-    'es': {'main': 'Abrir la ventana de búsqueda', 'mini': 'Búsqueda rápida (doble Ctrl)', 'settings': 'Ajustes…',
+           'idx_done': 'Index: all done', 'idx_go_fast_done': 'Index complete',
+           'admin': 'Restart as administrator (index every drive live)'},
+    'es': {'main': 'Abrir búsqueda completa (doble Alt)', 'mini': 'Búsqueda rápida (doble Ctrl)', 'settings': 'Ajustes…',
            'about': 'Acerca de', 'help': 'Ayuda', 'feedback': 'Comentarios / informar error', 'quit': 'Salir',
            'idx_idle': 'Índice: inactivo', 'idx_paused': 'Índice: en pausa', 'idx_fast': 'Índice: máxima velocidad',
+           'idx_fast_progress': 'Índice: máxima velocidad · {d} añadidos · {n} pendientes',
+           'idx_fast_left': 'Índice: máxima velocidad · {n} pendientes',
+           'idx_fast_wrap': 'Índice: máxima velocidad · terminando…',
            'idx_pending': 'Índice: {n} pendientes, sigue cuando esté libre',
            'idx_pause': 'Pausar la indexación', 'idx_resume': 'Reanudar la indexación',
            'idx_go_fast': 'Terminar lo pendiente a máxima velocidad', 'idx_normal': 'Volver a velocidad normal',
-           'idx_done': 'Índice: todo listo', 'idx_go_fast_done': 'Todo está indexado'},
-    'pt': {'main': 'Abrir a janela de busca', 'mini': 'Busca rápida (Ctrl duplo)', 'settings': 'Configurações…',
+           'idx_done': 'Índice: todo listo', 'idx_go_fast_done': 'Todo está indexado',
+           'admin': 'Reiniciar como administrador (indexar todos los discos en vivo)'},
+    'pt': {'main': 'Abrir busca completa (Alt duplo)', 'mini': 'Busca rápida (Ctrl duplo)', 'settings': 'Configurações…',
            'about': 'Sobre', 'help': 'Ajuda', 'feedback': 'Comentários / relatar erro', 'quit': 'Sair',
            'idx_idle': 'Índice: ocioso', 'idx_paused': 'Índice: pausado', 'idx_fast': 'Índice: velocidade máxima',
+           'idx_fast_progress': 'Índice: velocidade máxima · {d} adicionados · {n} restantes',
+           'idx_fast_left': 'Índice: velocidade máxima · {n} restantes',
+           'idx_fast_wrap': 'Índice: velocidade máxima · finalizando…',
            'idx_pending': 'Índice: {n} pendentes, continua quando ocioso',
            'idx_pause': 'Pausar a indexação', 'idx_resume': 'Retomar a indexação',
            'idx_go_fast': 'Concluir o restante em velocidade máxima', 'idx_normal': 'Voltar à velocidade normal',
-           'idx_done': 'Índice: tudo pronto', 'idx_go_fast_done': 'Tudo indexado'},
-    'hi': {'main': 'खोज विंडो खोलें', 'mini': 'क्विक खोज (डबल Ctrl)', 'settings': 'सेटिंग्स…',
+           'idx_done': 'Índice: tudo pronto', 'idx_go_fast_done': 'Tudo indexado',
+           'admin': 'Reiniciar como administrador (indexar todos os discos em tempo real)'},
+    'hi': {'main': 'पूरी खोज खोलें (डबल Alt)', 'mini': 'क्विक खोज (डबल Ctrl)', 'settings': 'सेटिंग्स…',
            'about': 'परिचय', 'help': 'सहायता', 'feedback': 'प्रतिक्रिया / बग रिपोर्ट', 'quit': 'बाहर निकलें',
            'idx_idle': 'इंडेक्स: निष्क्रिय', 'idx_paused': 'इंडेक्स: रुका हुआ', 'idx_fast': 'इंडेक्स: पूरी गति',
+           'idx_fast_progress': 'इंडेक्स: पूरी गति · {d} जोड़े · {n} बाकी',
+           'idx_fast_left': 'इंडेक्स: पूरी गति · {n} बाकी',
+           'idx_fast_wrap': 'इंडेक्स: पूरी गति · समेट रहे हैं…',
            'idx_pending': 'इंडेक्स: {n} बाकी, खाली समय में जारी',
            'idx_pause': 'इंडेक्सिंग रोकें', 'idx_resume': 'इंडेक्सिंग जारी रखें',
            'idx_go_fast': 'बाकी इंडेक्स पूरी गति से पूरा करें', 'idx_normal': 'सामान्य गति पर लौटें',
-           'idx_done': 'इंडेक्स: सब पूरा', 'idx_go_fast_done': 'सब इंडेक्स हो चुका'},
+           'idx_done': 'इंडेक्स: सब पूरा', 'idx_go_fast_done': 'सब इंडेक्स हो चुका',
+           'admin': 'एडमिनिस्ट्रेटर के रूप में पुनः आरंभ करें (हर ड्राइव लाइव इंडेक्स)'},
 }
+
+
+def idx_submenu_items(st, L=None):
+    """索引那一行的子菜单该有哪些项 —— 纯函数。
+
+    第 559 项：用户说「一个索引不该占右键托盘三个格子」。顶层只留一行，
+    点开是这两个动作。状态文案仍由 `idx_menu_text` 负责。
+    """
+    L = L or tray_labels()
+    st = st or {}
+    pend = int(st.get('pending') or 0)
+    busy = st.get('state') == 'busy'
+    items = [{'id': 'pause', 'label': L['idx_resume'] if st.get('pause') else L['idx_pause'],
+              'enabled': True}]
+    if not st.get('pause'):
+        if pend > 0 or busy or st.get('fast'):
+            # fast 且欠账刚清零时也要留一个「恢复常速」：自动收工只差一两秒，
+            # 用户此刻想手动停，不该找不到入口。
+            items.append({'id': 'fast',
+                          'label': L['idx_normal'] if st.get('fast') else L['idx_go_fast'],
+                          'enabled': True})
+        elif not st.get('fast'):
+            # 没欠账就别给一个按了也不动的「全速」——用户会以为在偷偷干活
+            items.append({'id': 'fast', 'label': L['idx_go_fast_done'], 'enabled': False})
+    return items
+
+
+def idx_menu_plan(st, L=None):
+    """托盘顶层索引菜单的完整计划：一行状态 + 它的子菜单项。
+
+    菜单构建和测试都只认这个函数，保证「顶层只有一行」不是靠人肉记忆。
+    """
+    L = L or tray_labels()
+    return {'top': idx_menu_text(st, L), 'sub': idx_submenu_items(st, L)}
 
 
 def tray_labels():
@@ -80,9 +135,43 @@ def tray_labels():
     return TRAY_L.get(lang, TRAY_L['zh'])
 
 
-def _tlog(msg):
-    """托盘消息循环在自己的线程里，print 会被吞；和 app_window 共用 debug.log。"""
-    if not _DEBUG:
+def idx_menu_text(st, L=None):
+    """托盘里「索引状态」那行该写什么 —— 纯函数，不碰 win32。
+
+    第 557 项的教训：这段逻辑原来埋在 `WM_RBUTTONUP` 的菜单回调里，
+    没有任何测试碰得到。于是「全速中」四个字挂了很久，用户右鍵十次
+    都看不出动没动，我们这边一条测试都没红。
+    抽出来之后，测试直接喂状态、断言文案，不需要真弹菜单。
+    """
+    L = L or tray_labels()
+    st = st or {}
+    pend = int(st.get('pending') or 0)
+    done = int(st.get('done') or 0)
+    busy = st.get('state') == 'busy'
+    if st.get('pause'):
+        return L['idx_paused']
+    if st.get('fast'):
+        if pend > 0:
+            return (L['idx_fast_progress']
+                    .replace('{d}', str(done))
+                    .replace('{n}', str(pend)))
+        if busy or int(st.get('body') or 0) > 0:
+            return L['idx_fast_wrap']
+        return L['idx_fast_left'].replace('{n}', '0')
+    if pend > 0:
+        return L['idx_pending'].replace('{n}', str(pend))
+    if busy:
+        return L['idx_pending'].replace('{n}', '…')
+    return L['idx_done']
+
+
+def _tlog(msg, force=False):
+    """托盘消息循环在自己的线程里，print 会被吞；和 app_window 共用 debug.log。
+
+    force=True 时无视 SB_DEBUG 一律写盘 —— 只给「点了没反应」这类必须留痕的
+    少数几个点用（弹菜单、点菜单项、回调异常），不然日志会被日常操作淹掉。
+    """
+    if not (_DEBUG or force):
         return
     line = f'[{time.strftime("%H:%M:%S")}.{int(time.time() * 1000) % 1000:03d}] [tray] {msg}'
     try:
@@ -117,8 +206,8 @@ def _icon_path():
 class Tray:
     """start() 成功返回 True；之后 quit() 退出消息循环。
 
-    on_main()      左键单击 / 菜单「详细搜索」
-    on_mini()      菜单「快搜窗口（双击 Ctrl）」
+    on_main()      左键单击 / 菜单「打开详细搜索（双击 Alt）」—— 都开主窗口
+    on_mini()      菜单「快搜窗口（双击 Ctrl）」；单击托盘不再走这条（第 567 项）
     on_settings()  菜单「设置…」
     on_about()     菜单「关于」
     on_feedback()  菜单「反馈」
@@ -129,7 +218,7 @@ class Tray:
     def __init__(self, on_main, on_mini=None, on_quit=None, tip='Memex',
                  on_settings=None, on_about=None, on_feedback=None, on_help=None,
                  idx_state=None, on_idx_pause=None, on_idx_fast=None,
-                 visible=True):
+                 on_admin=None, visible=True):
         self.on_main = on_main
         self.on_mini = on_mini
         self.on_quit = on_quit
@@ -140,6 +229,7 @@ class Tray:
         self.idx_state = idx_state        # 第 443 项：托盘菜单里的索引状态
         self.on_idx_pause = on_idx_pause
         self.on_idx_fast = on_idx_fast
+        self.on_admin = on_admin            # 第 532 项：普通权限下的提权入口
         self.tip = tip
         self._tip_now = tip
         self.ok = False
@@ -230,6 +320,7 @@ class Tray:
             return self._add_icon()
 
         def on_menu(cmd):
+            _tlog('on_menu cmd=%s' % cmd, force=True)
             try:
                 if cmd == IDI_MAIN and self.on_main:
                     self.on_main()
@@ -247,10 +338,15 @@ class Tray:
                     self.on_idx_pause()
                 elif cmd == IDI_IDX_FAST and self.on_idx_fast:
                     self.on_idx_fast()
+                elif cmd == IDI_ADMIN and self.on_admin:
+                    _tlog('admin 菜单被点，转交 app_window', force=True)
+                    self.on_admin()
                 elif cmd == IDI_QUIT and self.on_quit:
                     self.on_quit()
-            except Exception:
-                pass
+            except Exception as e:
+                import traceback
+                _tlog('on_menu cmd=%s 抛异常: %r\n%s' % (cmd, e, traceback.format_exc()),
+                      force=True)
 
         def _force_foreground(hwnd):
             """把指定 hwnd 提到前台。
@@ -270,7 +366,11 @@ class Tray:
                 import win32con
                 import win32gui
                 # Alt 解锁
+                # 第 564 项：模拟 Alt 之前先告诉热键钩子「这是我自己发的」，否则会被
+                # 判成一次真实的 Alt 轻点（托盘右键连点两次 = 误触双击 Alt 热键）。
                 try:
+                    import hotkey as _hk_mod
+                    _hk_mod.self_key_inject()
                     win32api.keybd_event(win32con.VK_MENU, 0, 0, 0)
                     win32api.keybd_event(win32con.VK_MENU, 0, win32con.KEYEVENTF_KEYUP, 0)
                 except Exception as e:
@@ -286,14 +386,18 @@ class Tray:
         def wndproc(hwnd, msg, wparam, lparam):
             if msg == WM_TRAY:
                 if lparam == win32con.WM_LBUTTONUP:
-                    # 第 171 项：单击托盘直接开「简要搜索框」（快搜窗）。
-                    # 主推的是快搜，点一下就该能打字；详细搜索留在右键菜单里。
-                    _tlog('LBUTTONUP → on_mini')
-                    threading.Thread(target=on_menu, args=(IDI_MINI,), daemon=True).start()
+                    # 第 567 项：用户要求单击托盘开「详细搜索」（主窗口），
+                    # 快搜窗改由双击 Ctrl 或右键菜单里那一项唤出。
+                    # 原来这里是 on_mini（第 171 项：主推快搜，点一下就能打字），
+                    # 但那样单击的结果只是一个没历史、没侧栏的小条，
+                    # 用户以为「托盘点开就是完整界面」，点完一脸问号。
+                    _tlog('LBUTTONUP → on_main')
+                    threading.Thread(target=on_menu, args=(IDI_MAIN,), daemon=True).start()
                 elif lparam == win32con.WM_RBUTTONUP:
                     _tlog('RBUTTONUP → building menu')
                     try:
                         menu = win32gui.CreatePopupMenu()
+                        sub = None
                         L = tray_labels()
                         win32gui.AppendMenu(menu, win32con.MF_STRING, IDI_MAIN, L['main'])
                         # 菜单里写上唤出方式：很多人是"想退出时"才右键托盘的，
@@ -306,35 +410,29 @@ class Tray:
                         except Exception:
                             st = {}
                         if st:
-                            pend = int(st.get('pending') or 0)
-                            busy = st.get('state') == 'busy'
-                            if st.get('pause'):
-                                txt = L['idx_paused']
-                            elif st.get('fast'):
-                                txt = L['idx_fast']
-                            elif pend > 0:
-                                txt = L['idx_pending'].replace('{n}', str(pend))
-                            elif busy:
-                                txt = L['idx_pending'].replace('{n}', '…')
-                            else:
-                                txt = L['idx_done']
-                            win32gui.AppendMenu(menu, win32con.MF_STRING | win32con.MF_GRAYED,
-                                                0, txt)
-                            win32gui.AppendMenu(
-                                menu, win32con.MF_STRING, IDI_IDX_PAUSE,
-                                L['idx_resume'] if st.get('pause') else L['idx_pause'])
-                            if not st.get('pause'):
-                                if pend > 0 or busy:
-                                    win32gui.AppendMenu(
-                                        menu, win32con.MF_STRING, IDI_IDX_FAST,
-                                        L['idx_normal'] if st.get('fast') else L['idx_go_fast'])
-                                else:
-                                    # 没欠账就别给一个按了也不动的「全速」——用户会以为在偷偷干活
-                                    win32gui.AppendMenu(
-                                        menu, win32con.MF_STRING | win32con.MF_GRAYED,
-                                        0, L['idx_go_fast_done'])
+                            # 第 559 项：一个索引只占一个格子。状态做成可展开的一行，
+                            # 暂停/全速放进子菜单 —— 顶层原来三行（状态+暂停+全速）太占地方。
+                            plan = idx_menu_plan(st, L)
+                            sub = win32gui.CreatePopupMenu()
+                            for it in plan['sub']:
+                                flags = win32con.MF_STRING
+                                if not it['enabled']:
+                                    flags |= win32con.MF_GRAYED
+                                win32gui.AppendMenu(
+                                    sub, flags,
+                                    IDI_IDX_PAUSE if it['id'] == 'pause' else IDI_IDX_FAST,
+                                    it['label'])
+                            win32gui.AppendMenu(menu, win32con.MF_POPUP | win32con.MF_STRING,
+                                                sub, plan['top'])
                             win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, '')
-                        win32gui.AppendMenu(menu, win32con.MF_STRING, IDI_SETTINGS, L['settings'])
+                        # 第 532 项：普通权限时摆一条「满血」入口。用户不会去设置页翻这个，
+                        # 但右键托盘是他找「怎么退出」时必经的地方。提权后自动消失。
+                        try:
+                            if st and st.get('admin') is False and self.on_admin:
+                                win32gui.AppendMenu(menu, win32con.MF_STRING, IDI_ADMIN, L['admin'])
+                                win32gui.AppendMenu(menu, win32con.MF_SEPARATOR, 0, '')
+                        except Exception:
+                            pass
                         win32gui.AppendMenu(menu, win32con.MF_STRING, IDI_ABOUT, L['about'])
                         win32gui.AppendMenu(menu, win32con.MF_STRING, IDI_HELP, L['help'])
                         win32gui.AppendMenu(menu, win32con.MF_STRING, IDI_FEEDBACK, L['feedback'])
@@ -350,7 +448,13 @@ class Tray:
                             x, y, 0, hwnd, None)
                         win32gui.PostMessage(hwnd, win32con.WM_NULL, 0, 0)
                         win32gui.DestroyMenu(menu)
-                        _tlog(f'TrackPopupMenu cmd={cmd}')
+                        if sub:
+                            # 销毁父菜单不会连带销毁子菜单，得单独释放
+                            try:
+                                win32gui.DestroyMenu(sub)
+                            except Exception:
+                                pass
+                        _tlog(f'TrackPopupMenu cmd={cmd}', force=True)
                         if cmd:
                             # 关键：菜单回调必须**立刻返回**，否则托盘消息循环被占住，
                             # 下一次右键会像卡死一样（用户实测：点了帮助，托盘僵了好一会儿）。
