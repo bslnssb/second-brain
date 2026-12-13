@@ -135,7 +135,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.86'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.87'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
@@ -29786,7 +29786,7 @@ def make_server(port=8765):
 
 
 
-    def _same_origin_ok(sfs, referer):
+    def _same_origin_ok(sfs, referer, origin=None):
 
         """浏览器自己发的同源请求才放行（抽成纯函数，方便单测）。
 
@@ -29797,7 +29797,12 @@ def make_server(port=8765):
 
         只对「没有这个头」放宽到看 Referer：攻击页面发起的跨站请求一定带
         `cross-site`（照样拦），<img>/<a ping> 带的是攻击者域名的 Referer（也拦），
-        而且它们读不到响应内容，所以放宽不降低安全性。"""
+        而且它们读不到响应内容，所以放宽不降低安全性。
+
+        第 P6 项：macOS WKWebView 的 fetch 有时既不带 Sec-Fetch-Site 也不带
+        Referer（隐私策略），但 POST 一定带 Origin。Origin 由浏览器写入、
+        页面脚本改不了，跨站页面只会带自己的域名，因此「Origin 是回环」同样
+        可以作为同源证据。只加这一条兜底，不放松前面两条。"""
 
         sfs = (sfs or '').strip().lower()
 
@@ -29807,17 +29812,19 @@ def make_server(port=8765):
 
         ref = (referer or '').strip()
 
-        if not ref:
+        if ref:
 
-            return False
+            try:
 
-        try:
+                if (urlsplit(ref).hostname or '').lower() in _LOOPBACK:
 
-            return (urlsplit(ref).hostname or '').lower() in _LOOPBACK
+                    return True
 
-        except ValueError:
+            except ValueError:
 
-            return False
+                pass
+
+        return _origin_ok(origin)
 
 
 
@@ -29868,7 +29875,8 @@ def make_server(port=8765):
         def _same_origin(self):
 
             return _same_origin_ok(self.headers.get('Sec-Fetch-Site'),
-                                   self.headers.get('Referer'))
+                                   self.headers.get('Referer'),
+                                   self.headers.get('Origin'))
 
         def _ai_send(self, status, payload):
 

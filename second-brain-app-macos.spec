@@ -30,7 +30,7 @@ for pkg in ('rapidocr', 'omegaconf', 'pypdfium2', 'webview', 'onnxruntime'):
 hiddenimports += [
     'webview.platforms.cocoa',
     'objc', 'Foundation', 'AppKit', 'WebKit', 'Quartz', 'Security',
-    'UniformTypeIdentifiers', 'Cocoa',
+    'ApplicationServices', 'UniformTypeIdentifiers', 'Cocoa',
 ]
 
 # 根目录单文件模块（延迟 import，PyInstaller 收不到）
@@ -43,6 +43,7 @@ hiddenimports += [
     'apprank', 'data_sources', 'audio_probe', 'app_entries', 'sys_apps',
     'doc_render', 'quick_switch', 'boot_guard', 'capacity_watchdog',
     'defaults', 'hygiene', 'tuning', 'winpath', 'plat', 'plat.paths', 'plat.shell',
+    'mac_hotkey',
     'selftest',
     # 这些是 brain 在函数里延迟 import 的，静态分析收不到
     'semantic', 'tts', 'zstandard', 'zstandard.backend_c',
@@ -131,8 +132,8 @@ app = BUNDLE(
     info_plist={
         'CFBundleName': 'Memex',
         'CFBundleDisplayName': 'Memex',
-        'CFBundleShortVersionString': '0.9.86',
-        'CFBundleVersion': '0.9.86',
+        'CFBundleShortVersionString': '0.9.87',
+        'CFBundleVersion': '0.9.87',
         'LSMinimumSystemVersion': '12.0',
         'NSHighResolutionCapable': True,
         'NSRequiresAquaSystemAppearance': False,

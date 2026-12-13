@@ -28,6 +28,7 @@ import json
 import os
 import re
 import socket
+import sys
 import threading
 import time
 import urllib.error
@@ -53,7 +54,7 @@ def _m(feature, status='ok', ms=None, sub=None, err=''):
     except Exception:
         pass
 
-_TIMEOUT = 3.5
+_TIMEOUT = 5.0 if sys.platform == 'darwin' else 3.5
 _UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
 
 # ------------------------------------------------ 第 295 项：代理
@@ -145,7 +146,7 @@ def _open(req, timeout=_TIMEOUT):
 
 # ------------------------------------------------ 第 271 项：限流自救
 # 一次聚合最多等这么久（到点就返回已完成的，慢的留在后台自己超时）。
-_OVERALL = 3.0
+_OVERALL = 4.5 if sys.platform == 'darwin' else 3.0
 # 第 274 项：自带密钥的引擎（大模型/官方 API）本来就慢，给它们单独的预算。
 # 只有这一批真的在本次请求里，才把总等待放大到 6.5s；否则一切照旧 3.0s。
 _BYOK_TIMEOUT = 12.0

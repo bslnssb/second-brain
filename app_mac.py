@@ -75,6 +75,32 @@ def _single_instance_lock():
         return None
 
 
+def _prefer_ipv4() -> None:
+    """macOS 上优先用 IPv4 解析外网域名。
+
+    QEMU / 部分路由器只给 IPv4，但 macOS 的 getaddrinfo 会先返回 AAAA。
+    Python 的 socket.create_connection 没有浏览器的 Happy Eyeballs，会先
+    在不可达的 IPv6 地址上耗完超时，表现为「Terminal 里 curl 秒开，应用里
+    翻译/更新全部超时」。这里只调整顺序：有 IPv4 就只返回 IPv4，没有就
+    原样返回 IPv6，纯 IPv6 网络不受影响。"""
+    try:
+        import socket as _socket
+        if getattr(_socket.getaddrinfo, '_memex_ipv4_first', False):
+            return
+        orig = _socket.getaddrinfo
+
+        def _gai(host, port, family=0, type=0, proto=0, flags=0):
+            infos = orig(host, port, family, type, proto, flags)
+            v4 = [x for x in infos if x[0] == _socket.AF_INET]
+            return v4 or infos
+
+        _gai._memex_ipv4_first = True
+        _socket.getaddrinfo = _gai
+        _log('network: IPv4-first DNS enabled')
+    except Exception as e:
+        _log('network: IPv4-first DNS 设置失败：%r' % (e,))
+
+
 def _start_backend(port: int):
     import brain
     # macOS 用系统标题栏（左上角红黄绿）。Windows 那套自绘按钮在 WKWebView
@@ -105,6 +131,78 @@ class MacApi:
 
     def __init__(self) -> None:
         self.window = None
+        self.hotkey = None
+
+    # ------------------------------------------------ P6g：macOS 全局双击
+    def start_hotkeys(self):
+        try:
+            import brain
+            import mac_hotkey
+            st = brain._settings_read() or {}
+            self.hotkey = mac_hotkey.MacHotkey(
+                on_summon=lambda: self._show_main(focus_search=True),
+                on_detail=lambda: self._show_main(focus_search=False),
+                log=_log,
+            )
+            r = self.hotkey.start(st.get('hotkey_mode') or 'double_ctrl',
+                                  st.get('detail_hotkey_mode') or 'double_alt')
+            brain.HOTKEY_APPLIER = self.set_summon_mode
+            brain.DETAIL_HOTKEY_APPLIER = self.set_detail_mode
+            _log('hotkeys: %r' % (r,))
+            return r
+        except Exception as e:
+            _log('hotkeys 启动失败：%r' % (e,))
+            _log(traceback.format_exc())
+            return {'ok': False, 'err': str(e)}
+
+    def _show_main(self, focus_search=False):
+        try:
+            self.window.show()
+        except Exception:
+            pass
+        try:
+            self.window.restore()
+        except Exception:
+            pass
+        try:
+            from AppKit import NSApp
+            NSApp.activateIgnoringOtherApps_(True)
+        except Exception:
+            pass
+        if focus_search:
+            try:
+                self.window.evaluate_js(
+                    "var el=document.querySelector('input[data-memex-search]');"
+                    "if(el){el.focus();el.select();}")
+            except Exception as e:
+                _log('聚焦搜索框失败：%r' % (e,))
+
+    def set_summon_mode(self, mode):
+        if self.hotkey is None:
+            return {'ok': True}
+        return self.hotkey.set_modes(summon=mode)
+
+    def set_detail_mode(self, mode):
+        if self.hotkey is None:
+            return {'ok': True}
+        return self.hotkey.set_modes(detail=mode)
+
+    def hotkey_status(self):
+        if self.hotkey is None:
+            return {'ok': False, 'trusted': False, 'monitor': False}
+        return self.hotkey.status()
+
+    def open_accessibility(self):
+        try:
+            import subprocess
+            subprocess.Popen([
+                'open',
+                'x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility',
+            ])
+            return True
+        except Exception as e:
+            _log('打开辅助功能设置失败：%r' % (e,))
+            return False
 
     def titlebar_cmd(self, cmd: str):
         try:
@@ -223,6 +321,7 @@ def _open_window(url: str) -> None:
         js_api=api,
     )
     api.window = window
+    api.start_hotkeys()
     webview.start(debug=False)
 
 
@@ -262,6 +361,7 @@ def main(argv=None) -> int:
 
     port = _pick_port(args.port)
     url = 'http://127.0.0.1:%d/web/' % port
+    _prefer_ipv4()
     lock = None if args.serve else _single_instance_lock()
     if lock is None and not args.serve:
         _log('已有实例或无法加锁，直接打开浏览器：%s' % url)

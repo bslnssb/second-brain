@@ -26,7 +26,7 @@ jobs:
     name: build ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
     env:
-      MAC_VERSION: '0.9.86'
+      MAC_VERSION: '0.9.87'
     strategy:
       fail-fast: false
       matrix:
@@ -69,6 +69,13 @@ jobs:
         run: |
           pnpm install --frozen-lockfile
           pnpm build
+          # 这些是界面里直接引用的静态演示资源。Mac 分支曾经漏提交二进制文件，
+          # 结果设置页的演示 GIF、搜索引擎图标全是黑块 / 空白；在 CI 里硬拦。
+          test -s dist/websearch-demo.gif
+          test -s dist/websearch-demo.png
+          test -s dist/assets/tour-1.gif
+          test -s dist/se/baidu.png
+          test -s dist/manual.html
 
       - name: 生成 .icns（没有就是默认图标，不拦构建）
         continue-on-error: true
@@ -143,6 +150,17 @@ jobs:
               exit 1
             fi
           done
+          # WKWebView 的 fetch 可能只有 Origin、没有 Sec-Fetch-Site / Referer；
+          # 这条必须能过，否则设置保存、翻译等 POST 全部 403。
+          code=$(curl -sS -o api-post-settings.json -w '%{http_code}' --max-time 10 \
+            -X POST -H 'Origin: http://127.0.0.1:8877' \
+            -H 'Content-Type: application/json' -d '{}' \
+            http://127.0.0.1:8877/api/settings || true)
+          if [ "$code" != "200" ]; then
+            echo "::error title=macOS POST 同源兜底失败::/api/settings -> $code"
+            kill $pid 2>/dev/null || true
+            exit 1
+          fi
           python - <<'PY'
           import json
           import pathlib
@@ -152,7 +170,7 @@ jobs:
 
           ping = load('ping')
           assert ping['app'] == 'second-brain'
-          assert ping.get('ver') == 'v0.9.86', ping.get('ver')
+          assert ping.get('ver') == 'v0.9.87', ping.get('ver')
           assert ping.get('platform') == 'darwin', ping.get('platform')
           assert 'state' in load('status')
           assert load('stats').get('ok') is True
@@ -215,7 +233,7 @@ jobs:
 
           ping = load('ping')
           assert ping['app'] == 'second-brain'
-          assert ping.get('ver') == 'v0.9.86', ping.get('ver')
+          assert ping.get('ver') == 'v0.9.87', ping.get('ver')
           assert ping.get('platform') == 'darwin', ping.get('platform')
           assert 'state' in load('status')
           assert load('stats').get('ok') is True

@@ -1679,7 +1679,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   // macOS 没有快搜窗/全局热键/Listary 命令；深链落到这些分区时回常规页，
   // 不能留一个导航里根本不存在的空白页。
   useEffect(() => {
-    if (isMac && ['hotkey', 'commands', 'mini'].includes(sec)) setSec('general')
+    if (isMac && ['commands', 'mini'].includes(sec)) setSec('general')
   }, [isMac, sec])
 
   /* 第 454 项：录制组合键。纯修饰键先显示「Ctrl + …」，按到主键才提交；
@@ -2076,7 +2076,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     /* 第 358 项：原「使用帮助」弹窗并进设置 —— 弹窗里的语法/命令/其它操作全搬过来，
        只把和「热键」页重复的快捷键列删掉，一处维护一份。 */
     { id: 'help', label: t('help_title'), icon: <IconHelp size={22} /> },
-  ] as { id: SecId; label: string; icon: React.ReactNode }[]).filter((n) => !isMac || !['hotkey', 'commands', 'mini'].includes(n.id))
+  ] as { id: SecId; label: string; icon: React.ReactNode }[]).filter((n) => !isMac || !['commands', 'mini'].includes(n.id))
 
   /* 第 522 项：搜索命中。分区名或分区里任一文案（标题、说明都算）包含关键词即算命中；
      命中项最多列 4 条，剩下的折成「还有 n 项」。 */
@@ -2502,7 +2502,69 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
               </Row>
               </>
           )}
-          {sec === 'hotkey' && !isMac && (
+          {sec === 'hotkey' && (
+            isMac ? (
+              <div className="space-y-3">
+                <div className="flex items-center gap-2 pb-1">
+                  <span className="text-[13px] font-medium uppercase tracking-wide text-accent">{t('summon_method')}</span>
+                  <span className="h-px flex-1 bg-line/70" />
+                </div>
+
+                <section className="rounded-xl border border-line bg-card p-4 shadow-sm">
+                  <div className="text-[14px] font-semibold text-ink">{t('hotkey_mac_title')}</div>
+                  <div className="mt-0.5 text-[12px] leading-5 text-sub">{t('hotkey_mac_tip')}</div>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-2">
+                    <button
+                      type="button"
+                      onClick={() => { void setSummonMode('double_ctrl') }}
+                      className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                        String(s.hotkey_mode || 'double_ctrl') === 'double_ctrl'
+                          ? 'border-accent bg-accent/10 text-accent'
+                          : 'border-line bg-bg/40 text-ink hover:border-accent'
+                      }`}
+                    >
+                      <div className="text-[12px] text-sub">{t('hotkey_mac_quick')}</div>
+                      <div className="mt-0.5 text-[14px] font-medium">{hkLabel('double_ctrl')}</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { void setDetailMode('double_alt') }}
+                      className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                        String(detailMode || 'double_alt') === 'double_alt'
+                          ? 'border-accent bg-accent/10 text-accent'
+                          : 'border-line bg-bg/40 text-ink hover:border-accent'
+                      }`}
+                    >
+                      <div className="text-[12px] text-sub">{t('hotkey_mac_detail')}</div>
+                      <div className="mt-0.5 text-[14px] font-medium">{hkLabel('double_alt')}</div>
+                    </button>
+                  </div>
+                  <div className="mt-3 text-[11.5px] leading-5 text-sub">{t('hotkey_mac_alt_note')}</div>
+                </section>
+
+                <section className="rounded-xl border border-line bg-card p-4 shadow-sm">
+                  <div className="text-[13px] leading-5 text-sub">{t('hotkey_mac_perm')}</div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      try {
+                        const api = (window as unknown as { pywebview?: { api?: { open_accessibility?: () => void } } }).pywebview?.api
+                        api?.open_accessibility?.()
+                      } catch { /* 浏览器预览没有桥 */ }
+                    }}
+                    className="mt-2 rounded-md border border-line bg-bg/60 px-3 py-1.5 text-[12px] text-ink transition-colors hover:border-accent hover:text-accent"
+                  >
+                    {t('hotkey_mac_open_perm')}
+                  </button>
+                </section>
+
+                {hkMsg && (
+                  <div className={`text-[11.5px] leading-5 ${hkMsg.ok ? 'text-emerald-600' : 'text-red-600'}`}>
+                    {hkMsg.text}
+                  </div>
+                )}
+              </div>
+            ) : (
             <>
               <div className="flex items-center gap-2 pb-1">
                 <span className="text-[13px] font-medium uppercase tracking-wide text-accent">{t('summon_method')}</span>
@@ -2694,6 +2756,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                 </div>
               </div>
             </>
+            )
           )}
           {/* 第 197 项：两个「自己冒出来」的开关。默认开（Listary 那种手感），
               嫌打扰的用户在这里关掉，不用去改 settings.json。 */}
