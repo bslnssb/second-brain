@@ -43,6 +43,7 @@ hiddenimports += [
     'apprank', 'data_sources', 'audio_probe', 'app_entries', 'sys_apps',
     'doc_render', 'quick_switch', 'boot_guard', 'capacity_watchdog',
     'defaults', 'hygiene', 'tuning', 'winpath', 'plat', 'plat.paths', 'plat.shell',
+    'selftest',
     # 这些是 brain 在函数里延迟 import 的，静态分析收不到
     'semantic', 'tts', 'zstandard', 'zstandard.backend_c',
     'PIL.Image', 'PIL.ImageGrab', 'cv2', 'numpy',

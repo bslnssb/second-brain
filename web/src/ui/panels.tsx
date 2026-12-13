@@ -2990,6 +2990,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
       {sec === 'about' && (
         <AboutSection
           onSupport={() => onOpenSupport?.()}
+          isMac={isMac}
           usage={usage}
           usageBusy={usageBusy}
           usageShow={usageShow}
@@ -5583,6 +5584,7 @@ function PerfStats() {
  *  查更新 / 授权胶囊 / 官方链接 / 赞助入口的逻辑一行没动。 */
 export function AboutSection({
   onSupport,
+  isMac = false,
   usage = null,
   usageBusy = false,
   usageShow = false,
@@ -5594,6 +5596,8 @@ export function AboutSection({
 }: {
   /** 打开独立的「赞助」弹窗（第 185 项）；关于里只留入口，不再内嵌二维码 */
   onSupport: () => void
+  /** macOS 预览版没有 Windows 的 zip/bat 自动更新，关于页改为手动换 dmg */
+  isMac?: boolean
   /** 第 494 项：匿名使用统计从「常规设置」挪到「关于」；状态仍由设置容器持有 */
   usage?: UsageStatus | null
   usageBusy?: boolean
@@ -5778,34 +5782,40 @@ export function AboutSection({
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[12px] font-medium text-sub">{t('about_ver2')}</span>
           <span className="font-mono text-[11px] tabular-nums text-sub">{ping.ver}</span>
-          <button
-            onClick={doCheck}
-            disabled={up.state === 'busy' || installing}
-            className="rounded-md border border-line px-2.5 py-1 text-[12px] hover:bg-card disabled:opacity-60"
-          >
-            {up.state === 'busy' ? t('about_checking') : t('about_check')}
-          </button>
-          <span
-            className={`text-[12px] ${
-              up.state === 'err' ? 'text-red-500' : up.info?.newer ? 'text-accent' : 'text-sub'
-            }`}
-          >
-            {up.text || ''}
-          </span>
-          {up.info?.newer && (
-            <button
-              onClick={doInstall}
-              disabled={installing}
-              className="ml-auto rounded-md bg-accent px-2.5 py-1 text-[12px] text-white hover:opacity-90 disabled:opacity-60"
-            >
-              {installing
-                ? dlPct >= 0
-                  ? `${t('about_downloading')} ${dlPct}%`
-                  : t('about_downloading')
-                : t('about_download')}
-            </button>
+          {isMac ? (
+            <span className="text-[12px] text-sub">{t('about_mac_manual')}</span>
+          ) : (
+            <>
+              <button
+                onClick={doCheck}
+                disabled={up.state === 'busy' || installing}
+                className="rounded-md border border-line px-2.5 py-1 text-[12px] hover:bg-card disabled:opacity-60"
+              >
+                {up.state === 'busy' ? t('about_checking') : t('about_check')}
+              </button>
+              <span
+                className={`text-[12px] ${
+                  up.state === 'err' ? 'text-red-500' : up.info?.newer ? 'text-accent' : 'text-sub'
+                }`}
+              >
+                {up.text || ''}
+              </span>
+              {up.info?.newer && (
+                <button
+                  onClick={doInstall}
+                  disabled={installing}
+                  className="ml-auto rounded-md bg-accent px-2.5 py-1 text-[12px] text-white hover:opacity-90 disabled:opacity-60"
+                >
+                  {installing
+                    ? dlPct >= 0
+                      ? `${t('about_downloading')} ${dlPct}%`
+                      : t('about_downloading')
+                    : t('about_download')}
+                </button>
+              )}
+            </>
           )}
-          <LicenseBox open pushedRight={!up.info?.newer} />
+          <LicenseBox open pushedRight={isMac ? true : !up.info?.newer} />
         </div>
         {installing && (
           <div className="pt-2">

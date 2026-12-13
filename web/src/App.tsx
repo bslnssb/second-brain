@@ -52,7 +52,7 @@ import {
 
 type Stats = { files: number; docs: number }
 const THUMB_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'pdf', 'docx', 'xlsx', 'pptx']
-const APP_EXTS = ['.exe', '.lnk', '.bat', '.cmd', '.msi', '.appref-ms', '.url', '.ps1']
+const APP_EXTS = ['.exe', '.lnk', '.bat', '.cmd', '.msi', '.appref-ms', '.url', '.ps1', '.app', '.pkg']
 
 type Row = Hit & { dn?: string; z?: number; d?: string; e?: string; b?: string; alts?: number; pin?: number; off?: boolean; sem?: number }
 
@@ -85,7 +85,7 @@ function RowIcon({ row }: { row: Row }) {
   if (['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'ico', 'svg'].includes(ext)) return <IconImage size={15} />
   if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) return <IconZip size={15} />
   if (['doc', 'docx', 'pdf', 'txt', 'md', 'xls', 'xlsx', 'ppt', 'pptx', 'csv'].includes(ext)) return <IconDoc size={15} />
-  if (['exe', 'lnk', 'msi', 'bat', 'cmd'].includes(ext)) return <IconApp size={15} />
+  if (['exe', 'lnk', 'msi', 'bat', 'cmd', 'app', 'pkg'].includes(ext)) return <IconApp size={15} />
   return <IconFile size={15} />
 }
 
@@ -124,7 +124,7 @@ const TYPE_GROUPS: Array<[string, string[]]> = [
   ['video', ['mp4', 'mkv', 'avi', 'mov', 'wmv', 'flv', 'webm', 'm4v']],
   ['audio', ['mp3', 'wav', 'flac', 'aac', 'm4a', 'ogg', 'wma', 'ape']],
   ['zip', ['zip', 'rar', '7z', 'tar', 'gz', 'iso', 'bz2', 'xz']],
-  ['app', ['exe', 'lnk', 'msi', 'bat', 'cmd', 'appref-ms', 'url', 'ps1']],
+  ['app', ['exe', 'lnk', 'msi', 'bat', 'cmd', 'appref-ms', 'url', 'ps1', 'app', 'pkg']],
 ]
 
 /** 侧栏 kind → 扩展名（不带点）。搜索时翻成 ext: 语法交给后端，和 typeLabel 同源。

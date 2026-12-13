@@ -35,6 +35,15 @@ def _log(msg):
 
 def watch_parent(parent_pid):
     """父进程一死就跟着退，别在用户机器上留孤儿。"""
+    if os.name != 'nt':
+        # macOS/Linux 没有 OpenProcess/WaitForSingleObject；轮询 getppid 就够。
+        try:
+            ppid = int(parent_pid)
+            while os.getppid() == ppid:
+                time.sleep(2)
+            os._exit(0)
+        except Exception:
+            return
     try:
         import ctypes
         SYNCHRONIZE = 0x00100000

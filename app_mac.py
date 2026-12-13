@@ -123,7 +123,7 @@ class MacApi:
     def pick_folder(self):
         try:
             import webview
-            r = self.window.create_file_dialog(webview.FOLDER_DIALOG, allow_multiple=False)
+            r = self.window.create_file_dialog(webview.FileDialog.FOLDER, allow_multiple=False)
             return (r[0] if r else '') or ''
         except Exception as e:
             _log('pick_folder 失败：%r' % (e,))
@@ -132,7 +132,7 @@ class MacApi:
     def pick_file(self):
         try:
             import webview
-            r = self.window.create_file_dialog(webview.OPEN_DIALOG, allow_multiple=False)
+            r = self.window.create_file_dialog(webview.FileDialog.OPEN, allow_multiple=False)
             return (r[0] if r else '') or ''
         except Exception as e:
             _log('pick_file 失败：%r' % (e,))
@@ -227,6 +227,27 @@ def _open_window(url: str) -> None:
 
 
 def main(argv=None) -> int:
+    argv = list(sys.argv[1:] if argv is None else argv)
+    # 打包后 pdf_ipc 会用同一个 .app 二进制拉 PDF 子进程：
+    #   Memex --pdf-worker 127.0.0.1:<port> <token>
+    # 必须在 argparse 之前截住，否则会被当成未知参数直接退出。
+    if '--pdf-worker' in argv:
+        import pdf_worker
+        return pdf_worker.main(argv[argv.index('--pdf-worker') + 1:])
+
+    # Claude Desktop / 任意 MCP 客户端会直接用同一个 .app 二进制拉 stdio 桥；
+    # 不截住的话 argparse 会把它当未知参数，AI 接入在 Mac 上会是「启动了但立刻退出」。
+    if '--mcp-stdio' in argv:
+        import brain
+        return brain.ai_stdio_bridge()
+
+    # 体检页的「质量自检」用同一个二进制起 selftest 子命令；Mac 上不能
+    # 因为 argparse 不认识就把这次自检直接判失败。
+    if argv and argv[0] in ('selftest', 'eval'):
+        import selftest
+        ok = selftest.run_all(verbose=True, write_report=True)
+        return 0 if ok else 1
+
     ap = argparse.ArgumentParser(prog='Memex')
     ap.add_argument('--serve', action='store_true', help='只起后端，不开窗口')
     ap.add_argument('--port', type=int, default=BASE_PORT)

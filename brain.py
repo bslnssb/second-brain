@@ -1165,6 +1165,13 @@ def download_update(info=None):
 
     info = info or check_update()
 
+
+    # Windows 的更新资产是 zip + install_update.bat + SecondBrain.exe；macOS 的 .app
+    # 不能走这条路，强行下载只会报 upd_badzip。Mac 预览版统一手动换 dmg。
+    if os.name != 'nt':
+        return {'ok': False, 'k': 'upd_unsupported',
+                'err': 'macOS 预览版请手动下载新的 dmg 覆盖安装'}
+
     if not info.get('ok'):
 
         return {'ok': False, 'k': 'upd_net'}
@@ -3393,7 +3400,7 @@ FILE_TYPES = (
                             '.kt', '.json', '.xml', '.yaml', '.yml', '.toml', '.ini',
                             '.cfg', '.conf')},
     {'id': 'app', 'exts': ('.exe', '.lnk', '.bat', '.cmd', '.ps1', '.appref-ms',
-                          '.msi', '.scr', '.app')},
+                          '.msi', '.scr', '.app', '.pkg')},
     # 第 528 项：文件名层新增的「只进名字、不进正文」类型，设置页也要能看见、能关。
     # 不给这四行的话，用户会问「你说扩展名阀门改了，这里怎么没有 gguf」——这问题
     # 2026-12-08 真的被问了。扩展名集合与 NAMES_EXTRA_EXTS 同一份语义。
@@ -9724,7 +9731,7 @@ _KIND_EXTS = {
 
     'zip': ('.zip', '.rar', '.7z', '.tar', '.gz', '.bz2', '.xz', '.iso'),
 
-    'app': ('.exe', '.lnk', '.bat', '.cmd', '.msi', '.appref-ms', '.url', '.ps1', '.app'),
+    'app': ('.exe', '.lnk', '.bat', '.cmd', '.msi', '.appref-ms', '.url', '.ps1', '.app', '.pkg'),
 
     'audio': ('.mp3', '.flac', '.wav', '.m4a', '.aac', '.ogg', '.wma', '.ape'),
 
@@ -12301,7 +12308,7 @@ def mini_search(con, q, limit=9, deep=False, body=False, content_only=False, for
 
     rec = _recent_map(con)
 
-    APP_EXTS = {'.exe', '.lnk', '.bat', '.cmd', '.ps1', '.appref-ms', '.app'}
+    APP_EXTS = {'.exe', '.lnk', '.bat', '.cmd', '.ps1', '.appref-ms', '.app', '.pkg'}
 
     _ab = bool(apprank.match(q))
 
