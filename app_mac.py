@@ -335,12 +335,56 @@ def _open_window(url: str) -> None:
         min_size=(900, 600),
         resizable=True,
         text_select=True,
+        focus=True,
         js_api=api,
     )
     api.window = window
-    # 等原生窗口真正起来再装全局监听：在 webview.start 之前装，macOS 还没
-    # 把进程注册成前台 App，辅助功能授权框经常不弹，事件也收不到。
-    threading.Timer(1.2, api.start_hotkeys).start()
+
+    def _activate_on_main():
+        """把窗口真正变成 key window。
+
+        pywebview 在部分 macOS/Python 组合下只把窗口画出来，进程没有拿到
+        前台激活权：窗口看得见，但鼠标点击和键盘全被 Terminal / Finder
+        吃掉。这里显式 setActivationPolicy + activate + makeKey。
+        """
+        try:
+            from AppKit import NSApp
+            from PyObjCTools import AppHelper
+
+            def _do():
+                try:
+                    NSApp.setActivationPolicy_(0)  # NSApplicationActivationPolicyRegular
+                    NSApp.activateIgnoringOtherApps_(True)
+                    for w in NSApp.windows():
+                        try:
+                            if w.title() == APP_NAME:
+                                w.makeKeyAndOrderFront_(None)
+                        except Exception:
+                            pass
+                except Exception as e:
+                    _log('窗口激活失败：%r' % (e,))
+
+            AppHelper.callAfter(_do)
+        except Exception as e:
+            _log('窗口激活调度失败：%r' % (e,))
+
+    def _hotkeys_on_main():
+        # NSEvent.addGlobalMonitorForEventsMatchingMask_handler_ 必须在主线程
+        # 安装。之前用 threading.Timer 直接调，AppKit 在后台线程里把主事件
+        # 循环卡死，表现为窗口能画出来但完全不响应点击/键盘。
+        try:
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(api.start_hotkeys)
+        except Exception as e:
+            _log('热键主线程调度失败：%r' % (e,))
+            try:
+                api.start_hotkeys()
+            except Exception as e2:
+                _log('热键启动失败：%r' % (e2,))
+
+    window.events.loaded += lambda *a: _activate_on_main()
+    threading.Timer(1.2, _activate_on_main).start()
+    threading.Timer(2.0, _hotkeys_on_main).start()
     webview.start(debug=False)
 
 
