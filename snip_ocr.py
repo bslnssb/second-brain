@@ -19,8 +19,14 @@ from pathlib import Path
 from PIL import Image, ImageGrab
 import numpy as np
 
-user32 = ctypes.windll.user32
-shell32 = ctypes.windll.shell32
+# macOS/Linux 没有 windll：截图浮层在 Mac 第一版不启用，但这几个模块
+# 会被 env_check / 体检懒加载，import 时不能直接抛 AttributeError。
+try:
+    user32 = ctypes.windll.user32
+    shell32 = ctypes.windll.shell32
+except Exception:
+    user32 = None
+    shell32 = None
 
 _LOCK = threading.Lock()
 _OCR_ENGINE = None
