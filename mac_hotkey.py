@@ -76,6 +76,13 @@ class MacHotkey:
         return {'ok': True, 'trusted': self._trusted, 'monitor': self._monitor is not None}
 
     def status(self):
+        # 用户可能刚在系统设置里把 Memex 勾上；每次查询都重新读一次，
+        # 不要拿启动时那一次 False 一直骗界面。
+        try:
+            from ApplicationServices import AXIsProcessTrusted
+            self._trusted = bool(AXIsProcessTrusted())
+        except Exception:
+            pass
         return {
             'ok': True,
             'trusted': bool(self._trusted),
@@ -84,8 +91,8 @@ class MacHotkey:
             'detail': self.detail_mode,
         }
 
-    # ------------------------------------------------ 权限
-    def _request_permission(self):
+    def request_permission(self):
+        """主动弹系统「辅助功能」授权框；已授权则直接返回 True。"""
         try:
             from ApplicationServices import (
                 AXIsProcessTrusted,
@@ -93,12 +100,20 @@ class MacHotkey:
                 kAXTrustedCheckOptionPrompt,
             )
             self._trusted = bool(AXIsProcessTrusted())
-            if not self._trusted and not self._permission_prompted:
-                self._permission_prompted = True
+            if not self._trusted:
+                # 每次点按钮都允许再弹一次：用户可能上次点了「稍后」。
                 AXIsProcessTrustedWithOptions({kAXTrustedCheckOptionPrompt: True})
-            self.log('accessibility trusted=%r' % (self._trusted,))
+            self.log('accessibility prompt trusted=%r' % (self._trusted,))
+            return bool(self._trusted)
         except Exception as e:
-            self.log('辅助功能权限检查失败：%r' % (e,))
+            self.log('辅助功能授权弹窗失败：%r' % (e,))
+            return False
+
+    # ------------------------------------------------ 权限
+    def _request_permission(self):
+        if not self._permission_prompted:
+            self._permission_prompted = True
+            self.request_permission()
 
     # ------------------------------------------------ 事件
     def _on_event(self, event):

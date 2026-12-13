@@ -54,7 +54,7 @@ def _m(feature, status='ok', ms=None, sub=None, err=''):
     except Exception:
         pass
 
-_TIMEOUT = 5.0 if sys.platform == 'darwin' else 3.5
+_TIMEOUT = 8.0 if sys.platform == 'darwin' else 3.5
 _UA = 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36'
 
 # ------------------------------------------------ 第 295 项：代理
@@ -146,7 +146,11 @@ def _open(req, timeout=_TIMEOUT):
 
 # ------------------------------------------------ 第 271 项：限流自救
 # 一次聚合最多等这么久（到点就返回已完成的，慢的留在后台自己超时）。
-_OVERALL = 4.5 if sys.platform == 'darwin' else 3.0
+_OVERALL = 8.0 if sys.platform == 'darwin' else 3.0
+# macOS 首查优化：QEMU / 冷启动下 TLS 握手可能比 Windows 慢，等满 8 秒用户
+# 只会觉得「翻译坏了」。只要有一家先回来，再给 0.45 秒收一下同批快的，
+# 就先返回；剩下的留后台跑完并写缓存，下一次请求直接命中。
+_MAC_FIRST_GRACE = 0.45
 # 第 274 项：自带密钥的引擎（大模型/官方 API）本来就慢，给它们单独的预算。
 # 只有这一批真的在本次请求里，才把总等待放大到 6.5s；否则一切照旧 3.0s。
 _BYOK_TIMEOUT = 12.0
@@ -1504,13 +1508,26 @@ def translate_text(text, src_lang='auto', tgt_lang='auto', engines=None):
         overall = _BYOK_OVERALL if any(k in BYOK_IDS for k in todo) else _OVERALL
         executor = concurrent.futures.ThreadPoolExecutor(max_workers=len(todo))
         futs = {}
+        return_at = None
         try:
             for k in todo:
                 futs[executor.submit(_ENGINE_FETCHERS[k], s, actual_src, actual_tgt)] = k
-            # 到点就收：慢的那家留在后台自己超时，界面不再被它拖住
-            done, pending = concurrent.futures.wait(
-                list(futs), timeout=overall, return_when=concurrent.futures.ALL_COMPLETED)
-            for f in done:
+
+            def _cache_done(f):
+                """后台兜底：即便主流程先返回，慢引擎成功的结果也要进缓存/健康度。"""
+                k = futs.get(f)
+                if not k:
+                    return
+                try:
+                    res = f.result()
+                except Exception:
+                    _mark_fail(k)
+                    return
+                if res and res.get('text'):
+                    _mark_ok(k)
+                    _cache_put(_cache_key(k, s, actual_tgt), res)
+
+            def _absorb(f):
                 k = futs[f]
                 try:
                     res = f.result()
@@ -1521,19 +1538,19 @@ def translate_text(text, src_lang='auto', tgt_lang='auto', engines=None):
                     _m('translate_engine', 'fail', sub=k, err=str(e)[:120])
                     skipped.append({'engine': k, 'code': 'error',
                                     'reason': '%s，冷却 %.0fs' % (str(e) or e.__class__.__name__, wait)})
-                    continue
+                    return
                 if res and res.get('skip'):
                     # 「没填密钥」这类明确说明：照实告诉用户，不进冷却
                     _m('translate_engine', 'skip', sub=k)
                     skipped.append({'engine': k, 'reason': res['skip'], 'code': 'no_key'})
-                    continue
+                    return
                 if res and res.get('echo'):
                     # 接口把原文吐回来了 —— 不当作译文，也不冷却（不是限流）
                     _mark_ok(k)
                     _m('translate_engine', 'echo', sub=k)
                     skipped.append({'engine': k, 'reason': '只返回了原文（这段它没翻出来）',
                                     'code': 'echo'})
-                    continue
+                    return
                 if res and res.get('text'):
                     _mark_ok(k)
                     _m('translate_engine', 'ok', sub=k)
@@ -1544,12 +1561,51 @@ def translate_text(text, src_lang='auto', tgt_lang='auto', engines=None):
                 else:
                     _m('translate_engine', 'empty', sub=k)
                     skipped.append({'engine': k, 'reason': '无结果', 'code': 'empty'})
-            for f in pending:
-                k = futs[f]
-                _mark_fail(k)
-                _m('translate_engine', 'timeout', sub=k)
-                skipped.append({'engine': k, 'reason': '超过 %.1fs 未返回' % overall,
-                                'code': 'timeout', 'secs': round(overall, 1)})
+
+            if sys.platform == 'darwin':
+                # 先到先回：最多等 overall，但只要拿到第一条译文，再收 0.45s 就返回。
+                # 这样 MyMemory 0.9s 回来时用户 1.3s 内能看到结果，不用等 Google 8s。
+                deadline = time.time() + overall
+                pending = set(futs)
+                first_at = None
+                while pending:
+                    remain = deadline - time.time()
+                    if remain <= 0:
+                        break
+                    done, pending = concurrent.futures.wait(
+                        pending, timeout=min(0.25, remain),
+                        return_when=concurrent.futures.FIRST_COMPLETED)
+                    for f in done:
+                        _absorb(f)
+                    if results:
+                        if first_at is None:
+                            first_at = time.time()
+                        if time.time() - first_at >= _MAC_FIRST_GRACE:
+                            break
+                for f in list(pending):
+                    k = futs[f]
+                    if time.time() >= deadline:
+                        _mark_fail(k)
+                        _m('translate_engine', 'timeout', sub=k)
+                        skipped.append({'engine': k, 'reason': '超过 %.1fs 未返回' % overall,
+                                        'code': 'timeout', 'secs': round(overall, 1)})
+                    else:
+                        # 先返回不等于失败：这家人还在跑，结果由 _cache_done 收进缓存。
+                        skipped.append({'engine': k, 'reason': '仍在查询（已先显示其它结果）',
+                                        'code': 'pending'})
+                        f.add_done_callback(_cache_done)
+            else:
+                # Windows 保持原行为：等齐这一批，到点再收。
+                done, pending = concurrent.futures.wait(
+                    list(futs), timeout=overall, return_when=concurrent.futures.ALL_COMPLETED)
+                for f in done:
+                    _absorb(f)
+                for f in pending:
+                    k = futs[f]
+                    _mark_fail(k)
+                    _m('translate_engine', 'timeout', sub=k)
+                    skipped.append({'engine': k, 'reason': '超过 %.1fs 未返回' % overall,
+                                    'code': 'timeout', 'secs': round(overall, 1)})
         finally:
             # 不等慢线程：wait=False，别让 shutdown 把整体时间又拖回 20 秒
             executor.shutdown(wait=False)

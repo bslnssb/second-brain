@@ -1524,6 +1524,25 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   const [hkTarget, setHkTarget] = useState<'summon' | 'detail' | 'snip'>('summon')
   const [hkPrev, setHkPrev] = useState('')
   const [hkMsg, setHkMsg] = useState<{ ok: boolean; text: string } | null>(null)
+  /* P6i：macOS 辅助功能状态。启动时 trusted 常是 false，用户去系统设置勾上后
+     必须能立刻变绿，否则他会以为双击永远坏了。pywebview 桥直接读原生状态。 */
+  const [hkStatus, setHkStatus] = useState<{ trusted: boolean; monitor: boolean } | null>(null)
+  useEffect(() => {
+    if (!open || !isMac) return
+    let stopped = false
+    const read = async () => {
+      try {
+        const api = (window as unknown as {
+          pywebview?: { api?: { hotkey_status?: () => Promise<{ trusted?: boolean; monitor?: boolean }> } }
+        }).pywebview?.api
+        const st = await api?.hotkey_status?.()
+        if (!stopped && st) setHkStatus({ trusted: !!st.trusted, monitor: !!st.monitor })
+      } catch { /* 浏览器预览没有桥 */ }
+    }
+    void read()
+    const timer = window.setInterval(read, 3000)
+    return () => { stopped = true; window.clearInterval(timer) }
+  }, [open, isMac])
   const [stats, setStats] = useState<Stats>({ files: 0, docs: 0 })
   const [cfg, setCfg] = useState<ConfigInfo | null>(null)
   /* 第 494 项：匿名使用统计（默认关闭）。状态在打开设置时拉一次，
@@ -2543,19 +2562,44 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                 </section>
 
                 <section className="rounded-xl border border-line bg-card p-4 shadow-sm">
-                  <div className="text-[13px] leading-5 text-sub">{t('hotkey_mac_perm')}</div>
-                  <button
-                    type="button"
-                    onClick={() => {
-                      try {
-                        const api = (window as unknown as { pywebview?: { api?: { open_accessibility?: () => void } } }).pywebview?.api
-                        api?.open_accessibility?.()
-                      } catch { /* 浏览器预览没有桥 */ }
-                    }}
-                    className="mt-2 rounded-md border border-line bg-bg/60 px-3 py-1.5 text-[12px] text-ink transition-colors hover:border-accent hover:text-accent"
-                  >
-                    {t('hotkey_mac_open_perm')}
-                  </button>
+                  <div className="flex items-center gap-2">
+                    <span
+                      className={`inline-block h-2 w-2 rounded-full ${
+                        hkStatus?.trusted ? 'bg-emerald-500' : 'bg-amber-500'
+                      }`}
+                    />
+                    <span className="text-[13px] font-medium text-ink">
+                      {hkStatus?.trusted ? t('hotkey_mac_status_on') : t('hotkey_mac_status_off')}
+                    </span>
+                  </div>
+                  <div className="mt-1 text-[13px] leading-5 text-sub">{t('hotkey_mac_perm')}</div>
+                  <div className="mt-2 flex flex-wrap items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        try {
+                          const api = (window as unknown as { pywebview?: { api?: { open_accessibility?: () => void } } }).pywebview?.api
+                          api?.open_accessibility?.()
+                        } catch { /* 浏览器预览没有桥 */ }
+                      }}
+                      className="rounded-md border border-line bg-bg/60 px-3 py-1.5 text-[12px] text-ink transition-colors hover:border-accent hover:text-accent"
+                    >
+                      {t('hotkey_mac_open_perm')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        try {
+                          const api = (window as unknown as { pywebview?: { api?: { hotkey_status?: () => Promise<{ trusted?: boolean; monitor?: boolean }> } } }).pywebview?.api
+                          const st = await api?.hotkey_status?.()
+                          if (st) setHkStatus({ trusted: !!st.trusted, monitor: !!st.monitor })
+                        } catch { /* 浏览器预览没有桥 */ }
+                      }}
+                      className="rounded-md border border-line bg-bg/60 px-3 py-1.5 text-[12px] text-sub transition-colors hover:border-accent hover:text-accent"
+                    >
+                      {t('hotkey_mac_recheck')}
+                    </button>
+                  </div>
                 </section>
 
                 {hkMsg && (
@@ -2732,9 +2776,9 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   {([
                     [hkLabel(s.hotkey_mode), t('kb8')],
                     [hkLabel(detailMode), t('kb_detail')],
-                    ...KB(webKeys)
+                    ...KB(webKeys, isMac)
                       .filter(([k]) => k !== 'Ctrl Ctrl')
-                      .map(([k, v]) => [k, k === 'Ctrl+G' ? t('sc_g') : v] as [string, string]),
+                      .map(([k, v]) => [k, k.endsWith('+G') ? t('sc_g') : v] as [string, string]),
                   ] as [string, string][]).map(([k, v]) => (
                     <div key={k + v} className="flex items-start gap-2.5">
                       <kbd className="mt-[1px] h-6 min-w-[74px] shrink-0 whitespace-nowrap rounded border border-line bg-bg/60 px-2 text-center text-[11px] leading-[22px]">
@@ -5072,23 +5116,29 @@ export function ExtrasPanel({
 
 /* ---------------------------------- 帮助 ---------------------------------- */
 
-const KB = (webKeys = 'dy / xhs / g'): [string, string][] => [
-  ['↑ ↓', t('kb1')],
-  ['Enter', t('kb2')],
-  ['Ctrl+Enter', t('kb3')],
-  ['Ctrl+1~9', t('kb4')],
-  // 第 311 项：第 308 项新加的标准键（Ctrl+C / Ctrl+Shift+C / 多选 / Delete）
-  // 与第 310 项的网络搜索前缀，以前只在快搜窗里能用、设置页一个字都没写。
-  ['Ctrl+C', t('kb10')],
-  ['Ctrl+Shift+C', t('kb11')],
-  [t('kb12_key'), t('kb12')],
-  ['Ctrl+G', t('kb9')],
-  ['Ctrl+S', t('kb5')],
-  ['Ctrl+F', t('kb6')],
-  ['Esc', t('kb7')],
-  ['Ctrl Ctrl', t('kb8')],
-  [t('kb13_key').replace('{k}', webKeys), t('kb13')],
-]
+/* 第 578 项：Mac 帮助页以前照抄 Windows 的 Ctrl 键，用户按 Ctrl 没反应。
+   后台其实 ctrlKey / metaKey 都收，Mac 上显示成 ⌘ 才对；
+   只有「双击 Control 唤出」是 Mac 专属，保留 Ctrl Ctrl。 */
+const KB = (webKeys = 'dy / xhs / g', mac = false): [string, string][] => {
+  const mod = mac ? '⌘' : 'Ctrl'
+  return [
+    ['↑ ↓', t('kb1')],
+    ['Enter', t('kb2')],
+    [`${mod}+Enter`, t('kb3')],
+    [`${mod}+1~9`, t('kb4')],
+    // 第 311 项：第 308 项新加的标准键（Ctrl+C / Ctrl+Shift+C / 多选 / Delete）
+    // 与第 310 项的网络搜索前缀，以前只在快搜窗里能用、设置页一个字都没写。
+    [`${mod}+C`, t('kb10')],
+    [`${mod}+Shift+C`, t('kb11')],
+    [t('kb12_key'), t('kb12')],
+    [`${mod}+G`, t('kb9')],
+    [`${mod}+S`, t('kb5')],
+    [`${mod}+F`, t('kb6')],
+    ['Esc', t('kb7')],
+    ['Ctrl Ctrl', t('kb8')],
+    [t('kb13_key').replace('{k}', webKeys), t('kb13')],
+  ]
+}
 
 /** 搜索框语法速览（帮助弹窗与侧栏「可用的语法」共用同一份，别写两份） */
 export const QS = (): [string, string][] => [

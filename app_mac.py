@@ -146,6 +146,8 @@ class MacApi:
         try:
             import brain
             import mac_hotkey
+            if self.hotkey is not None:
+                return self.hotkey.status()
             st = brain._settings_read() or {}
             self.hotkey = mac_hotkey.MacHotkey(
                 on_summon=lambda: self._show_main(focus_search=True),
@@ -202,6 +204,13 @@ class MacApi:
 
     def open_accessibility(self):
         try:
+            # 先弹系统授权框（AXIsProcessTrustedWithOptions），再打开设置页。
+            # 只打开设置页而不弹框，用户经常找不到要勾哪一项。
+            if self.hotkey is not None:
+                try:
+                    self.hotkey.request_permission()
+                except Exception:
+                    pass
             import subprocess
             subprocess.Popen([
                 'open',
@@ -329,7 +338,9 @@ def _open_window(url: str) -> None:
         js_api=api,
     )
     api.window = window
-    api.start_hotkeys()
+    # 等原生窗口真正起来再装全局监听：在 webview.start 之前装，macOS 还没
+    # 把进程注册成前台 App，辅助功能授权框经常不弹，事件也收不到。
+    threading.Timer(1.2, api.start_hotkeys).start()
     webview.start(debug=False)
 
 

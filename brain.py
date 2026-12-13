@@ -135,7 +135,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.88'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.89'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
@@ -36603,6 +36603,3 @@ def cli(argv=None):
 if __name__ == '__main__':
 
     cli()
-
-
-
