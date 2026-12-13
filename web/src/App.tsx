@@ -1650,6 +1650,13 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)
+      if ((e.ctrlKey || e.metaKey) && e.key === ',') {
+        // macOS 肌肉记忆：Cmd+, 打开设置。Windows 的 Ctrl+, 同样可用。
+        e.preventDefault()
+        setSettingsSec(undefined)
+        setPanel('settings')
+        return
+      }
       if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
         e.preventDefault()
         cycleSort()
