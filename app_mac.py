@@ -90,9 +90,17 @@ def _prefer_ipv4() -> None:
         orig = _socket.getaddrinfo
 
         def _gai(host, port, family=0, type=0, proto=0, flags=0):
-            infos = orig(host, port, family, type, proto, flags)
-            v4 = [x for x in infos if x[0] == _socket.AF_INET]
-            return v4 or infos
+            # 关键：不要先用 AF_UNSPEC 去解析。AF_UNSPEC 会同时查 AAAA，
+            # QEMU / 无 IPv6 的网络上这一步本身就可能卡满整个翻译预算。
+            # 调用方没指定 family 时，直接只查 IPv4；失败再回退原始逻辑。
+            if family in (0, _socket.AF_UNSPEC):
+                try:
+                    infos = orig(host, port, _socket.AF_INET, type, proto, flags)
+                    if infos:
+                        return infos
+                except _socket.gaierror:
+                    pass
+            return orig(host, port, family, type, proto, flags)
 
         _gai._memex_ipv4_first = True
         _socket.getaddrinfo = _gai

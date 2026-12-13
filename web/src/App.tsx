@@ -2407,8 +2407,9 @@ export default function App() {
         </div>
       </header>
 
-      {/* 第 532 项：普通权限时的「满血提示」—— 一次性、可延后、可永久闭嘴 */}
-      <AdminBanner />
+      {/* 第 532 项：普通权限时的「满血提示」—— 一次性、可延后、可永久闭嘴。
+          macOS 没有 USN / 管理员提权这套，P6g 直接不渲染。 */}
+      {!isMac && <AdminBanner />}
 
       {/* 第 571 项：连续启动失败后的安全模式说明（只在安全模式那一次出现） */}
       <SafeModeBanner />

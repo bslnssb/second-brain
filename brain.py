@@ -135,7 +135,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.87'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.88'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
@@ -34150,6 +34150,52 @@ def make_server(port=8765):
                                   ensure_ascii=False).encode()
                 self.send_response(200)
                 self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.end_headers()
+                self.wfile.write(body)
+                return
+
+            if self.path.startswith('/api/netdiag'):
+                # P6h：Mac 翻译超时的分层自检。只读，不写任何配置。
+                # 返回 DNS / TCP / HTTPS 三段耗时和异常，用来区分“解析卡住”
+                # 和“连接卡住”，不要再用猜的。
+                import socket as _sock
+                import time as _time
+                import urllib.request as _urlreq
+                out = {}
+                host = 'api.mymemory.translated.net'
+                t0 = _time.time()
+                try:
+                    infos = _sock.getaddrinfo(host, 443)
+                    out['dns_ms'] = int((_time.time() - t0) * 1000)
+                    out['addrs'] = sorted({x[4][0] for x in infos})
+                except Exception as e:
+                    out['dns_ms'] = int((_time.time() - t0) * 1000)
+                    out['dns_err'] = repr(e)[:200]
+                t0 = _time.time()
+                try:
+                    sk = _sock.create_connection((host, 443), 5)
+                    out['tcp_ms'] = int((_time.time() - t0) * 1000)
+                    out['peer'] = sk.getpeername()[0]
+                    sk.close()
+                except Exception as e:
+                    out['tcp_ms'] = int((_time.time() - t0) * 1000)
+                    out['tcp_err'] = repr(e)[:200]
+                t0 = _time.time()
+                try:
+                    u = ('https://api.mymemory.translated.net/get?q=hello&langpair=en%7Czh-CN')
+                    rq = _urlreq.Request(u, headers={'User-Agent': 'Mozilla/5.0'})
+                    with netproxy.urlopen(rq, timeout=6) as rp:
+                        raw = rp.read(120)
+                    out['http_ms'] = int((_time.time() - t0) * 1000)
+                    out['http_status'] = getattr(rp, 'status', 0)
+                    out['http_head'] = raw.decode('utf-8', 'replace')
+                except Exception as e:
+                    out['http_ms'] = int((_time.time() - t0) * 1000)
+                    out['http_err'] = repr(e)[:300]
+                body = json.dumps(out, ensure_ascii=False).encode()
+                self.send_response(200)
+                self.send_header('Content-Type', 'application/json; charset=utf-8')
+                self.send_header('Cache-Control', 'no-store')
                 self.end_headers()
                 self.wfile.write(body)
                 return
