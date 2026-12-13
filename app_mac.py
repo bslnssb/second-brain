@@ -230,43 +230,70 @@ class MacApi:
             _log(traceback.format_exc())
             return {'ok': False, 'err': str(e)}
 
-    def _show_main(self, focus_search=False):
-        _log('show main: focus_search=%r' % (focus_search,))
+    def _force_front(self):
+        """把主窗真正置前并激活进程。
+
+        pywebview 的 Window.show() 只是 AppHelper.callAfter 排一个
+        makeKeyAndOrderFront；热键回调本身就在主线程时，这个排队动作
+        可能被后面同在主线程的 evaluate_js 死锁卡住，表现为菜单栏已是
+        Memex、窗口却仍被 Terminal 盖住。这里直接操作 pywebview 暴露的
+        native NSWindow，不再经过 show()/restore() 的排队。
+        """
+        native = getattr(self.window, 'native', None)
         try:
-            self.window.show()
-        except Exception:
-            pass
-        try:
-            self.window.restore()
-        except Exception:
-            pass
-        # pywebview 的 show()/restore() 只保证窗口“可见”，不保证成为 key window。
-        # 双击热键从后台唤出时必须显式 makeKeyAndOrderFront，否则会出现
-        # “菜单栏已经变成 Memex、窗口却还在别的 App 后面”的情况。
-        try:
-            from AppKit import NSApp
+            from AppKit import NSApp, NSRunningApplication
             try:
                 NSApp.unhide_(None)
             except Exception:
                 pass
-            NSApp.activateIgnoringOtherApps_(True)
-            for w in NSApp.windows():
+            # 3 = NSApplicationActivateAllWindows | NSApplicationActivateIgnoringOtherApps
+            try:
+                NSRunningApplication.currentApplication().activateWithOptions_(3)
+            except Exception:
                 try:
-                    if w.title() == APP_NAME:
-                        w.focus = True
-                        w.makeKeyAndOrderFront_(None)
-                        try:
-                            w.orderFrontRegardless()
-                        except Exception:
-                            pass
-                        break
+                    NSApp.activateIgnoringOtherApps_(True)
                 except Exception:
                     pass
+            wins = []
+            if native is not None:
+                wins.append(native)
+            else:
+                wins = [w for w in NSApp.windows() if w.title() == APP_NAME]
+            for w in wins:
+                try:
+                    if w.isMiniaturized():
+                        w.deminiaturize_(None)
+                    w.makeKeyAndOrderFront_(None)
+                    try:
+                        w.orderFrontRegardless()
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+            _log('front: native=%r windows=%r' % (
+                native is not None,
+                [(w.title(), bool(w.isVisible()), bool(w.isKeyWindow()))
+                 for w in NSApp.windows()]))
         except Exception as e:
             _log('主窗置前失败：%r' % (e,))
+
+    def _show_main(self, focus_search=False):
+        _log('show main: focus_search=%r' % (focus_search,))
+        if getattr(self.window, 'native', None) is not None:
+            self._force_front()
+        else:
+            try:
+                self.window.show()
+            except Exception:
+                pass
+            try:
+                self.window.restore()
+            except Exception:
+                pass
+            self._force_front()
         if focus_search:
-            # evaluate_js 在窗口刚被 makeKey 时可能阻塞主线程；放到下一轮
-            # runloop 再执行，保证“唤出窗口”本身先完成，不被 JS 卡住。
+            # pywebview 的 evaluate_js 会 AppHelper.callAfter 后 event.wait()；
+            # 在主线程调用等于自己等自己，直接把整个 App 卡死。必须放后台线程。
             def _focus_search():
                 try:
                     self.window.evaluate_js(
@@ -275,11 +302,8 @@ class MacApi:
                     _log('搜索框已聚焦')
                 except Exception as e:
                     _log('聚焦搜索框失败：%r' % (e,))
-            try:
-                from PyObjCTools import AppHelper
-                AppHelper.callLater(0.08, _focus_search)
-            except Exception:
-                _focus_search()
+            threading.Thread(target=_focus_search, daemon=True,
+                             name='memex-focus-search').start()
 
     def set_summon_mode(self, mode):
         if self.hotkey is None:
@@ -462,17 +486,7 @@ def _open_window(url: str) -> None:
                 try:
                     _install_menu()
                     NSApp.setActivationPolicy_(0)  # NSApplicationActivationPolicyRegular
-                    NSApp.activateIgnoringOtherApps_(True)
-                    for w in NSApp.windows():
-                        try:
-                            if w.title() == APP_NAME:
-                                # pywebview 的 WindowHost.canBecomeKeyWindow 读
-                                # 这个 Python 属性；显式置 True，避免某些版本
-                                # 初始化顺序导致窗口永远不能成为 key。
-                                w.focus = True
-                                w.makeKeyAndOrderFront_(None)
-                        except Exception:
-                            pass
+                    api._force_front()
                 except Exception as e:
                     _log('窗口激活失败：%r' % (e,))
 
