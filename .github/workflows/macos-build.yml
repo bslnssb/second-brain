@@ -6,11 +6,12 @@ name: macos-build
 on:
   workflow_dispatch:
   push:
-    branches: [mac-port-p6b]
+    branches: [mac-port-p6b, mac-port-p6b-x64]
     paths:
       - 'app_mac.py'
       - 'second-brain-app-macos.spec'
       - 'requirements-macos.txt'
+      - 'requirements-macos-x64.txt'
       - 'brain.py'
       - 'ocr_accel.py'
       - 'ocr_worker.py'
@@ -28,11 +29,14 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # P6b 第一版先出 Apple Silicon（绝大多数在用 Mac）。
-          # Intel 的 onnxruntime 最高只到 1.19.2、numpy 要退回 1.x，单独一套依赖，
-          # 等 arm64 的 .app 真机验收过再补，不在这里假装两套都通。
           - os: macos-15
             arch: arm64
+            req: requirements-macos.txt
+          # Intel 版：onnxruntime 的 mac x64 轮子停在 1.19.2，OpenCV 5 又强制
+          # numpy>=2；这组锁在 1.19.2 + numpy 1.26 + OpenCV 4.10 的兼容组合上。
+          - os: macos-15-intel
+            arch: x64
+            req: requirements-macos-x64.txt
 
     steps:
       - uses: actions/checkout@v4
@@ -41,7 +45,7 @@ jobs:
         with:
           python-version: '3.12'
           cache: 'pip'
-          cache-dependency-path: requirements-macos.txt
+          cache-dependency-path: ${{ matrix.req }}
 
       - uses: pnpm/action-setup@v4
         with:
@@ -56,7 +60,7 @@ jobs:
       - name: 安装依赖
         run: |
           python -m pip install -U pip wheel
-          python -m pip install -r requirements-macos.txt
+          python -m pip install -r ${{ matrix.req }}
 
       - name: 构建前端
         working-directory: web

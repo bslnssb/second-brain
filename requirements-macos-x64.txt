@@ -1,0 +1,20 @@
+# Memex macOS Intel (x86_64) 构建依赖（P6b x64 预览版）
+#
+# 和 arm64 的 requirements-macos.txt 分开：
+# - onnxruntime 的 macOS x64 轮子停在 1.19.2；
+# - OpenCV 5.0 强制 numpy>=2，和 onnxruntime 1.19.2 的 x64 轮子不兼容；
+# 所以这里锁 numpy 1.26 + OpenCV 4.10，先保证 Intel Mac / Intel macOS 虚拟机
+# 能打包、能起后端、能 OCR。arm64 继续用 requirements-macos.txt。
+rapidocr==3.10.0
+onnxruntime==1.19.2
+numpy==1.26.4
+opencv-python-headless==4.10.0.84
+pywebview==6.2.1
+pypdfium2==5.15.2
+pypdf==6.21.1
+zstandard==0.25.0
+shapely==2.2.0
+pyclipper==1.4.0
+omegaconf==2.4.0
+pillow==13.0.0
+pyinstaller==6.22.3
