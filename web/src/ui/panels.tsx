@@ -1481,6 +1481,15 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   const [auto, setAuto] = useState(false)
   const [autoSource, setAutoSource] = useState<'run' | 'admin' | ''>('')
   const [autoBusy, setAutoBusy] = useState(false)
+  const [macAuto, setMacAuto] = useState(false)
+  const [macAutoBusy, setMacAutoBusy] = useState(false)
+  useEffect(() => {
+    if (!isMac) return
+    const bridge = (window as unknown as {
+      pywebview?: { api?: { get_autostart?: () => Promise<{ on?: boolean }> } }
+    }).pywebview?.api
+    void bridge?.get_autostart?.().then((r) => setMacAuto(!!r?.on)).catch(() => {})
+  }, [isMac])
   /* 第 573 项：开机启动是「普通 Run 键 + 管理员计划任务」的总状态。
      以前常规页只看 Run 键，计划任务接管后就显示成未勾选，用户会去补勾，
      结果登录时多一条普通启动项。这里统一读 /api/autostart 的合并结果，
@@ -1794,6 +1803,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
   /* 第 454 项：唤出方式的可读文案（预设走五语言，自定义直接拆组合键） */
   const hkLabel = (mode?: string) => {
     if (mode && mode.startsWith('chord:')) return mode.slice(6).split('+').join(' + ')
+    if (mode === 'off') return t('hotkey_opt_off')
     if (mode === 'double_alt') return t('hotkey_opt_double_alt')
     if (mode === 'alt_space') return t('hotkey_opt_alt_space')
     if (mode === 'ctrl_space') return t('hotkey_opt_ctrl_space')
@@ -2509,6 +2519,31 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                 />
               </Row>
               {!isMac && careBlock}
+              {isMac && (
+                <Row title={t('autostart')} desc={t('boot_start_mac_tip')}>
+                  <Toggle
+                    label={t('boot_start_mac')}
+                    on={macAuto}
+                    disabled={macAutoBusy}
+                    onClick={async () => {
+                      if (macAutoBusy) return
+                      const next = !macAuto
+                      setMacAutoBusy(true)
+                      const bridge = (window as unknown as {
+                        pywebview?: { api?: { set_autostart?: (v: boolean) => Promise<{ ok?: boolean; on?: boolean }> } }
+                      }).pywebview?.api
+                      try {
+                        const r = await bridge?.set_autostart?.(next)
+                        setMacAuto(r?.ok === false ? !next : !!r?.on)
+                      } catch {
+                        setMacAuto(!next)
+                      } finally {
+                        setMacAutoBusy(false)
+                      }
+                    }}
+                  />
+                </Row>
+              )}
               <Row title={t('reset_settings')} desc={t('reset_settings_tip')}>
                 <button
                   type="button"
@@ -2556,6 +2591,22 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                     >
                       <div className="text-[12px] text-sub">{t('hotkey_mac_detail')}</div>
                       <div className="mt-0.5 text-[14px] font-medium">{hkLabel('double_alt')}</div>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        // 两个都置 off；后端允许 off，且不会误判成「同一个键」。
+                        void setSummonMode('off')
+                        void setDetailMode('off')
+                      }}
+                      className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                        String(s.hotkey_mode) === 'off' && String(detailMode) === 'off'
+                          ? 'border-accent bg-accent/10 text-accent'
+                          : 'border-line bg-bg/40 text-ink hover:border-accent'
+                      }`}
+                    >
+                      <div className="text-[12px] text-sub">{t('hotkey_mac_quick')}</div>
+                      <div className="mt-0.5 text-[14px] font-medium">{t('hotkey_opt_off')}</div>
                     </button>
                   </div>
                   <div className="mt-3 text-[11.5px] leading-5 text-sub">{t('hotkey_mac_alt_note')}</div>
@@ -3400,9 +3451,16 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                       .filter(([d]) => d !== '*')
                       .sort((a, b) => a[0].localeCompare(b[0]))
                       .map(([d]) => {
-                        const root = d + '\\'
+                        // Windows 的桶是 C:；macOS 的桶是绝对根（家目录 /
+                        // Applications / 外接卷），不能再拼反斜杠。
+                        const winDrive = /^[A-Za-z]:$/.test(d)
+                        const root = isMac ? (d.endsWith('/') ? d : d + '/') : d + '\\'
                         const on = !eExcl.some((x) => x.trim().toLowerCase() === root.toLowerCase())
                         const lb = ((cfg?.scope?.labels || {}) as Record<string, string>)[d] || ''
+                        const label = isMac
+                          ? (d === '/Applications' ? 'Applications'
+                            : d.startsWith('/Users/') ? '~' : d)
+                          : (lb || d)
                         return (
                           <label
                             key={d}
@@ -3420,17 +3478,20 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                               }
                               className="shrink-0 accent-[rgb(var(--sb-accent))]"
                             />
-                            {/* 盘符在左、卷标在右 —— 用户是按「我的 H 盘」找的，
-                                盘符贴着眼睛扫得最快，卷标只是帮忙确认。 */}
-                            <span className="shrink-0 font-mono text-[11.5px] text-sub/80">{root}</span>
+                            {/* Windows 盘符贴眼扫；macOS 直接显示路径根。 */}
+                            <span className="shrink-0 font-mono text-[11.5px] text-sub/80">
+                              {isMac ? (winDrive ? d : '') : root}
+                            </span>
                             <span className="min-w-0 flex-1 truncate text-[12.5px]" title={lb || d}>
-                              {lb || d}
+                              {label}
                             </span>
                           </label>
                         )
                       })}
                   </div>
-                  <div className="pt-1 text-[12px] leading-4 text-sub/80">{t('scope_pick_tip')}</div>
+                  <div className="pt-1 text-[12px] leading-4 text-sub/80">
+                    {t(isMac ? 'scope_pick_tip_mac' : 'scope_pick_tip')}
+                  </div>
                 </div>
               )}
               {eMode === 'list' && (

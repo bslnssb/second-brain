@@ -13,6 +13,7 @@ on:
       - 'requirements-macos.txt'
       - 'requirements-macos-x64.txt'
       - 'brain.py'
+      - 'scan_docs.py'
       - 'ocr_accel.py'
       - 'ocr_worker.py'
       - 'plat/**'
@@ -26,7 +27,7 @@ jobs:
     name: build ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
     env:
-      MAC_VERSION: '0.9.94'
+      MAC_VERSION: '0.9.95'
     strategy:
       fail-fast: false
       matrix:
@@ -170,7 +171,7 @@ jobs:
 
           ping = load('ping')
           assert ping['app'] == 'second-brain'
-          assert ping.get('ver') == 'v0.9.94', ping.get('ver')
+          assert ping.get('ver') == 'v0.9.95', ping.get('ver')
           assert ping.get('platform') == 'darwin', ping.get('platform')
           assert 'state' in load('status')
           assert load('stats').get('ok') is True
@@ -233,7 +234,7 @@ jobs:
 
           ping = load('ping')
           assert ping['app'] == 'second-brain'
-          assert ping.get('ver') == 'v0.9.94', ping.get('ver')
+          assert ping.get('ver') == 'v0.9.95', ping.get('ver')
           assert ping.get('platform') == 'darwin', ping.get('platform')
           assert 'state' in load('status')
           assert load('stats').get('ok') is True
@@ -288,7 +289,13 @@ jobs:
         run: |
           codesign --force --deep --sign - dist/Memex.app
           codesign --verify --deep --strict --verbose=2 dist/Memex.app || true
-          hdiutil create -volname Memex -srcfolder dist/Memex.app -ov -format UDZO "dist/Memex-v${MAC_VERSION}-macOS-${{ matrix.arch }}.dmg"
+          # DMG 里给 /Applications 快捷方式，Mac 用户打开后直接拖进去；
+          # 这不是 Windows 式安装向导（macOS 正常应用都没有）。
+          rm -rf dist/dmg-root
+          mkdir -p dist/dmg-root
+          cp -R dist/Memex.app dist/dmg-root/
+          ln -s /Applications dist/dmg-root/Applications
+          hdiutil create -volname Memex -srcfolder dist/dmg-root -ov -format UDZO "dist/Memex-v${MAC_VERSION}-macOS-${{ matrix.arch }}.dmg"
           ls -lh dist/*.dmg
 
       - name: 上传 dmg

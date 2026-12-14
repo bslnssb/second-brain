@@ -20,6 +20,7 @@
 | tqdm | 4.67.3 | MPL-2.0 / MIT | RapidOCR 进度条（仅源码可用；打包版未启用进度显示） | https://github.com/tqdm/tqdm |
 | requests | 2.33.1 | Apache-2.0 | RapidOCR 依赖（本产品运行期不外发请求） | https://requests.readthedocs.io |
 | pywebview | 6.2.1 | BSD-3-Clause | 桌面窗口（WebView2 前端外壳） | https://pywebview.flowrl.com |
+| watchdog | 6.0.0 | Apache-2.0 | macOS FSEvents 实时文件监听 | https://github.com/gorakhargosh/watchdog |
 | pythonnet | 3.2.1 | MIT | pywebview 的 Windows 后端 | https://pythonnet.github.io |
 | clr-loader | 0.3.1 | MIT | pythonnet 的运行时加载 | https://github.com/pythonnet/clr-loader |
 | pypdfium2 | 5.15.2 | BSD-3-Clause / Apache-2.0 | PDF 渲染与页数（替代 PyMuPDF） | https://github.com/pypdfium2-team/pypdfium2 |

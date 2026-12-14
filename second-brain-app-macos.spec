@@ -19,7 +19,8 @@ hiddenimports = []
 
 # 与 Windows 共用的核心包；pywebview 在 mac 走 Cocoa/WKWebView，
 # 不需要 pythonnet / clr_loader。
-for pkg in ('rapidocr', 'omegaconf', 'pypdfium2', 'webview', 'onnxruntime', 'certifi'):
+for pkg in ('rapidocr', 'omegaconf', 'pypdfium2', 'webview', 'onnxruntime', 'certifi',
+            'watchdog'):
     d, b, h = collect_all(pkg)
     datas += d
     binaries += b
@@ -38,6 +39,9 @@ hiddenimports += [
     'ApplicationServices.HIServices.AXValue',
     'ApplicationServices.HIServices.functions',
     'UniformTypeIdentifiers', 'Cocoa',
+    # watchdog 的 Darwin 后端是运行时按平台选的，PyInstaller 静态分析
+    # 收不到 fsevents 扩展；漏了会退化成轮询甚至没有实时索引。
+    'watchdog.observers.fsevents', 'watchdog_fsevents', '_watchdog_fsevents',
 ]
 
 # 根目录单文件模块（延迟 import，PyInstaller 收不到）
@@ -140,8 +144,8 @@ app = BUNDLE(
     info_plist={
         'CFBundleName': 'Memex',
         'CFBundleDisplayName': 'Memex',
-        'CFBundleShortVersionString': '0.9.94',
-        'CFBundleVersion': '0.9.94',
+        'CFBundleShortVersionString': '0.9.95',
+        'CFBundleVersion': '0.9.95',
         'LSMinimumSystemVersion': '12.0',
         'NSHighResolutionCapable': True,
         'NSRequiresAquaSystemAppearance': False,

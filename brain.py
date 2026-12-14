@@ -142,7 +142,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.94'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.95'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
@@ -3783,6 +3783,13 @@ def _excluded(path, exckw):
 
     """路径是否命中排除词。exckw 由 _scope_excludes() 预先算好，循环里别再读文件。"""
 
+    # macOS 的 .app 是目录包：只收应用入口本身（Foo.app），不把 Contents
+    # 下的 Info.plist / Framework / 资源当成用户文件。全量扫描、增量对账、
+    # 实时监听都走这条判据，避免出现「重建后干净、用两天又长回来」。
+    if scan_docs.mac_bundle_internal(path):
+
+        return True
+
     lp = os.path.normcase(str(path))
 
     if any(k in lp for k in _KEEP_SEGS_NC):
@@ -4303,6 +4310,12 @@ def build_files_index(targets=None):
 
                     full = os.path.join(cur, f)
 
+                    # .app 是目录包：Contents 下的资源不属于用户可搜索文件。
+                    # 包本身已在上面的 dirs 分支收成一条 .app 记录。
+                    if scan_docs.mac_bundle_internal(full):
+
+                        continue
+
                     # 第 242 项：这个文件是不是躺在「程序资产目录」里？
                     # 是的话只保留应用入口（exe/lnk…），素材不入索引。
                     if (cur_soft or scan_docs.is_asset_path(full)) and \
@@ -4632,6 +4645,22 @@ def _watch_roots():
 
             push(d)
 
+    # macOS 没有盘符，FSEvents 可以一次监听整棵家目录树；这比只监听
+    # Desktop/Downloads/Documents 更符合 Mac 启动器的预期（项目目录、iCloud
+    # Drive 挂载点、外接卷里刚保存的文件也能马上搜到）。Library、.Trash、
+    # node_modules、.app/Contents 在事件处理里先过滤，避免事件洪水。
+    if os.name != 'nt':
+
+        try:
+
+            for d in plat_paths.scan_roots():
+
+                push(d)
+
+        except Exception:
+
+            pass
+
     # 第 239 项：这行在改 236 的排除规则时被误删，`_watch_roots()` 直接 NameError，
     # 启动就挂（表现是「窗口启动失败 + UnboundLocalError: traceback」，真因被遮住）。
     # 单独抽个函数保住它，别再让一次文本替换把启动路径上的变量吃掉。
@@ -4665,9 +4694,117 @@ def _watch_roots():
 
 
 
+def _watch_enqueue(full, action):
+    """把一条变更塞进和 Windows 监听共用的去重队列。"""
+    try:
+        full = str(full or '')
+        if not full:
+            return
+        with _WATCH['lock']:
+            if len(_WATCH['q']) >= 4000:
+                _WATCH['dropped'] += 1
+                return
+            _WATCH['q'][full] = action
+    except Exception:
+        pass
+
+
+def _watch_skip_macos(path):
+    """FSEvents 事件的第一层过滤，别把 Library / 缓存 / .app 内部灌进队列。"""
+    p = str(path or '').replace('\\', '/')
+    low = p.lower()
+    if not p or scan_docs.mac_bundle_internal(p):
+        return True
+    parts = [x for x in low.split('/') if x]
+    if not parts:
+        return True
+    # 家目录下的 Library（含缓存、容器、iCloud 本地缓存）不是用户文档；
+    # .Trash 同理。外接卷里的 Library 也跳过，避免备份盘事件洪水。
+    for i, seg in enumerate(parts):
+        if seg == 'library':
+            return True
+        if seg in ('.trash', '.trashes', 'node_modules', '.git', '__pycache__',
+                   'site-packages', '.venv', 'venv', '.next', '.nuxt', '.turbo',
+                   'gpucache', 'code cache', 'crashpad', 'webcontent',
+                   'local_webcontents', 'webcontents', 'locales', 'licenses',
+                   '_internal', 'steamapps', 'appcache', 'depotcache'):
+            return True
+    # 隐藏目录/文件默认不索引（与 Raycast 的默认行为一致）；用户显式把
+    # 隐藏目录写进 include_dirs 时，_watch_roots 会以它为根，这里放行根下内容。
+    if any(seg.startswith('.') for seg in parts[1:]):
+        return True
+    return False
+
+
+def _watch_worker_macos(root):
+
+    """macOS 实时监听：watchdog 的 FSEvents observer，递归监听根目录。
+
+    为什么用 FSEvents 而不是定时全盘扫：HapiGo / Raycast 这类 Mac 启动器
+    都是内核级变更通知 + 增量索引；全量扫 10 万文件要几十秒，还会持续吃
+    CPU。FSEvents 只把变更路径送过来，_watch_apply 复用 Windows 同一套
+    2 秒攒批/去重/size+mtime 二次确认逻辑。
+    """
+    observer = None
+
+    try:
+        from watchdog.events import FileSystemEventHandler
+        from watchdog.observers import Observer
+
+        class _Handler(FileSystemEventHandler):
+            def on_any_event(self, event):
+                try:
+                    et = str(getattr(event, 'event_type', '') or '')
+                    if et in ('opened', 'closed', 'closed_no_write'):
+                        return
+                    src = getattr(event, 'src_path', '') or ''
+                    if et == 'moved':
+                        dst = getattr(event, 'dest_path', '') or ''
+                        if src and not _watch_skip_macos(src):
+                            _watch_enqueue(src, 4)   # RENAMED_OLD_NAME
+                        if dst and not _watch_skip_macos(dst):
+                            _watch_enqueue(dst, 5)   # RENAMED_NEW_NAME
+                        return
+                    if not src or _watch_skip_macos(src):
+                        return
+                    if et == 'created':
+                        _watch_enqueue(src, 1)
+                    elif et == 'deleted':
+                        _watch_enqueue(src, 2)
+                    elif et == 'modified':
+                        _watch_enqueue(src, 3)
+                except Exception:
+                    return
+
+        observer = Observer()
+        observer.schedule(_Handler(), root, recursive=True)
+        observer.start()
+        _log_file('mac watch started: %s' % root)
+    except Exception as e:
+        # 没有 FSEvents wheel（极少见）时不要让整个 App 起不来；
+        # 索引仍可手动更新，日志里留下明确原因。
+        _WATCH['err'] = 'mac watch %s: %r' % (root, e)
+        _log_file('mac watch failed: %s: %r' % (root, e))
+        return
+
+    try:
+        while not _WATCH['stop'].wait(1.0):
+            pass
+    finally:
+        try:
+            observer.stop()
+            observer.join(timeout=3)
+        except Exception:
+            pass
+
+
 def _watch_worker(root):
 
     """一个目录一棵子树，阻塞读变更。线程是 daemon，进程退出即结束。"""
+
+    if os.name != 'nt':
+
+        return _watch_worker_macos(root)
 
     h = None
 
@@ -5132,6 +5269,12 @@ def _watch_apply(batch):
     add_f, add_d, gone = [], [], []
 
     for full, action in batch:
+
+        # macOS .app 包内部：不进入索引。事件已经到队列里的旧条目也顺手删掉，
+        # 这样从 v0.9.94 升级上来的库会在第一次收到事件时自愈。
+        if scan_docs.mac_bundle_internal(full):
+            gone.append(full)
+            continue
 
         if action in (2, 4):                 # REMOVED / RENAMED_OLD_NAME
 
@@ -5878,6 +6021,41 @@ def _auto_index_loop():
         time.sleep(3600)
 
 
+def _purge_mac_bundle_rows():
+    """清掉旧库里 ``Foo.app/Contents/...`` 的历史记录。
+
+    v0.9.94 的首屏被 Memex.app 的 Info.plist / Framework 占满，根因不是全量
+    扫描（它早就对 .app 剪枝），而是旧版增量/对账把 Contents 写进了库。只在
+    macOS 启动时跑一次轻量 DELETE，之后的新事件由 _watch_apply 拦截。
+    """
+    if os.name != 'darwin':
+        return 0
+    total = 0
+    try:
+        con = init_db()
+        con.execute('PRAGMA busy_timeout=5000')
+        tables = ['files', 'dirs', 'appdesc', 'meta']
+        try:
+            tables.append('doc_rec' if doc_mode(con) == 'v2' else 'docs')
+        except Exception:
+            pass
+        for table in tables:
+            try:
+                n = con.execute(
+                    "DELETE FROM %s WHERE lower(path) LIKE '%%.app/contents/%%' "
+                    "OR lower(path) LIKE '%%.app/contents'" % table).rowcount
+                total += max(0, int(n or 0))
+            except sqlite3.Error:
+                continue
+        con.commit()
+        con.close()
+        if total:
+            _log_file('mac bundle purge: %d stale rows removed' % total)
+    except Exception as e:
+        _log_file('mac bundle purge failed: %r' % (e,))
+    return total
+
+
 def start_auto_index():
     """启动自动来源增量（幂等；测试里 SB_NO_WATCH 可关掉）。"""
     if _AUTO_INDEX['started'] or os.environ.get('SB_NO_WATCH'):
@@ -5891,6 +6069,8 @@ def start_watcher():
     """启动实时监听。settings.json 里 "watch": false 可关掉（排查问题时有用）；
 
     "watch_body": false 只关正文重索引，文件名层照常。"""
+
+    _purge_mac_bundle_rows()
 
     start_auto_index()
 
@@ -5921,9 +6101,11 @@ def start_watcher():
         cfg_usn = _settings_read().get('usn_realtime') is not False
     except Exception:
         cfg_usn = True
-    if cfg_usn:
+    if os.name == 'nt' and cfg_usn:
         _WATCH['stop'] = threading.Event()
         usn_vols = set(start_usn(_WATCH['stop']))
+    else:
+        _WATCH['stop'] = threading.Event()
     # USN 已经覆盖整卷的盘，不必再按目录开线程（同一批事件会被两边收到两次）
     roots = [r for r in roots if (os.path.splitdrive(r)[0].upper()) not in usn_vols]
 
@@ -8393,13 +8575,30 @@ _VERIFY_LOCK = threading.Lock()
 
 
 def drive_bucket(path):
-    """把一个索引目录归到「盘」桶：'C:\\x' → 'C:'，非盘符一律 '*'。
+    """把一个索引目录归到「盘」桶。
 
-    第 521 项：以前直接取前两个字符，`shell:AppsFolder`（Store 应用的 38 个条目）
-    的前两位正好是 "sh"，设置里就凭空显示成一个叫 SH 的盘。UNC、相对路径、
-    盘符以外的伪协议都进 '*'，由前端渲染成「其它」，保证总数不变。
+    Windows：'C:\\x' → 'C:'；
+    macOS：没有盘符，按真实根返回绝对路径（家目录 / Applications / 外接卷），
+    前端据此画「个人 / 应用程序 / 外接卷」；其它归 '*'。
     """
-    head = str(path or '')[:2].upper()
+    p = str(path or '')
+    if os.name != 'nt':
+        try:
+            p = os.path.abspath(os.path.expanduser(p))
+            home = os.path.abspath(os.path.expanduser('~'))
+            if p == home or p.startswith(home + os.sep):
+                return home
+            # 外接卷 / 系统卷：优先返回它的挂载根，而不是 */
+            for root in plat_paths.scan_roots():
+                root = os.path.abspath(root)
+                if root in ('/', home):
+                    continue
+                if p == root or p.startswith(root + os.sep):
+                    return root
+        except Exception:
+            pass
+        return '*'
+    head = p[:2].upper()
     if len(head) == 2 and head[1] == ':' and head[0].isalpha():
         return head
     return '*'
@@ -34807,7 +35006,7 @@ def make_server(port=8765):
                     # 第 454 项：三种老模式 + 自定义组合键 'chord:Ctrl+Alt+M'。
                     # 组合键在这里就归一化（大小写/顺序/别名），存进去的一定是规范写法。
                     mode = str(req['hotkey_mode']).strip()
-                    if mode in ('double_ctrl', 'double_alt', 'alt_space', 'ctrl_space'):
+                    if mode in ('double_ctrl', 'double_alt', 'alt_space', 'ctrl_space', 'off'):
                         patch['hotkey_mode'] = mode
                     elif mode.lower().startswith('chord:'):
                         try:
@@ -34835,7 +35034,7 @@ def make_server(port=8765):
                 if 'detail_hotkey_mode' in req:
                     # 第 458 项：详细搜索唤出方式。预设四种 + 自定义组合键。
                     mode = str(req['detail_hotkey_mode']).strip()
-                    if mode in ('double_ctrl', 'double_alt', 'alt_space', 'ctrl_space'):
+                    if mode in ('double_ctrl', 'double_alt', 'alt_space', 'ctrl_space', 'off'):
                         patch['detail_hotkey_mode'] = mode
                     elif mode.lower().startswith('chord:'):
                         try:
@@ -34900,7 +35099,7 @@ def make_server(port=8765):
                     _cur = _settings_read()
                     _new_hk = patch.get('hotkey_mode', str(_cur.get('hotkey_mode') or 'double_ctrl'))
                     _new_dh = patch.get('detail_hotkey_mode', str(_cur.get('detail_hotkey_mode') or 'double_alt'))
-                    if _new_hk == _new_dh:
+                    if _new_hk == _new_dh and _new_hk != 'off':
                         body = json.dumps({'ok': False, 'k': 'hotkey_same',
                                            'err': '快搜窗和详细搜索不能使用同一个唤出键',
                                            'settings': _cur}, ensure_ascii=False).encode()

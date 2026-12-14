@@ -22,3 +22,4 @@ certifi>=2024.8.30
 # AXIsProcessTrusted / 辅助功能授权提示在 ApplicationServices 框架里。
 # pywebview 只装 Cocoa，不会带这个；缺了双击 Ctrl/Alt 永远拿不到全局按键。
 pyobjc-framework-ApplicationServices>=10.3
+watchdog==6.0.0

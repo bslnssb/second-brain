@@ -30,58 +30,100 @@ PORT_TRIES = 12
 IDLE_SLEEP = 3600
 
 _MENU_INSTALLED = False
+_MENU_TARGETS = []
 
 
-def _install_menu() -> None:
-    """给 pywebview 补一个原生主菜单。
+def _install_menu(api=None) -> None:
+    """在 pywebview 默认菜单上补齐 Mac 用户期待的原生项。
 
-    macOS 上没有菜单就没有 Cmd+Q / Cmd+C / Cmd+V 的响应链：
-    用户按 Cmd+Q 没反应，只能右键 Dock 退出。这里只补最小可用集。
+    pywebview 6.2 已经自带 About / Services / Hide / Quit / View / Edit；
+    v0.9.94 之前用 ``setMainMenu_`` 整个覆盖，反而把这些全丢了，菜单栏
+    只剩「Memex 编辑 窗口」。这里改成只追加：
+      · 应用菜单：设置…（Cmd+,）、显示主窗口
+      · 窗口菜单：最小化 / 缩放 / 前置全部窗口
+      · 帮助菜单：使用手册
     """
     global _MENU_INSTALLED
     if _MENU_INSTALLED:
         return
     try:
-        from AppKit import NSApp, NSMenu, NSMenuItem
+        from AppKit import NSApp, NSMenu, NSMenuItem, NSObject
 
-        main_menu = NSMenu.alloc().init()
+        main_menu = NSApp.mainMenu()
+        if main_menu is None:
+            return
 
-        app_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(APP_NAME, None, '')
-        main_menu.addItem_(app_item)
-        app_menu = NSMenu.alloc().init()
-        app_item.setSubmenu_(app_menu)
-        quit_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-            '退出 Memex', 'terminate:', 'q')
-        quit_item.setTarget_(NSApp)
-        app_menu.addItem_(quit_item)
+        target = None
+        if api is not None:
+            class _MenuTarget(NSObject):
+                def openSettings_(self, _sender):
+                    self.api.open_settings()
 
-        edit_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('编辑', None, '')
-        main_menu.addItem_(edit_item)
-        edit_menu = NSMenu.alloc().initWithTitle_('编辑')
-        edit_item.setSubmenu_(edit_menu)
-        for title, action, key in (
-            ('撤销', 'undo:', 'z'),
-            ('重做', 'redo:', 'Z'),
-            ('剪切', 'cut:', 'x'),
-            ('复制', 'copy:', 'c'),
-            ('粘贴', 'paste:', 'v'),
-            ('全选', 'selectAll:', 'a'),
-        ):
-            edit_menu.addItem_(
-                NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, action, key))
+                def openManual_(self, _sender):
+                    self.api.open_manual()
 
-        window_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('窗口', None, '')
-        main_menu.addItem_(window_item)
-        window_menu = NSMenu.alloc().initWithTitle_('窗口')
-        window_item.setSubmenu_(window_menu)
-        window_menu.addItem_(
-            NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('关闭窗口', 'performClose:', 'w'))
-        window_menu.addItem_(
-            NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('最小化', 'performMiniaturize:', 'm'))
+                def showMain_(self, _sender):
+                    self.api.show_main()
+
+            target = _MenuTarget.alloc().init()
+            target.api = api
+            _MENU_TARGETS.append(target)
+
+        def has_title(menu, title):
+            try:
+                return any(str(it.title()) == title for it in menu.itemArray())
+            except Exception:
+                return False
+
+        # 应用菜单（第一项）已经由 pywebview 建好 About/Services/Hide/Quit。
+        app_item = main_menu.itemAtIndex_(0)
+        app_menu = app_item.submenu() if app_item is not None else None
+        if app_menu is not None and not has_title(app_menu, '设置…'):
+            item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                '设置…', 'openSettings:', ',')
+            if target is not None:
+                item.setTarget_(target)
+            app_menu.insertItem_atIndex_(item, 1)
+            app_menu.insertItem_atIndex_(NSMenuItem.separatorItem(), 2)
+            if target is not None and not has_title(app_menu, '显示主窗口'):
+                show = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                    '显示主窗口', 'showMain:', '')
+                show.setTarget_(target)
+                app_menu.addItem_(show)
+
+        # 窗口菜单：默认菜单里没有，补最小化 / 缩放 / 前置全部窗口。
+        if not any(str(main_menu.itemAtIndex_(i).title()) == '窗口'
+                   for i in range(main_menu.numberOfItems())
+                   if main_menu.itemAtIndex_(i) is not None):
+            win_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('窗口', None, '')
+            main_menu.addItem_(win_item)
+            win_menu = NSMenu.alloc().initWithTitle_('窗口')
+            win_item.setSubmenu_(win_menu)
+            win_menu.addItem_(NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                '最小化', 'performMiniaturize:', 'm'))
+            win_menu.addItem_(NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                '缩放', 'performZoom:', ''))
+            win_menu.addItem_(NSMenuItem.separatorItem())
+            win_menu.addItem_(NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                '前置全部窗口', 'arrangeInFront:', ''))
+
+        # 帮助菜单
+        if not any(str(main_menu.itemAtIndex_(i).title()) == '帮助'
+                   for i in range(main_menu.numberOfItems())
+                   if main_menu.itemAtIndex_(i) is not None):
+            help_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('帮助', None, '')
+            main_menu.addItem_(help_item)
+            help_menu = NSMenu.alloc().initWithTitle_('帮助')
+            help_item.setSubmenu_(help_menu)
+            manual = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                'Memex 使用手册', 'openManual:', '')
+            if target is not None:
+                manual.setTarget_(target)
+            help_menu.addItem_(manual)
 
         NSApp.setMainMenu_(main_menu)
         _MENU_INSTALLED = True
-        _log('native menu installed')
+        _log('native menu augmented: %d top-level items' % main_menu.numberOfItems())
     except Exception as e:
         _log('native menu 安装失败：%r' % (e,))
 
@@ -185,6 +227,13 @@ def _start_backend(port: int):
     srv = brain.make_server(port)
     t = threading.Thread(target=srv.serve_forever, daemon=True, name='memex-http')
     t.start()
+    # make_server 只负责 HTTP；实时索引要显式启动。放到后台线程，别让
+    # 第一次建库/清旧记录挡住窗口出现。
+    try:
+        threading.Thread(target=brain.start_watcher, daemon=True,
+                         name='memex-watch-boot').start()
+    except Exception as e:
+        _log('启动实时索引失败：%r' % (e,))
     # 桌面进程里不弹 AI 确认小窗；mac 第一版没有对应窗口。
     try:
         brain.AI_POPUP = False
@@ -205,6 +254,10 @@ class MacApi:
     def __init__(self) -> None:
         self.window = None
         self.hotkey = None
+        self._quitting = False
+        self.status_item = None
+        self._status_target = None
+        self._tray_visible = True
 
     # ------------------------------------------------ P6g：macOS 全局双击
     def start_hotkeys(self):
@@ -414,6 +467,120 @@ class MacApi:
         except Exception:
             return False
 
+    # ------------------------------------------------ Mac 原生菜单 / Quick Look
+    def show_main(self):
+        self._show_main(focus_search=False)
+        return True
+
+    def open_settings(self):
+        """菜单「设置…」：把已有窗口带到前台并切到设置页。"""
+        self._show_main(focus_search=False)
+
+        def _go():
+            try:
+                self.window.evaluate_js(
+                    "window.location.href='/web/?panel=settings';")
+            except Exception as e:
+                _log('打开设置页失败：%r' % (e,))
+
+        threading.Thread(target=_go, daemon=True, name='memex-open-settings').start()
+        return True
+
+    def open_manual(self):
+        try:
+            import subprocess
+            subprocess.Popen(['open', 'https://manual.memex.de5.net/'])
+            return True
+        except Exception as e:
+            _log('打开使用手册失败：%r' % (e,))
+            return False
+
+    def quick_look(self, p: str):
+        """选中文件按空格：调用系统 Quick Look，不启动 Office / 预览编辑器。"""
+        try:
+            if not p or not os.path.exists(p):
+                return False
+            import subprocess
+            subprocess.Popen(['qlmanage', '-p', p],
+                             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            return True
+        except Exception as e:
+            _log('Quick Look 失败：%r' % (e,))
+            return False
+
+    def full_disk_access_status(self):
+        """完全磁盘访问（TCC）体检。
+
+        macOS 会把 Desktop / Documents / Downloads 保护起来；未授权时
+        os.listdir 会抛 PermissionError，索引数量少但用户不知道为什么。
+        """
+        home = os.path.expanduser('~')
+        blocked = []
+        for rel in ('Desktop', 'Documents', 'Downloads'):
+            p = os.path.join(home, rel)
+            if not os.path.isdir(p):
+                continue
+            try:
+                os.listdir(p)
+            except PermissionError:
+                blocked.append(p)
+            except OSError:
+                pass
+        return {'needed': bool(blocked), 'paths': blocked}
+
+    def open_full_disk_access(self):
+        try:
+            import subprocess
+            subprocess.Popen([
+                'open',
+                # Ventura+ 的系统设置扩展；旧系统会忽略扩展段，仍落到隐私页。
+                'x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_AllFiles',
+            ])
+            return True
+        except Exception as e:
+            _log('打开完全磁盘访问设置失败：%r' % (e,))
+            return False
+
+    def _app_bundle_path(self):
+        try:
+            exe = os.path.realpath(sys.executable)
+            idx = exe.find('/Contents/MacOS/')
+            return exe[:idx] if idx > 0 else '/Applications/Memex.app'
+        except Exception:
+            return '/Applications/Memex.app'
+
+    def get_autostart(self):
+        """登录时启动：用 LaunchAgent 而不是私有 API，免签名也能工作。"""
+        p = Path(os.path.expanduser('~/Library/LaunchAgents/com.memex.app.plist'))
+        return {'on': p.is_file(), 'source': 'launchagent' if p.is_file() else ''}
+
+    def set_autostart(self, enabled: bool):
+        p = Path(os.path.expanduser('~/Library/LaunchAgents/com.memex.app.plist'))
+        try:
+            if enabled:
+                p.parent.mkdir(parents=True, exist_ok=True)
+                app = self._app_bundle_path()
+                p.write_text(
+                    '<?xml version="1.0" encoding="UTF-8"?>\n'
+                    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+                    '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+                    '<plist version="1.0"><dict>'
+                    '<key>Label</key><string>com.memex.app</string>'
+                    '<key>ProgramArguments</key><array>'
+                    '<string>/usr/bin/open</string><string>-a</string>'
+                    '<string>%s</string></array>'
+                    '<key>RunAtLoad</key><true/>'
+                    '</dict></plist>\n' % app.replace('&', '&amp;'))
+            else:
+                try:
+                    p.unlink()
+                except FileNotFoundError:
+                    pass
+            return {'ok': True, 'on': bool(enabled)}
+        except Exception as e:
+            _log('设置登录启动失败：%r' % (e,))
+            return {'ok': False, 'on': p.is_file(), 'err': str(e)}
+
     def reveal(self, p: str):
         """在 Finder 中显示。Windows 版用 explorer /select，这里用 open -R。"""
         try:
@@ -434,9 +601,69 @@ class MacApi:
         # P5 的独立快搜窗还没搬；返回 False，前端会留在主窗。
         return False
 
-    def set_tray_visible(self, _visible: bool):
-        # macOS 第一版没有托盘；设置页已按平台隐藏。
-        return False
+    def set_tray_visible(self, visible: bool):
+        """macOS 的托盘对应菜单栏 NSStatusItem；设置页开关可即时生效。"""
+        try:
+            from PyObjCTools import AppHelper
+            self._tray_visible = bool(visible)
+            AppHelper.callAfter(self._set_status_visible, bool(visible))
+            return True
+        except Exception as e:
+            _log('菜单栏图标切换失败：%r' % (e,))
+            return False
+
+    def _set_status_visible(self, visible: bool):
+        try:
+            from AppKit import NSStatusBar, NSVariableStatusItemLength
+            if not visible:
+                if self.status_item is not None:
+                    NSStatusBar.systemStatusBar().removeStatusItem_(self.status_item)
+                    self.status_item = None
+                return
+            if self.status_item is not None:
+                return
+            from AppKit import NSMenu, NSMenuItem, NSObject
+
+            class _StatusTarget(NSObject):
+                def showMain_(self, _sender):
+                    self.api._show_main(focus_search=False)
+
+                def openSettings_(self, _sender):
+                    self.api.open_settings()
+
+                def quitApp_(self, _sender):
+                    self.api._quitting = True
+                    from AppKit import NSApp
+                    NSApp.terminate_(None)
+
+            target = _StatusTarget.alloc().init()
+            target.api = self
+            self._status_target = target
+            item = NSStatusBar.systemStatusBar().statusItemWithLength_(
+                NSVariableStatusItemLength)
+            try:
+                item.button().setTitle_('M')
+                item.button().setToolTip_('Memex')
+            except Exception:
+                pass
+            menu = NSMenu.alloc().initWithTitle_('Memex')
+            show = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                '显示 Memex', 'showMain:', '')
+            show.setTarget_(target)
+            menu.addItem_(show)
+            settings = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                '设置…', 'openSettings:', ',')
+            settings.setTarget_(target)
+            menu.addItem_(settings)
+            menu.addItem_(NSMenuItem.separatorItem())
+            quit_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                '退出 Memex', 'quitApp:', 'q')
+            quit_item.setTarget_(target)
+            menu.addItem_(quit_item)
+            item.setMenu_(menu)
+            self.status_item = item
+        except Exception as e:
+            _log('菜单栏图标安装失败：%r' % (e,))
 
     def restart_app(self):
         """设置里的「立即重启」在 Mac 上也要真的能用。"""
@@ -455,6 +682,41 @@ class MacApi:
             return {'ok': False, 'err': str(e)}
 
 
+def _activate_existing_instance() -> bool:
+    """第二次启动时激活已经在跑的 Memex，而不是打开 Safari。
+
+    macOS 正常双击 Dock/Launchpad 会复用现有进程；但如果用户用
+    ``open -n`` 或从不同路径启动，就会走到这里的单实例锁失败分支。
+    """
+    try:
+        from AppKit import NSRunningApplication
+        apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_(
+            'com.memex.app') or []
+        me = os.getpid()
+        found = False
+        for app in apps:
+            try:
+                if int(app.processIdentifier()) == me:
+                    continue
+                app.activateWithOptions_(3)  # ActivateIgnoringOtherApps
+                found = True
+            except Exception:
+                pass
+        if found:
+            _log('second instance: activated running Memex')
+            return True
+    except Exception as e:
+        _log('second instance activate failed: %r' % (e,))
+    # 锁文件存在但找不到进程（上次崩溃残留）：让 LaunchServices 再开一次。
+    try:
+        import subprocess
+        subprocess.Popen(['open', '-a', 'Memex'])
+        return True
+    except Exception as e:
+        _log('second instance open -a failed: %r' % (e,))
+        return False
+
+
 def _open_window(url: str) -> None:
     import webview
     api = MacApi()
@@ -471,6 +733,41 @@ def _open_window(url: str) -> None:
     )
     api.window = window
 
+    def _patch_app_delegate(api_obj):
+        """补 Dock 重开与「关窗≠退出」所需的 Cocoa delegate 行为。
+
+        pywebview 自带的 windowWillClose_ 在最后一个窗口关闭时会直接
+        stop 应用；Mac 用户按红点只是关窗，不是退出。我们让 closing
+        事件先 hide + 取消关闭；真正 Cmd+Q / Dock「退出」时
+        applicationShouldTerminate_ 会先把 _quitting 置真，放行关闭。
+        """
+        try:
+            from webview.platforms import cocoa
+            delegate = cocoa.BrowserView.app.delegate()
+            if delegate is None:
+                return
+            cls = type(delegate)
+            if getattr(cls, '_memex_delegate_patch', False):
+                return
+            orig_term = getattr(cls, 'applicationShouldTerminate_', None)
+
+            def _term(self, app_):
+                api_obj._quitting = True
+                if orig_term is not None:
+                    return orig_term(self, app_)
+                return True
+
+            def _reopen(self, app_, has_visible):
+                api_obj._show_main(focus_search=False)
+                return True
+
+            cls.applicationShouldTerminate_ = _term
+            cls.applicationShouldHandleReopen_hasVisibleWindows_ = _reopen
+            cls._memex_delegate_patch = True
+            _log('app delegate patched: reopen + quit-aware close')
+        except Exception as e:
+            _log('app delegate patch 失败：%r' % (e,))
+
     def _activate_on_main():
         """把窗口真正变成 key window。
 
@@ -484,15 +781,37 @@ def _open_window(url: str) -> None:
 
             def _do():
                 try:
-                    _install_menu()
+                    _install_menu(api)
                     NSApp.setActivationPolicy_(0)  # NSApplicationActivationPolicyRegular
+                    # 记住上次窗口位置/大小（macOS 用户默认期待的行为）。
+                    native = getattr(api.window, 'native', None)
+                    if native is not None:
+                        try:
+                            native.setFrameAutosaveName_('MemexMainWindow')
+                            native.setFrameUsingName_('MemexMainWindow')
+                        except Exception:
+                            pass
+                    if api._tray_visible:
+                        api._set_status_visible(True)
                     api._force_front()
+                    _patch_app_delegate(api)
                 except Exception as e:
                     _log('窗口激活失败：%r' % (e,))
 
             AppHelper.callAfter(_do)
         except Exception as e:
             _log('窗口激活调度失败：%r' % (e,))
+
+    def _on_closing():
+        # 红点 / Cmd+W：隐藏窗口，进程与索引线程继续跑。
+        # Cmd+Q / Dock 退出：delegate 已把 _quitting 置真，返回 True 放行。
+        if api._quitting:
+            return True
+        try:
+            window.hide()
+        except Exception as e:
+            _log('关闭窗口时隐藏失败：%r' % (e,))
+        return False
 
     def _hotkeys_on_main():
         # NSEvent.addGlobalMonitorForEventsMatchingMask_handler_ 必须在主线程
@@ -509,6 +828,8 @@ def _open_window(url: str) -> None:
                 _log('热键启动失败：%r' % (e2,))
 
     window.events.loaded += lambda *a: _activate_on_main()
+    window.events.closing += _on_closing
+    window.events.closed += lambda *a: _log('main window closed')
     threading.Timer(1.2, _activate_on_main).start()
     threading.Timer(2.0, _hotkeys_on_main).start()
     webview.start(debug=False)
@@ -547,17 +868,14 @@ def main(argv=None) -> int:
 
     if args.data_dir:
         os.environ['SB_DATA_DIR'] = str(Path(args.data_dir).expanduser().resolve())
-    # 第一版不做 Windows USN 那种实时监听；手动更新/启动建索引仍可用。
-    os.environ.setdefault('SB_NO_WATCH', '1')
 
     port = _pick_port(args.port)
     url = 'http://127.0.0.1:%d/web/' % port
     _prefer_ipv4()
     lock = None if args.serve else _single_instance_lock()
     if lock is None and not args.serve:
-        _log('已有实例或无法加锁，直接打开浏览器：%s' % url)
-        if not args.no_browser:
-            webbrowser.open(url)
+        _log('已有实例，激活而不是打开浏览器：%s' % url)
+        _activate_existing_instance()
         return 0
 
     srv = None

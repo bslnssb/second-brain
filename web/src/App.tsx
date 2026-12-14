@@ -291,6 +291,59 @@ function Snip({ text }: { text: string }) {
   )
 }
 
+function MacAccessBanner() {
+  const [needed, setNeeded] = useState(false)
+  const [hidden, setHidden] = useState(false)
+  useEffect(() => {
+    let alive = true
+    const check = async () => {
+      const api = (window as unknown as {
+        pywebview?: { api?: { full_disk_access_status?: () => Promise<{ needed?: boolean }> } }
+      }).pywebview?.api
+      if (!api?.full_disk_access_status) return
+      try {
+        const st = await api.full_disk_access_status()
+        if (alive) setNeeded(!!st?.needed)
+      } catch {
+        /* 桥没准备好：下一轮再试 */
+      }
+    }
+    void check()
+    const timer = window.setInterval(() => void check(), 5000)
+    return () => {
+      alive = false
+      window.clearInterval(timer)
+    }
+  }, [])
+  if (!needed || hidden) return null
+  const api = (window as unknown as {
+    pywebview?: { api?: { open_full_disk_access?: () => Promise<boolean> } }
+  }).pywebview?.api
+  return (
+    <div className="mb-2 flex items-start gap-2 rounded-lg border border-amber-300/40 bg-amber-50/70 px-3 py-2 text-[12.5px] text-amber-950">
+      <span className="mt-[1px] text-amber-600">●</span>
+      <div className="min-w-0 flex-1">
+        <div className="font-medium">{t('mac_fda_title')}</div>
+        <div className="mt-0.5 leading-5 opacity-80">{t('mac_fda_desc')}</div>
+      </div>
+      <button
+        type="button"
+        className="shrink-0 rounded border border-amber-500/40 bg-white/70 px-2 py-1 text-[12px] hover:bg-white"
+        onClick={() => void api?.open_full_disk_access?.()}
+      >
+        {t('mac_fda_open')}
+      </button>
+      <button
+        type="button"
+        className="shrink-0 px-1 py-1 text-[12px] opacity-60 hover:opacity-100"
+        onClick={() => setHidden(true)}
+      >
+        {t('mac_fda_later')}
+      </button>
+    </div>
+  )
+}
+
 export default function App() {
   // 初始关键词来自 URL：exe 的 `SecondBrain.exe 关键词`、托盘「打开详细搜索」、
   // 以及 README 里写的 ?q= 快捷方式都靠这条。早先只有旧模板读它，换成 React 后
@@ -1669,6 +1722,30 @@ export default function App() {
         qEl.current?.select()
         return
       }
+      // macOS 肌肉记忆：选中结果按空格用 Quick Look 预览，不打开 Office。
+      if (isMac && e.key === ' ' && !typing && !panel && !menu && !atOpen && !reverse
+          && !pastedImg && curRow && curRow.t !== 'dir') {
+        e.preventDefault()
+        const bridge = (window as unknown as {
+          pywebview?: { api?: { quick_look?: (p: string) => Promise<boolean> } }
+        }).pywebview?.api
+        if (bridge?.quick_look) {
+          void bridge.quick_look(curRow.p).catch(() => {})
+        }
+        return
+      }
+      // 搜索框里输入空格很常见，所以再给一个带修饰键的 Quick Look 入口。
+      if (isMac && (e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'y'
+          && curRow && curRow.t !== 'dir' && !panel && !menu && !atOpen && !reverse) {
+        e.preventDefault()
+        const bridge = (window as unknown as {
+          pywebview?: { api?: { quick_look?: (p: string) => Promise<boolean> } }
+        }).pywebview?.api
+        if (bridge?.quick_look) {
+          void bridge.quick_look(curRow.p).catch(() => {})
+        }
+        return
+      }
       // 帮助面板还写着 Ctrl+Enter「在文件夹里定位」，同样没实现过。
       // 搜索框里按也算：这正是 Listary 用户的肌肉记忆，不该被 typing 守卫吃掉。
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -1827,20 +1904,39 @@ export default function App() {
 
     const items: MenuItem[] = [
       { label: t('ctx_open'), onClick: () => void openRow(p) },
-      {
-        label: t('ctx_dialog'),
-        onClick: async () => {
-          try {
-            const d = await dialogJump(p)
-            setToast(d.ok ? t('qs_jump_ok') : d.reason === 'no_dialog' ? t('qs_no_dialog') : t('qs_jump_fail'))
-          } catch {
-            setToast(t('qs_jump_fail'))
-          }
-        },
-      },
+      ...(isMac
+        ? [{
+            label: t('ctx_quick_look'),
+            hint: 'Space',
+            onClick: async () => {
+              const bridge = (window as unknown as {
+                pywebview?: { api?: { quick_look?: (p: string) => Promise<boolean> } }
+              }).pywebview?.api
+              if (!bridge?.quick_look) {
+                setToast(t('ctx_reveal_web'))
+                return
+              }
+              try {
+                await bridge.quick_look(p)
+              } catch {
+                setToast(t('ctx_quick_look_fail'))
+              }
+            },
+          }]
+        : [{
+            label: t('ctx_dialog'),
+            onClick: async () => {
+              try {
+                const d = await dialogJump(p)
+                setToast(d.ok ? t('qs_jump_ok') : d.reason === 'no_dialog' ? t('qs_no_dialog') : t('qs_jump_fail'))
+              } catch {
+                setToast(t('qs_jump_fail'))
+              }
+            },
+          }]),
       {
         label: t('ctx_reveal'),
-        hint: 'Ctrl+Enter',
+        hint: isMac ? '⌘↩' : 'Ctrl+Enter',
         onClick: async () => {
           const bridge = (window as unknown as { pywebview?: { api?: { reveal?: (p: string) => Promise<boolean> } } })
             .pywebview?.api
@@ -1858,7 +1954,7 @@ export default function App() {
           }
         },
       },
-      {
+      ...(!isMac ? [{
         label: t('ctx_cut'),
         hint: 'Ctrl+X',
         onClick: async () => {
@@ -1874,7 +1970,7 @@ export default function App() {
             setToast(t('cut_fail'))
           }
         },
-      },
+      }] : []),
       {
         label: t('ctx_copy'),
         onClick: async () => {
@@ -2417,6 +2513,7 @@ export default function App() {
       {/* 第 532 项：普通权限时的「满血提示」—— 一次性、可延后、可永久闭嘴。
           macOS 没有 USN / 管理员提权这套，P6g 直接不渲染。 */}
       {!isMac && <AdminBanner />}
+      {isMac && <MacAccessBanner />}
 
       {/* 第 571 项：连续启动失败后的安全模式说明（只在安全模式那一次出现） */}
       <SafeModeBanner />
@@ -3152,8 +3249,13 @@ export default function App() {
         <span>
           <kbd className="rounded border border-line px-1">↑↓</kbd> {t('kb_select')} ·{' '}
           <kbd className="rounded border border-line px-1">Enter</kbd> {t('kb_open')} ·{' '}
-          <kbd className="rounded border border-line px-1">Ctrl+Enter</kbd> {t('kb_reveal')} ·{' '}
-          <kbd className="rounded border border-line px-1">Ctrl+S</kbd> {t('kb_sort')} ·{' '}
+          <kbd className="rounded border border-line px-1">{isMac ? '⌘↩' : 'Ctrl+Enter'}</kbd> {t('kb_reveal')} ·{' '}
+          <kbd className="rounded border border-line px-1">{isMac ? '⌘S' : 'Ctrl+S'}</kbd> {t('kb_sort')} ·{' '}
+          {isMac && (
+            <>
+              <kbd className="rounded border border-line px-1">Space</kbd> {t('kb_preview')} ·{' '}
+            </>
+          )}
           <kbd className="rounded border border-line px-1">Esc</kbd> {t('kb_clear')}
         </span>
         <span className="ml-auto">

@@ -137,7 +137,10 @@ class TestI18n(unittest.TestCase):
         # 1351：文件诊断设置卡说明 +1
         # 1406：第 493 项 Listary 命令页 14 条命令 + 分组/提示/错误/完成文案 55 键
         # 1425：第 494 项匿名使用统计开关 + 状态 + 预览 19 键
-        self.assertEqual(1425, len(self.D['ZH']))
+        # 1567：macOS v0.9.95 —— 索引范围提示 / Quick Look / 完全磁盘访问 /
+        #       登录启动 / 关闭双击热键；旧检查值 1425 已落后于实际词条，
+        #       本次五语言各新增 11 键后统一到 1567。
+        self.assertEqual(1567, len(self.D['ZH']))
         for n in ('EN', 'ES', 'PT', 'HI'):
             self.assertEqual(len(self.D['ZH']), len(self.D[n]), n)
 

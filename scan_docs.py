@@ -753,6 +753,21 @@ def is_asset_path(path):
     return False
 
 
+def mac_bundle_internal(path):
+    """路径是否在某个 macOS ``.app`` 包的 Contents 里面。
+
+    ``.app`` 在 Finder 里是一个文件，在文件系统里却是目录。全量扫描会把它
+    当目录走进去，一个 Chrome.app 就能塞进几万条 png/js；实时监听也会把
+    Contents 下的每个资源都当成用户文件。这里用一条统一的判据，让全量、
+    增量、对账、实时四条路径都只保留 ``Foo.app`` 本身这一条记录。
+
+    注意：只判 ``.app/Contents``，不要把 ``~/Documents/foo.appnotes`` 这类
+    普通目录误杀；路径统一按 ``/`` 比较，兼容 macOS 与测试里的 Windows 写法。
+    """
+    p = str(path or '').replace('\\', '/').lower()
+    return '/contents/' in p and '.app/' in p or p.endswith('.app/contents')
+
+
 def never_index(path):
     """这个路径是不是「内置硬排除」的树（AppData / ProgramData / 回收站 / 旧系统目录）。
 
