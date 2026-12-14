@@ -2224,6 +2224,13 @@ def main(argv=None) -> int:
     srv = None
     try:
         srv = _start_backend(port)
+        try:
+            # 剪贴板历史：Windows 版在 app_window 里 start_listener；mac 壳没有那段，
+            # 不在这里拉起来的话「剪贴板」面板永远是空的。
+            import clipboard_mgr
+            clipboard_mgr.start_listener()
+        except Exception as e:
+            _log('剪贴板历史启动失败：%r' % (e,))
         _log('backend ready: %s' % url)
         if args.serve:
             # CI 用它判断“后端真的起来了”，不要依赖窗口。

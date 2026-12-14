@@ -2518,7 +2518,7 @@ export default function App() {
           <IconHelp size={15} />
         </button>
         {/* 快搜：有自绘标题栏时它已经在标题栏里，这里不重复（第 180 项） */}
-        {!customTitle && !isMac && (
+        {!customTitle && (
           <button
             data-act="snip"
             onClick={triggerSnipPure}
@@ -2529,7 +2529,7 @@ export default function App() {
             <IconSnip size={15} />
           </button>
         )}
-        {!customTitle && !isMac && (
+        {!customTitle && (
           <button
             data-act="clipboard"
             onClick={() => setClipOpen(true)}
