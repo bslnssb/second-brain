@@ -118,11 +118,25 @@ def _install_menu(api=None) -> None:
 
         # 显示菜单：补 Mac 用户习惯的 Cmd+= / Cmd+- / Cmd+0。
         # pywebview 自带的「View」菜单里只有刷新/开发者工具，没有缩放。
+        #
+        # 注意：pywebview 建的顶层菜单项 title() 读回来是 "NSMenuItem"（objc
+        # 桥的怪癖，5 个顶层项里官方那 3 个全这样），按标题找永远匹配不上，
+        # 所以改成按子项 action 认——View 菜单一定有 toggleFullScreen:。
         view_menu = None
-        for i in range(main_menu.numberOfItems()):
+        for i in range(int(main_menu.numberOfItems())):
             it = main_menu.itemAtIndex_(i)
-            if it is not None and str(it.title()) in ('View', '显示', '视图'):
-                view_menu = it.submenu()
+            if it is None:
+                continue
+            sub = it.submenu()
+            if sub is None:
+                continue
+            acts = []
+            for j in range(int(sub.numberOfItems())):
+                c = sub.itemAtIndex_(j)
+                if c is not None:
+                    acts.append(str(c.action() or ''))
+            if 'toggleFullScreen:' in acts:
+                view_menu = sub
                 break
         if view_menu is not None and target is not None:
             if not has_title(view_menu, '放大'):
@@ -1234,8 +1248,76 @@ def _open_window(url: str) -> None:
                 d['menus_err'] = repr(e)[:200]
             return d
 
+        def _dev_menu(perform=None):
+            """列出菜单项；perform 传单个字符时用 NSEvent 触发它的 Cmd 快捷键。
+
+            菜单加速键在 VNC 里很难确认 Command 是否真的送达，这里直接在
+            进程内构造 keyDown 交给 NSMenu.performKeyEquivalent:，走的是和
+            用户真按 Cmd+= 完全相同的派发路径（`zoomIn:` 等 selector 写错
+            这类问题只有这条路径能查出来）。
+            """
+            from AppKit import NSApp
+            out = {'items': [], 'performed': None}
+            tops = []
+            mm = NSApp.mainMenu()
+            if mm is None:
+                return out
+            for top in (mm.itemArray() or []):
+                sub = top.submenu()
+                if sub is None:
+                    continue
+                try:
+                    tops.append(str(top.title()))
+                except Exception:
+                    tops.append('?')
+                for i in range(int(sub.numberOfItems())):
+                    it = sub.itemAtIndex_(i)
+                    if it is None:
+                        continue
+                    try:
+                        title = str(it.title())
+                    except Exception:
+                        continue
+                    if not title:
+                        continue
+                    out['items'].append({
+                        'menu': str(top.title()),
+                        'title': title,
+                        'key': str(it.keyEquivalent() or ''),
+                        'mask': int(it.keyEquivalentModifierMask()),
+                        'action': str(it.action() or ''),
+                        'enabled': bool(it.isEnabled()),
+                    })
+            out['top_titles'] = tops
+            if not perform:
+                return out
+            from AppKit import NSEvent, NSEventTypeKeyDown
+            done = threading.Event()
+            res = {}
+
+            def _run():
+                try:
+                    ev = NSEvent.keyEventWithType_location_modifierFlags_timestamp_windowNumber_context_characters_charactersIgnoringModifiers_isARepeat_keyCode_(
+                        NSEventTypeKeyDown, (0.0, 0.0), 1 << 20, 0.0, 0,
+                        None, perform, perform, False, 0)
+                    res['ok'] = bool(mm.performKeyEquivalent_(ev))
+                except Exception as e:
+                    res['err'] = repr(e)[:300]
+                finally:
+                    done.set()
+
+            try:
+                from PyObjCTools import AppHelper
+                AppHelper.callAfter(_run)
+            except Exception:
+                _run()
+            done.wait(3.0)
+            out['performed'] = res
+            return out
+
         brain.dev_register(state=_dev_state,
-                           evaluator=lambda js: window.evaluate_js(js))
+                           evaluator=lambda js: window.evaluate_js(js),
+                           menu=_dev_menu)
         _log('dev api registered')
     except Exception as e:
         _log('dev api 注册失败：%r' % (e,))

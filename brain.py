@@ -145,19 +145,23 @@ from pathlib import Path
 APP_VERSION = 'v0.9.99'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 # 仅 MEMEX_DEV=1 时由 app_mac 注册；发布包不会走到这里。
-DEV_HOOKS = {'state': None, 'eval': None}
+DEV_HOOKS = {'state': None, 'eval': None, 'menu': None}
 
 
 def dev_enabled():
     return (os.environ.get('MEMEX_DEV') or '').strip() == '1'
 
 
-def dev_register(state=None, evaluator=None):
+def dev_register(state=None, evaluator=None, menu=None):
     """app_mac 把窗口状态和 evaluate_js 挂进来，供 /api/dev/* 使用。"""
     if state is not None:
         DEV_HOOKS['state'] = state
     if evaluator is not None:
         DEV_HOOKS['eval'] = evaluator
+    if menu is not None:
+        # 菜单加速键探针：VNC 里无法确定 Command 是否真的送达，需要进程内
+        # 用 NSEvent 走一遍 NSMenu.performKeyEquivalent:（与真实按键同路径）。
+        DEV_HOOKS['menu'] = menu
     return True
 
 
@@ -30453,6 +30457,30 @@ def make_server(port=8765):
                         payload.update(st)
                     else:
                         payload['state'] = st
+                    self._ai_send(200, payload)
+                except Exception as e:
+                    self._ai_send(500, {'ok': False, 'err': repr(e)[:300]})
+                return
+
+            if self.path.split('?')[0] == '/api/dev/menu':
+                if not self._dev_ok():
+                    self._ai_send(404, {'ok': False, 'err': 'dev api disabled'})
+                    return
+                try:
+                    import urllib.parse as _up
+                    _q = self.path.split('?', 1)[1] if '?' in self.path else ''
+                    _d = _up.parse_qs(_q)
+                    key = (_d.get('k') or [''])[0]
+                    fn = DEV_HOOKS.get('menu')
+                    if fn is None:
+                        self._ai_send(503, {'ok': False, 'err': 'menu hook missing'})
+                        return
+                    out = fn(perform=key or None)
+                    payload = {'ok': True}
+                    if isinstance(out, dict):
+                        payload.update(out)
+                    else:
+                        payload['menu'] = out
                     self._ai_send(200, payload)
                 except Exception as e:
                     self._ai_send(500, {'ok': False, 'err': repr(e)[:300]})
