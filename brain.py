@@ -36555,48 +36555,6 @@ def make_server(port=8765):
 
                 return search_rows(rc, q, 30, ext, pf, with_name)
 
-    class QuietServer(ThreadingHTTPServer):
-
-        """多线程 + 安静：单线程时一个不发完请求的连接会把界面卡住（见 H.timeout）。
-
-        连接被对端中断（关窗口、刷新、探测端口）是常态，不该往控制台吐 traceback。"""
-
-        daemon_threads = True
-
-        def server_bind(self):
-            # HTTPServer.server_bind 会对监听地址做 socket.getfqdn() 反查；
-            # macOS 虚拟机里这次反查实测要 35 秒（整个后端启动就卡在这），
-            # 而 server_name 只用于日志/错误页，直接用地址即可。
-            # 跳过 getfqdn，保留 TCPServer 的 bind/getsockname 逻辑。
-            import socketserver
-            socketserver.TCPServer.server_bind(self)
-            host, port = self.server_address[:2]
-            self.server_name = host
-            self.server_port = port
-
-        def handle_error(self, request, client_address):
-
-            et = sys.exc_info()[0]
-
-            if et in (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
-
-                return
-
-            # 第 277 项：这里接住的是 50+ 个 /api 处理器抛出的异常。
-            # socketserver 只会 traceback.print_exc() 到 stderr，而打包版
-            # pythonw 没有控制台 —— 等于整条链路都在黑洞里。
-            try:
-
-                error_report.capture_api(getattr(self, '_last_path', '') or '?')
-
-            except Exception:
-
-                pass
-
-            super().handle_error(request, client_address)
-
-
-
     def _warm_boot_index():
         """同步预热 acr 缩写索引和第一页文件表。
 
@@ -36713,7 +36671,7 @@ def make_server(port=8765):
     _warm_boot_index()
 
     host = '0.0.0.0' if _lan_on() else '127.0.0.1'
-    return QuietServer((host, port), H)
+    return _QuietServer((host, port), H)
 
 
 
@@ -36915,6 +36873,53 @@ def perf_snapshot():
                  'uptime_s': int(max(0.0, now - created)) if created else 0,
                  'pids': len(pids)},
     }
+
+
+from http.server import ThreadingHTTPServer  # 供下面模块级的 _QuietServer 继承
+
+
+class _QuietServer(ThreadingHTTPServer):
+
+    """多线程 + 安静：单线程时一个不发完请求的连接会把界面卡住（见 H.timeout）。
+
+    连接被对端中断（关窗口、刷新、探测端口）是常态，不该往控制台吐 traceback。
+
+    2026-12-14 从 serve() 里提到模块级：只有提到外面才能被单测直接构造，
+    否则「跳过 getfqdn」这个 35 秒的修复永远只能靠肉眼看启动时间。"""
+
+    daemon_threads = True
+
+    def server_bind(self):
+        # HTTPServer.server_bind 会对监听地址做 socket.getfqdn() 反查；
+        # macOS 虚拟机里这次反查实测要 35 秒（整个后端启动就卡在这），
+        # 而 server_name 只用于日志/错误页，直接用地址即可。
+        # 跳过 getfqdn，保留 TCPServer 的 bind/getsockname 逻辑。
+        import socketserver
+        socketserver.TCPServer.server_bind(self)
+        host, port = self.server_address[:2]
+        self.server_name = host
+        self.server_port = port
+
+    def handle_error(self, request, client_address):
+
+        et = sys.exc_info()[0]
+
+        if et in (ConnectionAbortedError, ConnectionResetError, BrokenPipeError):
+
+            return
+
+        # 第 277 项：这里接住的是 50+ 个 /api 处理器抛出的异常。
+        # socketserver 只会 traceback.print_exc() 到 stderr，而打包版
+        # pythonw 没有控制台 —— 等于整条链路都在黑洞里。
+        try:
+
+            error_report.capture_api(getattr(self, '_last_path', '') or '?')
+
+        except Exception:
+
+            pass
+
+        super().handle_error(request, client_address)
 
 
 def serve(port=8765):
