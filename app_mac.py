@@ -26,6 +26,11 @@ from pathlib import Path
 
 APP_NAME = 'Memex'
 QUICK_W = 820          # 快搜窗固定宽（高由 /mini 的 API.resize 决定）
+# 快搜窗高度完全交给页面：/mini 的 height() 会按 bar/结果/提示条实测求和，
+# 空态约 120。这里只保留一个下限兜住「页面还没量出高度」的一瞬，
+# 绝不能像早期那样硬钉 430 —— 那会在空态留出大半屏白。
+QUICK_MIN_H = 120
+QUICK_H_FALLBACK = 430  # 只在页面完全没报到高度时用
 BASE_PORT = 8765
 PORT_TRIES = 12
 IDLE_SLEEP = 3600
@@ -428,6 +433,10 @@ class MacApi:
         self.quick_window = None
         self.quick_api = None
         self._quick_fails = 0
+        # 页面最后一次报到的高度（空态 ~120，有结果时按行数长大）。建窗、唤出、
+        # 0.6 秒复核都用它，避免任何一处写死 430 把空态又撑出白边。
+        self._quick_h = QUICK_MIN_H
+        self._quick_shown_once = False
 
     # ------------------------------------------------ P6g：macOS 全局双击
     def start_hotkeys(self):
@@ -627,8 +636,9 @@ class MacApi:
             from urllib.parse import urlsplit
             _sp = urlsplit(self.base_url)
             _mini = '%s://%s/mini' % (_sp.scheme, _sp.netloc)
-            _x, _y = _quick_origin(QUICK_W, 430)
-            _kw = dict(width=QUICK_W, height=430, min_size=(520, 200),
+            _x, _y = _quick_origin(QUICK_W, self._quick_h or QUICK_MIN_H)
+            _kw = dict(width=QUICK_W, height=self._quick_h or QUICK_MIN_H,
+                       min_size=(520, QUICK_MIN_H),
                        frameless=True, easy_drag=False, on_top=True,
                        resizable=False, js_api=api, x=_x, y=_y)
             # 必须在 webview.start() 之前建：cocoa 后端在 start 之后 create_window
@@ -656,6 +666,7 @@ class MacApi:
         w = self._ensure_quick()
         if w is None:
             return False
+        self._quick_shown_once = True
         _log('快搜窗 show 于线程 %s' % (threading.current_thread().name,))
         # 不能用 pywebview 的 w.show()：它在非主线程会 callAfter + wait，而这套
         # cocoa 循环不给这个队列抽水，热键回调（polling 线程）会直接卡死在这里。
@@ -692,10 +703,10 @@ class MacApi:
             from PyObjCTools import AppHelper
             from Foundation import NSMakeRect
             native = getattr(w, 'native', None)
-            x, y = _quick_origin(QUICK_W, 430)
+            x, y = _quick_origin(QUICK_W, self._quick_h or QUICK_MIN_H)
 
             def _frame():
-                native.setFrame_display_(_quick_ns_rect(QUICK_W, 430), True)
+                native.setFrame_display_(_quick_ns_rect(QUICK_W, self._quick_h or QUICK_MIN_H), True)
                 try:
                     native.setAlphaValue_(1.0)
                 except Exception:
@@ -750,7 +761,10 @@ class MacApi:
                     native = getattr(w, 'native', None)
                     if native is None:
                         return
-                    native.setFrame_display_(_quick_ns_rect(QUICK_W, 430), True)
+                    # 复核时用页面刚报到的高度，不要写死：唤出瞬间页面还在算
+                    # 空态高度，此时钉一个固定值会把窗口从 120 又拉回 430。
+                    _h = self._quick_h or QUICK_MIN_H
+                    native.setFrame_display_(_quick_ns_rect(QUICK_W, _h), True)
                     f = native.frame()
                     _log('快搜窗几何复核：%dx%d @%d,%d' % (
                         int(f.size.width), int(f.size.height),
@@ -770,6 +784,12 @@ class MacApi:
         w = self.quick_window
         if w is None:
             return False
+        # 页面刚加载时（create_window(hidden=True) 的阶段）就会自己调一次
+        # API.hide()，那会儿 pywebview 那层代理还没接上 native，调
+        # setFrameOrigin_ 会抛 'NoneType' object has no attribute 'frame'。
+        # 窗口本来就是隐藏的，直接静默返回，别在启动日志里打一条异常。
+        if not getattr(self, '_quick_shown_once', False):
+            return True
         # 不用 orderOut：cocoa 上被 orderOut 过的窗口再 orderFront 常常不认
         # （isVisible 说 true、屏幕上却没有）。改成「透明 + 挪到屏幕左侧外面」，
         # 窗口状态始终是活的，下次挪回来就行。
@@ -777,19 +797,31 @@ class MacApi:
         # 的线程，从那里改 NSWindow 会把主线程的渲染事务卡住（下一轮热键就再
         # 也进不来，日志断流）。
         def _hide():
+            # 两个动作各自容错：/mini 页面在启动早期（native 还没绑定、或
+            # pywebview 内部对象还在半初始化）就会调 API.hide()，那种时候
+            # setFrameOrigin_ 可能抛 'NoneType' object has no attribute 'frame'。
+            # 隐藏不是关键路径，失败一律只记 debug，别在日志里报"失败"吓人。
+            ok = False
             try:
                 native = getattr(w, 'native', None)
                 if native is None:
                     return False
                 try:
                     native.setAlphaValue_(0.0)
+                    ok = True
                 except Exception:
                     pass
-                native.setFrameOrigin_((-QUICK_W - 200, 140))
-                _log('快搜窗已隐藏（alpha=0 + 移出屏外）')
-                return True
+                try:
+                    from Foundation import NSMakePoint
+                    native.setFrameOrigin_(NSMakePoint(-QUICK_W - 200, 140))
+                except Exception as e:
+                    _log('快搜窗移屏异常（已忽略，alpha 已置 0）：%r' % (e,))
+                if ok:
+                    _log('快搜窗已隐藏（alpha=0 + 移出屏外）')
+                return ok
             except Exception as e:
-                _log('快搜窗隐藏失败：%r' % (e,))
+                _log('快搜窗隐藏异常（已忽略）：%r' % (e,))
+                return False
                 return False
 
         if threading.current_thread() is threading.main_thread():
@@ -1483,10 +1515,22 @@ class QuickApi:
         return self._host.hide_quick()
 
     def resize(self, h):
-        # 页面会在结果变多时调 resize(h) 把窗口拉高。cocoa 上必须走主线程改
-        # NSWindow；非主线程一律忽略（宽度也始终固定 820，避免被拉成细长条）。
+        # 页面按实测内容高度调 resize(h)：空态约 120（只有搜索框+一行提示），
+        # 结果多时按行数长大。这里**不要**再抬到 430——那是「唤出后大半屏白」的
+        # 直接原因。只做两件事：压到 [QUICK_MIN_H, 屏幕可用高] 区间、记住最后一个值
+        # （建窗/唤出/0.6 秒复核都读它）。
         try:
-            h = int(max(430, min(900, float(h))))
+            h = float(h)
+            cap = QUICK_H_FALLBACK
+            try:
+                from AppKit import NSScreen
+                scr = NSScreen.mainScreen()
+                if scr is not None:
+                    cap = int(scr.visibleFrame().size.height - 180)
+            except Exception:
+                pass
+            h = int(max(QUICK_MIN_H, min(max(QUICK_MIN_H, cap), h)))
+            self._host._quick_h = h
 
             def _do():
                 try:
