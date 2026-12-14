@@ -169,6 +169,36 @@ def _install_menu(api=None) -> None:
                 manual.setTarget_(target)
             help_menu.addItem_(manual)
 
+        # pywebview 自带的 Edit / View 顶层项是英文，混在中文的「窗口 / 帮助」
+        # 里很扎眼；而它们的 title() 读回来是 "NSMenuItem"（objc 桥怪癖），
+        # 按标题找不到，只能按子菜单里的 action 认出来再改标题。
+        def _retitle(probes, title):
+            for i in range(int(main_menu.numberOfItems())):
+                it = main_menu.itemAtIndex_(i)
+                sub = it.submenu() if it is not None else None
+                if sub is None:
+                    continue
+                acts = [str(sub.itemAtIndex_(j).action() or '')
+                        for j in range(int(sub.numberOfItems()))
+                        if sub.itemAtIndex_(j) is not None]
+                if any(p in acts for p in probes):
+                    if str(it.title()) in ('', 'NSMenuItem', 'Edit', 'View'):
+                        it.setTitle_(title)
+                        # 光 setTitle_ 屏幕不变（AppKit 显示走 attributedTitle），
+                        # 必须把 attributedTitle 一起换掉才能真正改观感。
+                        try:
+                            from AppKit import NSAttributedString
+                            it.setAttributedTitle_(
+                                NSAttributedString.alloc().initWithString_(title))
+                        except Exception:
+                            pass
+                    return True
+            return False
+
+        # pywebview 的 Edit 菜单没有 undo/redo，只有剪切复制粘贴全选，所以按这组 action 认。
+        _retitle(('cut:', 'copy:', 'paste:', 'selectAll:'), '编辑')
+        _retitle(('toggleFullScreen:',), '显示')
+
         NSApp.setMainMenu_(main_menu)
         _MENU_INSTALLED = True
         _log('native menu augmented: %d top-level items' % main_menu.numberOfItems())
@@ -1157,6 +1187,47 @@ def _activate_existing_instance() -> bool:
         return False
 
 
+# GUI 是否真的建起了窗口。放模块级是为了让 /api/dev/ui_state 能在
+# 「没有桌面会话」时一秒给出结论，而不是去碰 AppKit 对象把自己挂死：
+# 主线程一旦从 webview.start() 异常退出，只会在 sleep 循环里排队，HTTP
+# 线程此时调任何 Cocoa 属性都会被 dispatch 到主线程，永久阻塞。
+GUI_STATE = {'ok': None, 'why': '', 'at': 0.0}
+
+
+def _no_display() -> bool:
+    """当前会话没有可用显示器（典型：VM 停在登录界面、远程无人登录桌面）。"""
+    try:
+        from AppKit import NSScreen
+        return NSScreen.mainScreen() is None
+    except Exception:
+        return False
+
+
+def _gui_reason(e: BaseException) -> str:
+    """把 pywebview 的底层异常压成一句能贴进日志/接口的原因。"""
+    t = repr(e)
+    if 'NSScreen' in t or "has no attribute 'frame'" in t:
+        return 'no display (NSScreen is None)'
+    if 'NSApplication' in t:
+        return 'appkit init failed'
+    return t[:160]
+
+
+def _tcc_probe() -> dict:
+    """探一下 TCC 保护的三个目录能不能读，用来区分「没授权」和「没文件」。"""
+    tcc = {}
+    for name in ('Desktop', 'Documents', 'Downloads'):
+        p = Path.home() / name
+        try:
+            it = os.scandir(str(p))
+            next(it, None)
+            it.close()
+            tcc[name] = True
+        except Exception:
+            tcc[name] = False
+    return tcc
+
+
 def _open_window(url: str) -> None:
     import webview
     api = MacApi()
@@ -1186,6 +1257,14 @@ def _open_window(url: str) -> None:
                 'pid': os.getpid(),
                 'tray_visible': bool(getattr(api, '_tray_visible', False)),
             }
+            _gui_ok = GUI_STATE.get('ok')
+            d['gui'] = 'ok' if _gui_ok else ('headless' if _gui_ok is False else 'unknown')
+            d['gui_why'] = GUI_STATE.get('why', '')
+            d['tcc'] = _tcc_probe()
+            if _gui_ok is False:
+                # 没有桌面会话：绝不碰 window/native/status_item/mainMenu，
+                # 那些属性会把 HTTP 线程 dispatch 给已停摆的主线程，永久挂死。
+                return d
             try:
                 win = {}
                 for k in ('title', 'url', 'width', 'height', 'x', 'y'):
@@ -1229,17 +1308,6 @@ def _open_window(url: str) -> None:
                     d['hotkey'] = hk.status()
                 except Exception as e:
                     d['hotkey_err'] = repr(e)[:200]
-            tcc = {}
-            for name in ('Desktop', 'Documents', 'Downloads'):
-                p = Path.home() / name
-                try:
-                    it = os.scandir(str(p))
-                    next(it, None)
-                    it.close()
-                    tcc[name] = True
-                except Exception:
-                    tcc[name] = False
-            d['tcc'] = tcc
             try:
                 from AppKit import NSApp
                 mm = NSApp.mainMenu()
@@ -1266,10 +1334,36 @@ def _open_window(url: str) -> None:
                 sub = top.submenu()
                 if sub is None:
                     continue
+                # pywebview 建的 Edit/View 顶层项 title() 读回来是 "NSMenuItem"，
+                # 用子菜单自己的 title 兜底，否则验收输出里全是无意义的 NSMenuItem。
                 try:
-                    tops.append(str(top.title()))
+                    tname = str(top.title())
                 except Exception:
-                    tops.append('?')
+                    tname = ''
+                if tname in ('', 'NSMenuItem'):
+                    try:
+                        tname = str(sub.title() or '')
+                    except Exception:
+                        tname = ''
+                if tname in ('', 'NSMenuItem'):
+                    # 还是读不回：按子菜单里的 action 反推这是哪个菜单，
+                    # 至少让人看验收输出时能对上屏幕（读回不可信，不是显示坏了）。
+                    acts = set()
+                    for j in range(int(sub.numberOfItems())):
+                        c = sub.itemAtIndex_(j)
+                        if c is not None:
+                            acts.add(str(c.action() or ''))
+                    if 'orderFrontStandardAboutPanel:' in acts or 'hide:' in acts:
+                        tname = '应用菜单'
+                    elif 'undo:' in acts or 'copy:' in acts:
+                        tname = '编辑'
+                    elif 'toggleFullScreen:' in acts:
+                        tname = '显示'
+                    elif 'performMiniaturize:' in acts:
+                        tname = '窗口'
+                if not tname:
+                    tname = '?'
+                tops.append(tname)
                 for i in range(int(sub.numberOfItems())):
                     it = sub.itemAtIndex_(i)
                     if it is None:
@@ -1281,7 +1375,7 @@ def _open_window(url: str) -> None:
                     if not title:
                         continue
                     out['items'].append({
-                        'menu': str(top.title()),
+                        'menu': tname,
                         'title': title,
                         'key': str(it.keyEquivalent() or ''),
                         'mask': int(it.keyEquivalentModifierMask()),
@@ -1425,6 +1519,7 @@ def _open_window(url: str) -> None:
     window.events.closed += lambda *a: _log('main window closed')
     threading.Timer(1.2, _activate_on_main).start()
     threading.Timer(2.0, _hotkeys_on_main).start()
+    GUI_STATE.update(ok=True, why='', at=time.time())
     webview.start(debug=False)
 
 
@@ -1484,9 +1579,18 @@ def main(argv=None) -> int:
             _log('no-browser: %s' % url)
             while True:
                 time.sleep(IDLE_SLEEP)
+        if _no_display():
+            # VM / 远程场景最常见：机器起来了但没人登录桌面，NSScreen 是 None。
+            # 此时去建窗只会得到 AttributeError，然后主线程停摆、dev API 挂死，
+            # 排查时很容易误判成「菜单/窗口功能坏了」。直接只起后端并说清楚原因。
+            GUI_STATE.update(ok=False, why='no display (not logged in?)', at=time.time())
+            _log('没有可用显示器（多半停在登录界面），只起后端：%s' % url)
+            while True:
+                time.sleep(IDLE_SLEEP)
         try:
             _open_window(url)
         except Exception as e:
+            GUI_STATE.update(ok=False, why=_gui_reason(e), at=time.time())
             _log('pywebview 启动失败，降级浏览器：%r' % (e,))
             _log(traceback.format_exc())
             webbrowser.open(url)
