@@ -25,6 +25,7 @@ import webbrowser
 from pathlib import Path
 
 APP_NAME = 'Memex'
+QUICK_W = 820          # 快搜窗固定宽（高由 /mini 的 API.resize 决定）
 BASE_PORT = 8765
 PORT_TRIES = 12
 IDLE_SLEEP = 3600
@@ -422,6 +423,11 @@ class MacApi:
         self._zoom_monitor = None
         self._tray_visible = True
         self._status_rebuilds = 0
+        # 快搜窗（后端直出的 /mini，和 Windows 版同一份页面）
+        self.base_url = ''
+        self.quick_window = None
+        self.quick_api = None
+        self._quick_fails = 0
 
     # ------------------------------------------------ P6g：macOS 全局双击
     def start_hotkeys(self):
@@ -432,7 +438,7 @@ class MacApi:
                 return self.hotkey.status()
             st = brain._settings_read() or {}
             self.hotkey = mac_hotkey.MacHotkey(
-                on_summon=lambda: self._show_main(focus_search=True),
+                on_summon=lambda: self.show_quick(),
                 on_detail=lambda: self._show_main(focus_search=False),
                 log=_log,
             )
@@ -601,6 +607,300 @@ class MacApi:
                     _log('聚焦搜索框失败：%r' % (e,))
             threading.Thread(target=_focus_search, daemon=True,
                              name='memex-focus-search').start()
+
+    # ------------------------------------------------ 快搜窗（/mini）
+    def _ensure_quick(self):
+        """按需建快搜窗。
+
+        页面用的是后端直出的 `/mini`（和 Windows 版快搜窗同一份 HTML/JS），
+        所以前端一行都不用改，只要把 `window.pywebview.api` 那几个方法补齐。
+        """
+        if self.quick_window is not None:
+            return self.quick_window
+        if not self.base_url:
+            return None
+        import webview
+        try:
+            api = QuickApi(self)
+            # 主窗 url 是 http://127.0.0.1:<port>/web/，快搜页是 /mini（平级，不在 /web 下），
+            # 直接拼会变成 /web/mini 命中 404，所以只取 scheme://host:port 再补 /mini。
+            from urllib.parse import urlsplit
+            _sp = urlsplit(self.base_url)
+            _mini = '%s://%s/mini' % (_sp.scheme, _sp.netloc)
+            _x, _y = _quick_origin(QUICK_W, 430)
+            _kw = dict(width=QUICK_W, height=430, min_size=(520, 200),
+                       frameless=True, easy_drag=False, on_top=True,
+                       resizable=False, js_api=api, x=_x, y=_y)
+            # 必须在 webview.start() 之前建：cocoa 后端在 start 之后 create_window
+            # 只产出 python 对象，NSWindow 不会真的出现（native 一直是 None）。
+            try:
+                self.quick_window = webview.create_window(
+                    'Memex 快搜', _mini, hidden=True, **_kw)
+            except TypeError:
+                self.quick_window = webview.create_window('Memex 快搜', _mini, **_kw)
+            self.quick_api = api
+            _log('快搜窗已创建：%s' % (_mini,))
+        except Exception as e:
+            self._quick_fails += 1
+            _log('快搜窗创建失败（第 %d 次）：%r' % (self._quick_fails, e))
+            return None
+        return self.quick_window
+
+    def precreate_quick(self):
+        """在 webview.start() 之前把快搜窗对象建好（cocoa 的硬性要求）。"""
+        self._ensure_quick()
+        return self.quick_window is not None
+
+    def show_quick(self):
+        """双击 Ctrl 的落点：显示快搜窗并把输入框聚焦、清空。"""
+        w = self._ensure_quick()
+        if w is None:
+            return False
+        _log('快搜窗 show 于线程 %s' % (threading.current_thread().name,))
+        # 不能用 pywebview 的 w.show()：它在非主线程会 callAfter + wait，而这套
+        # cocoa 循环不给这个队列抽水，热键回调（polling 线程）会直接卡死在这里。
+        # 沿用主窗 _force_front 的做法，直接操作 NSWindow。
+        try:
+            from AppKit import NSApp
+            native = getattr(w, 'native', None)
+            if native is not None:
+                try:
+                    native.setAlphaValue_(1.0)
+                except Exception:
+                    pass
+                native.makeKeyAndOrderFront_(None)
+                try:
+                    if not native.isVisible():
+                        # orderOut 之后光靠 orderFront 有时不认，掉回 pywebview 的
+                        # show（此时已在主线程，不会再排队等自己）。
+                        _log('orderFront 未生效，改用 window.show()')
+                        w.show()
+                except Exception:
+                    pass
+            else:
+                w.show()
+            try:
+                NSApp.activateIgnoringOtherApps_(True)
+            except Exception:
+                pass
+        except Exception as e:
+            _log('快搜窗显示失败：%r' % (e,))
+            return False
+        # 热键回调若已在主线程，直接改几何最可靠（pywebview 在非主线程会 callAfter+wait，
+        # 而 callAfter 在这套 cocoa 循环里不保证被抽干）。
+        try:
+            from PyObjCTools import AppHelper
+            from Foundation import NSMakeRect
+            native = getattr(w, 'native', None)
+            x, y = _quick_origin(QUICK_W, 430)
+
+            def _frame():
+                native.setFrame_display_(_quick_ns_rect(QUICK_W, 430), True)
+                try:
+                    native.setAlphaValue_(1.0)
+                except Exception:
+                    pass
+                try:
+                    from AppKit import NSApp
+                    try:
+                        NSApp.activateIgnoringOtherApps_(True)
+                    except Exception:
+                        pass
+                except Exception:
+                    pass
+                try:
+                    native.makeKeyAndOrderFront_(None)
+                except Exception:
+                    pass
+                # 主窗在屏上时，光 orderFront 抢不到键盘焦点（打出来的字会跑到
+                # 主窗搜索框）；用 makeKeyWindow 明确把 key 交给快搜窗。
+                try:
+                    native.makeKeyWindow()
+                except Exception:
+                    pass
+                try:
+                    native.orderFrontRegardless()
+                except Exception:
+                    pass
+            if threading.current_thread() is threading.main_thread():
+                _frame()
+                _log('快搜窗几何已设（主线程直改 NSWindow）')
+            else:
+                AppHelper.callAfter(_frame)
+        except Exception as e:
+            _log('快搜窗几何设置失败：%r' % (e,))
+
+        # 不再从后台线程 evaluate_js 抢焦点：/mini 页面自己会 focus 输入框，
+        # 跨线程 evaluate_js 反而会把主线程的渲染事务堵住（第一次可用、第二次
+        # 热键就再也不进来）。窗口 makeKey 之后键盘自然落在输入框上。
+
+        # /mini 页面会按自己的内容改窗口尺寸（Windows 宿主那边它自己拉），
+        # 在 cocoa 上会把 820×430 拉成细长条，所以显示后定一次尺寸并挪到屏幕上方居中。
+        def _settle():
+            time.sleep(0.6)
+
+            def _apply():
+                """0.6 秒后再确认一次几何（页面表格撑开会改高度）。
+
+                只走 native NSWindow，不再调 w.resize/w.move：pywebview 的这
+                两个方法在 cocoa 上会自己再排一轮主线程任务，和页面里的
+                resize 抢，反而把窗口拉成细长条。
+                """
+                try:
+                    native = getattr(w, 'native', None)
+                    if native is None:
+                        return
+                    native.setFrame_display_(_quick_ns_rect(QUICK_W, 430), True)
+                    f = native.frame()
+                    _log('快搜窗几何复核：%dx%d @%d,%d' % (
+                        int(f.size.width), int(f.size.height),
+                        int(f.origin.x), int(f.origin.y)))
+                except Exception as e:
+                    _log('快搜窗定尺寸失败：%r' % (e,))
+            try:
+                from PyObjCTools import AppHelper
+                AppHelper.callAfter(_apply)
+            except Exception:
+                _apply()
+        threading.Thread(target=_settle, daemon=True,
+                         name='memex-quick-settle').start()
+        return True
+
+    def hide_quick(self):
+        w = self.quick_window
+        if w is None:
+            return False
+        # 不用 orderOut：cocoa 上被 orderOut 过的窗口再 orderFront 常常不认
+        # （isVisible 说 true、屏幕上却没有）。改成「透明 + 挪到屏幕左侧外面」，
+        # 窗口状态始终是活的，下次挪回来就行。
+        # 所有 AppKit 调用必须在主线程：页面 JS 调 API.hide() 时走的是 webview
+        # 的线程，从那里改 NSWindow 会把主线程的渲染事务卡住（下一轮热键就再
+        # 也进不来，日志断流）。
+        def _hide():
+            try:
+                native = getattr(w, 'native', None)
+                if native is None:
+                    return False
+                try:
+                    native.setAlphaValue_(0.0)
+                except Exception:
+                    pass
+                native.setFrameOrigin_((-QUICK_W - 200, 140))
+                _log('快搜窗已隐藏（alpha=0 + 移出屏外）')
+                return True
+            except Exception as e:
+                _log('快搜窗隐藏失败：%r' % (e,))
+                return False
+
+        if threading.current_thread() is threading.main_thread():
+            return _hide()
+        try:
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(_hide)
+            return True
+        except Exception as e:
+            _log('快搜窗隐藏调度失败：%r' % (e,))
+            return False
+
+    def _open_detail(self, q: str = ''):
+        """快搜窗里按 Tab / Ctrl+Enter 点「详细搜索」：关快搜 → 开主窗并带上关键词。
+
+        三条路都踩过了，结论写在这里，别再试错：
+        1. `load_url('/web/?q=...')` 整页导航 → 8877 全 000（进程被导航带崩）。
+        2. `window.evaluate_js()` → pywebview 内部是 `callAfter(eval)` + `Semaphore.acquire()`，
+           主线程调用必死锁。
+        3. 页面 `API.detail()` 是从 **webview 线程** 回来的；在这个线程里直接 `_show_main()`
+           就是非主线程碰 AppKit，进程会直接消失（日志停在 "show main"，没有 traceback）。
+           所以整个动作（隐藏快搜 + 显示主窗 + 塞词）必须整体回主线程执行。
+
+        带词用底层 WKWebView 的异步接口 `evaluateJavaScript_completionHandler_`，不阻塞。
+        """
+        def _all():
+            try:
+                self.hide_quick()
+                self._show_main(focus_search=True)
+            except Exception as e:
+                _log('打开主窗失败：%r' % (e,))
+                return
+            if not q:
+                return
+            try:
+                import json as _json
+                js = (
+                    "(function(q){"
+                    "var el=document.querySelector('input[type=search],input[type=text],input');"
+                    "if(!el)return 'no-input';"
+                    "var proto=(el.tagName==='TEXTAREA')?window.HTMLTextAreaElement.prototype"
+                    ":window.HTMLInputElement.prototype;"
+                    "var setter=Object.getOwnPropertyDescriptor(proto,'value').set;"
+                    "setter.call(el,q);"
+                    "el.dispatchEvent(new Event('input',{bubbles:true}));"
+                    "el.dispatchEvent(new Event('change',{bubbles:true}));"
+                    "el.focus();"
+                    "return 'ok';"
+                    "})(%s)" % _json.dumps(q, ensure_ascii=False)
+                )
+                wv = getattr(getattr(self.window, 'gui', None), 'webview', None)
+                if wv is None:
+                    wv = self._find_wkwebview()
+                if wv is None:
+                    _log('带词跳过：拿不到 WKWebView（不用 evaluate_js，避免主线程死锁）')
+                    return
+                wv.evaluateJavaScript_completionHandler_(js, None)
+                _log('带词塞入主窗搜索框（WKWebView 异步）：q=%r' % (q,))
+            except Exception as e:
+                _log('带词塞入主窗失败：%r' % (e,))
+
+        if threading.current_thread() is threading.main_thread():
+            _all()
+        else:
+            try:
+                from PyObjCTools import AppHelper
+                AppHelper.callAfter(_all)
+            except Exception:
+                _all()
+        return True
+
+    def _find_wkwebview(self):
+        """在 native NSWindow 的视图树里找 WKWebView。
+
+        pywebview 的 `window.gui` 在某些构建里为 None（gui 由 create 之后才赋值），
+        但 native 一定在。直接按类名遍历子视图，比猜 pywebview 内部字段稳。
+        只能在主线程调用。
+        """
+        try:
+            native = getattr(self.window, 'native', None)
+            if native is None:
+                _log('诊断：window.native is None（type=%r, gui=%r）' % (
+                    type(self.window).__name__, type(getattr(self.window, 'gui', None)).__name__))
+                return None
+            root = native.contentView()
+            if root is None:
+                _log('诊断：contentView is None（native=%s）' % (native.className(),))
+                return None
+            stack = [root] if root is not None else []
+            seen = 0
+            names = []
+            while stack and seen < 500:
+                v = stack.pop()
+                seen += 1
+                try:
+                    if v is None:
+                        continue
+                    nm = str(v.className())
+                    if len(names) < 12:
+                        names.append(nm)
+                    if 'WKWebView' in nm:
+                        return v
+                    subs = v.subviews()
+                    if subs:
+                        stack.extend(list(subs))
+                except Exception:
+                    continue
+            _log('诊断：视图树里没找到 WKWebView，seen=%d 类名样本=%r' % (seen, names))
+        except Exception as e:
+            _log('查找 WKWebView 失败：%r' % (e,))
+        return None
 
     def set_summon_mode(self, mode):
         if self.hotkey is None:
@@ -1152,6 +1452,101 @@ class MacApi:
             return {'ok': False, 'err': str(e)}
 
 
+class QuickApi:
+    """快搜窗（`/mini`）的原生桥。
+
+    页面里会调 `API.hide()` / `API.resize(h)` / `API.open_path` / `API.reveal` /
+    `API.detail` / `API.new_window` / `API.set_dark`；Windows 版由 app_window
+    提供，Mac 这版照最小集合补齐，缺的方法一律返回 False 而不是抛异常
+    （页面里是 `API && API.xxx` 判断，抛异常会把那一屏的键盘处理打断）。
+    """
+
+    def __init__(self, host: MacApi) -> None:
+        self._host = host
+
+    # 窗口本体
+    def hide(self):
+        return self._host.hide_quick()
+
+    def close_window(self):
+        return self._host.hide_quick()
+
+    def resize(self, h):
+        # 页面会在结果变多时调 resize(h) 把窗口拉高。cocoa 上必须走主线程改
+        # NSWindow；非主线程一律忽略（宽度也始终固定 820，避免被拉成细长条）。
+        try:
+            h = int(max(430, min(900, float(h))))
+
+            def _do():
+                try:
+                    w2 = self._host.quick_window
+                    native = getattr(w2, 'native', None) if w2 is not None else None
+                    if native is None:
+                        return
+                    native.setFrame_display_(_quick_ns_rect(QUICK_W, h), True)
+                except Exception as e:
+                    _log('快搜窗 resize 应用失败：%r' % (e,))
+            if threading.current_thread() is threading.main_thread():
+                _do()
+            else:
+                try:
+                    from PyObjCTools import AppHelper
+                    AppHelper.callAfter(_do)
+                except Exception:
+                    pass
+            _log('快搜窗 resize：h=%r（宽固定 %d）' % (h, QUICK_W))
+            return True
+        except Exception as e:
+            _log('快搜窗 resize 失败：%r' % (e,))
+            return False
+
+    # 文件操作：直接复用主窗那套（reveal/open_path 已在 MacApi 里做过真机验证）
+    def open_path(self, p):
+        try:
+            return self._host.open_path(p)
+        except Exception as e:
+            _log('快搜窗 open_path 失败：%r' % (e,))
+            return False
+
+    def reveal(self, p):
+        try:
+            return self._host.reveal(p)
+        except Exception as e:
+            _log('快搜窗 reveal 失败：%r' % (e,))
+            return False
+
+    def set_dark(self, dark, bg=None):
+        try:
+            return self._host.set_dark(dark, bg)
+        except Exception as e:
+            _log('快搜窗 set_dark 失败：%r' % (e,))
+            return False
+
+    # 跳转
+    def detail(self, q=''):
+        return self._host._open_detail(q or '')
+
+    def new_window(self, q=''):
+        # Mac 第一版没有「多个独立搜索窗」，按详情窗处理（比静默无反应好）
+        return self._host._open_detail(q or '')
+
+    def open_settings(self):
+        try:
+            return self._host.open_settings()
+        except Exception:
+            return False
+
+    # 这两项 Windows 版有原生实现，Mac 第一版明确不做
+    def balloon(self, *a, **k):
+        return False
+
+    def properties(self, p):
+        return False
+
+    def relaunch_admin(self, *a, **k):
+        return False
+
+
 def _activate_existing_instance() -> bool:
     """第二次启动时激活已经在跑的 Memex，而不是打开 Safari。
 
@@ -1192,6 +1587,46 @@ def _activate_existing_instance() -> bool:
 # 主线程一旦从 webview.start() 异常退出，只会在 sleep 循环里排队，HTTP
 # 线程此时调任何 Cocoa 属性都会被 dispatch 到主线程，永久阻塞。
 GUI_STATE = {'ok': None, 'why': '', 'at': 0.0}
+
+
+def _quick_origin(w: int, h: int) -> tuple:
+    """快搜窗落在主屏靠上居中（像 Spotlight）。
+
+    实测：传给 pywebview / NSWindow.setFrame 的 y 就是「距屏幕顶部的像素」，
+    不是 cocoa 常见的底部原点（同一份代码按底部算会把窗丢到屏幕下方），
+    所以这里直接给距顶 140。
+    """
+    try:
+        from AppKit import NSScreen
+        scr = NSScreen.mainScreen()
+        if scr is not None:
+            f = scr.visibleFrame()
+            x = f.origin.x + (f.size.width - w) / 2
+            return (int(x), 140)
+    except Exception:
+        pass
+    return (120, 140)
+
+
+def _quick_ns_rect(w: int, h: int):
+    """快搜窗在 cocoa 坐标系里的目标 NSRect（左上角距屏幕顶 140）。
+
+    pywebview 的 create_window(x=, y=) 收的是「距顶」，但 NSWindow.setFrame 走
+    cocoa 的原生坐标（原点在左下）。混用会把窗口丢到屏幕下半部分，所以这里
+    统一按 visibleFrame 换算出 ns rect。
+    """
+    from Foundation import NSMakeRect
+    try:
+        from AppKit import NSScreen
+        scr = NSScreen.mainScreen()
+        if scr is not None:
+            f = scr.visibleFrame()
+            x = f.origin.x + (f.size.width - w) / 2
+            y = f.origin.y + f.size.height - 140 - h
+            return NSMakeRect(x, y, w, h)
+    except Exception:
+        pass
+    return NSMakeRect(120, 140, w, h)
 
 
 def _no_display() -> bool:
@@ -1243,6 +1678,8 @@ def _open_window(url: str) -> None:
         js_api=api,
     )
     api.window = window
+    # 快搜窗（/mini）要用同一个 base url；在此之前创建会拿到空串直接放弃。
+    api.base_url = url
 
     # 开发验收接口：只在 MEMEX_DEV=1 时由 brain 暴露 /api/dev/*；
     # 这里把窗口状态和 evaluate_js 挂进去，HTTP 线程就能读状态/跑 JS。
@@ -1261,6 +1698,12 @@ def _open_window(url: str) -> None:
             d['gui'] = 'ok' if _gui_ok else ('headless' if _gui_ok is False else 'unknown')
             d['gui_why'] = GUI_STATE.get('why', '')
             d['tcc'] = _tcc_probe()
+            d['quick'] = {
+                'created': api.quick_window is not None,
+                'fails': api._quick_fails,
+            }
+            # 注意：这里**不读** quick_window.native 的 isVisible ——
+            # 跨线程碰新窗口的 Cocoa 对象会把 HTTP 线程卡死（M-016 同一个坑）。
             if _gui_ok is False:
                 # 没有桌面会话：绝不碰 window/native/status_item/mainMenu，
                 # 那些属性会把 HTTP 线程 dispatch 给已停摆的主线程，永久挂死。
@@ -1519,6 +1962,10 @@ def _open_window(url: str) -> None:
     window.events.closed += lambda *a: _log('main window closed')
     threading.Timer(1.2, _activate_on_main).start()
     threading.Timer(2.0, _hotkeys_on_main).start()
+    # 快搜窗必须在 start 之前建好，否则 cocoa 只造 python 对象、不造 NSWindow。
+    api.precreate_quick()
+    # 万一这版 pywebview 不认 hidden=True，起来后再兜一次隐藏。
+    threading.Timer(2.6, api.hide_quick).start()
     GUI_STATE.update(ok=True, why='', at=time.time())
     webview.start(debug=False)
 

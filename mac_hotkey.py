@@ -147,8 +147,16 @@ class MacHotkey:
                                      CONTROL_CODES + COMMAND_CODES + SHIFT_CODES)
                     if others:
                         continue
-                self._modifier(code, down, now)
+                # 这一句原来直接抛在 while 里：_modifier 一旦遇到任何异常
+                # （写日志失败、状态机被异常输入弄坏），轮询线程会静默退出，
+                # 之后双击 Ctrl / Alt 完全没有反应，界面看起来像"热键失灵"。
+                # 包一层，线程永不死。
+                try:
+                    self._modifier(code, down, now)
+                except Exception as e:
+                    self.log('热键状态处理异常（线程继续）：%r' % (e,))
             time.sleep(POLL_INTERVAL)
+        self.log('hotkey polling 线程退出')
 
     def stop(self):
         self._poll_stop.set()
