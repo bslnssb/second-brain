@@ -11,6 +11,7 @@
 - 文本截断：一条 400 字的中文 ≈ 90 秒音频，再长就不像「听一下怎么读」了。
 """
 import os
+import sys
 import tempfile
 import threading
 
@@ -18,6 +19,27 @@ MAX_CHARS = 400          # 超出截断（含省略号），避免一条音频�
 _CACHE = {}
 _CACHE_MAX = 12
 _LOCK = threading.Lock()
+
+# mac 上同语言常有好几个音色，挑顺耳的；都缺就退回 locale 前缀匹配
+_MAC_PREF = {
+    'zh': ('Tingting', 'Meijia', 'Sinji', 'Li-mu'),
+    'en': ('Samantha', 'Alex', 'Daniel', 'Karen', 'Moira'),
+    'ja': ('Kyoko', 'Otoya'),
+    'ko': ('Yuna',),
+    'fr': ('Thomas', 'Amelie'),
+    'de': ('Anna', 'Helena'),
+    'es': ('Monica', 'Paulina', 'Jorge'),
+    'it': ('Alice', 'Luca'),
+    'ru': ('Milena', 'Yuri'),
+    'pt': ('Joana', 'Luciana'),
+}
+# `say -v ?` 里这几个是搞怪音色，正常朗读不要用
+_MAC_JUNK = {
+    'Bad News', 'Good News', 'Bells', 'Boing', 'Bubbles', 'Cellos', 'Jester',
+    'Organ', 'Superstar', 'Trinoids', 'Whisper', 'Wobble', 'Zarvox', 'Bahh',
+    'Albert', 'Fred', 'Junior', 'Kathy', 'Ralph',
+}
+_MAC_VOICES = None
 
 # SAPI 语音 Language 属性是 LCID：高 10 位主语言 id（0x04=中文 0x09=英 0x11=日 …）
 _LCID_PRIM = {
@@ -95,6 +117,86 @@ def _synth(text, lang):
             pass
 
 
+def _mac_voice_list():
+    """解析 `say -v ?`，返回 [(name, locale)]；只在第一次调用时跑。
+
+    `say` 把列表打在 stderr 上，行形如 `Tingting            zh_CN    # 说明`。
+    """
+    global _MAC_VOICES
+    if _MAC_VOICES is not None:
+        return _MAC_VOICES
+    out = []
+    try:
+        import subprocess
+        r = subprocess.run(['/usr/bin/say', '-v', '?'], timeout=10,
+                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
+        txt = (r.stdout or b'').decode('utf-8', 'replace')
+        for line in txt.splitlines():
+            if '#' not in line:
+                continue
+            head = line.split('#', 1)[0].strip()
+            parts = head.rsplit(None, 1)     # 名字里可能有空格，locale 取最后一段
+            if len(parts) != 2:
+                continue
+            name, loc = parts[0].strip(), parts[1].strip()
+            if len(loc) == 5 and loc[2] == '_' and loc[:2].isalpha():
+                out.append((name, loc))
+    except Exception:
+        out = []
+    _MAC_VOICES = out
+    return out
+
+
+def _mac_pick_voice(lang):
+    """按语言挑 mac 音色名；挑不到返回 ''（= 交给系统默认）。"""
+    head = (lang or '').strip().lower().replace('_', '-').split('-')[0]
+    voices = _mac_voice_list()
+    if not voices:
+        return ''
+    by_name = {n: loc for n, loc in voices}
+    for want in _MAC_PREF.get(head, ()):
+        for name, loc in voices:
+            if name == want or name.startswith(want + ' ('):
+                return name
+    if head:
+        for name, loc in voices:
+            if loc.lower()[:2] == head and name not in _MAC_JUNK:
+                return name
+    for name, loc in voices:
+        if loc.lower().startswith('en') and name not in _MAC_JUNK:
+            return name
+    return ''
+
+
+def _synth_mac(text, lang):
+    """macOS：系统 `say` 合成到 wav 文件，返回 (bytes, voice_desc)。
+
+    不用 SAPI（mac 上根本没有），也不联网；文本走 stdin，避免内容以 `-` 开头被当成参数。
+    """
+    import subprocess
+    fd, tmp = tempfile.mkstemp(suffix='.wav', prefix='memex-tts-')
+    os.close(fd)
+    try:
+        voice = _mac_pick_voice(lang)
+        cmd = ['/usr/bin/say', '-o', tmp,
+               '--file-format=WAVE', '--data-format=LEI16@22050', '-f', '-']
+        if voice:
+            cmd[1:1] = ['-v', voice]
+        r = subprocess.run(cmd, input=(text or '').encode('utf-8'),
+                           timeout=90, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        if r.returncode != 0:
+            msg = (r.stderr or b'').decode('utf-8', 'replace').strip()
+            raise RuntimeError('系统朗读失败：%s' % (msg or ('rc=%s' % r.returncode)))
+        with open(tmp, 'rb') as f:
+            data = f.read()
+        return data, (voice or 'system')
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
+
+
 def wav_bytes(text, lang=''):
     """给一段文字，返回 (wav 字节, 音色描述)。失败时抛异常，端点自己转成 JSON 错误。
 
@@ -111,9 +213,12 @@ def wav_bytes(text, lang=''):
         hit = _CACHE.get(key)
     if hit:
         return hit
-    data, desc = _synth(s, lang)
+    if sys.platform == 'darwin':
+        data, desc = _synth_mac(s, lang)
+    else:
+        data, desc = _synth(s, lang)
     if not data or not data.startswith(b'RIFF'):
-        raise RuntimeError('sapi returned empty audio')
+        raise RuntimeError('synthesized audio is not a wav')
     with _LOCK:
         if len(_CACHE) >= _CACHE_MAX:
             _CACHE.pop(next(iter(_CACHE)))

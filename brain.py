@@ -2285,21 +2285,57 @@ def idx_pending_count(fresh=False):
     return n
 
 
+def body_progress():
+    """正文队列的实时进度；队列彻底没动静时返回 None。
+
+    M-018：`/api/status` 与 `/api/indexmode` 以前只看 `PROG`，而 686 个文档的
+    抽正文队列在另一条线程里自己跑（只更新 `_BODYSTAT`），于是界面上永远写着
+    「空闲 0%」，用户以为索引卡死了。这里把队列的 pending/done 折算成同一套
+    state/total/done/pct，两处接口共用。
+
+    `PROG.state` 真的是 busy（扫盘）时不要覆盖它——扫盘才是主进度，
+    正文队列只是尾巴，两者同时报 busy 会让人看不出谁在跑。
+    """
+    try:
+        pend = int(_BODYSTAT.get('pending') or 0)
+        done = int(_BODYSTAT.get('done') or 0)
+        drop = int(_BODYSTAT.get('dropped') or 0)
+    except Exception:
+        return None
+    if not pend and not done:
+        return None
+    total = pend + done
+    pct = 100 if pend == 0 else int(round(done * 100.0 / total))
+    return {'pending': pend, 'done': done, 'dropped': drop,
+            'total': total, 'pct': max(0, min(100, pct)),
+            'active': pend > 0}
+
+
 def idx_status():
     """托盘菜单用的状态。pending 走 60 秒缓存，右键多少次都不卡。"""
-    return {'pause': bool(IDXMODE.get('pause')),
-            'fast': bool(IDXMODE.get('fast')),
-            'state': str(PROG.get('state') or 'idle'),
-            'pct': int(PROG.get('pct') or 0),
-            'body': int(_BODYSTAT.get('pending') or 0) if '_BODYSTAT' in globals() else 0,
-            # 第 557 项：全速时菜单要显示「已经补了多少」——只写「全速中」四个字，
-            # 用户盯着它十分钟看不出到底动没动，只能怀疑又卡死了。
-            'done': int(_BODYSTAT.get('done') or 0) if '_BODYSTAT' in globals() else 0,
-            'pending': idx_pending_count(),
-            # 第 532 项：托盘菜单据此决定要不要摆「以管理员身份重启」——
-            # 已经是管理员就别放一个点了没意义的项。
-            'admin': bool(USN.get('admin')),
-            'firstrun': str(FIRST_RUN.get('state') or 'idle')}
+    st = {'pause': bool(IDXMODE.get('pause')),
+          'fast': bool(IDXMODE.get('fast')),
+          'state': str(PROG.get('state') or 'idle'),
+          'pct': int(PROG.get('pct') or 0),
+          'body': int(_BODYSTAT.get('pending') or 0) if '_BODYSTAT' in globals() else 0,
+          # 第 557 项：全速时菜单要显示「已经补了多少」——只写「全速中」四个字，
+          # 用户盯着它十分钟看不出到底动没动，只能怀疑又卡死了。
+          'done': int(_BODYSTAT.get('done') or 0) if '_BODYSTAT' in globals() else 0,
+          'pending': idx_pending_count(),
+          # 第 532 项：托盘菜单据此决定要不要摆「以管理员身份重启」——
+          # 已经是管理员就别放一个点了没意义的项。
+          'admin': bool(USN.get('admin')),
+          'firstrun': str(FIRST_RUN.get('state') or 'idle')}
+    bp = body_progress()
+    if bp:
+        st['body_done'] = bp['done']
+        st['body_total'] = bp['total']
+        # 扫盘没在跑、正文队列还在干活：顶层也跟着报 busy，别再说「空闲」
+        if bp['active'] and st['state'] in ('idle', 'done', ''):
+            st['state'] = 'busy'
+            st['phase'] = 'body'
+            st['pct'] = bp['pct']
+    return st
 
 
 
@@ -31847,13 +31883,35 @@ def make_server(port=8765):
 
                     st['ask'] = dict(REPAIR_ASK)   # 认亲候选，交给界面点选
 
-                if _BODYSTAT['pending'] or _BODYSTAT['done']:
+                _bp = body_progress()
 
-                    st['body'] = {'pending': _BODYSTAT['pending'],
+                if _bp:
 
-                                  'done': _BODYSTAT['done'],
+                    st['body'] = _bp
 
-                                  'dropped': _BODYSTAT['dropped']}
+                    # M-018：正文队列在干活时，顶层别再说「空闲 0%」——
+                    # 前端读的是 state/total/done/pct，不读 body。
+                    if _bp['active'] and str(st.get('state') or 'idle') in ('idle', 'done', ''):
+
+                        st['state'] = 'busy'
+
+                        st['phase'] = 'body'
+
+                        st['k'] = ''
+
+                        st['a'] = {}
+
+                        st['msg'] = '正在抽取正文 %d/%d' % (_bp['done'], _bp['total'])
+
+                        st['done'] = _bp['done']
+
+                        st['total'] = _bp['total']
+
+                        st['pct'] = _bp['pct']
+
+                        st['ok'] = _bp['done']
+
+                        st['fail'] = _bp['dropped']
 
                 body = json.dumps(st, ensure_ascii=False).encode()
 
