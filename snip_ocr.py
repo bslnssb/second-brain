@@ -13,6 +13,7 @@ import breadcrumb  # 第 543 项：被吞掉的失败要留痕
 import ctypes
 import io
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -717,10 +718,20 @@ def get_snip_thumb_bytes():
 
 
 def copy_snip_text(custom_text=None):
-    """把识别文本拷贝进 Windows 剪贴板。"""
+    """把识别文本拷贝进系统剪贴板（Windows / macOS）。"""
     text_to_copy = custom_text if custom_text is not None else _STATE.get('text', '')
     if not text_to_copy:
         return False
+
+    # macOS 没有 win32clipboard；pbcopy 是系统自带、无需权限、支持中文。
+    if sys.platform == 'darwin':
+        try:
+            import subprocess
+            p = subprocess.run(['pbcopy'], input=str(text_to_copy).encode('utf-8'),
+                               timeout=3)
+            return p.returncode == 0
+        except Exception:
+            return False
 
     import win32clipboard
     import win32con

@@ -171,17 +171,31 @@ class MacHotkey:
         return {'ok': True, 'trusted': self._trusted, 'monitor': self._monitor is not None,
                 'polling': self._polling()}
 
+    def _ax_trusted(self):
+        """读辅助功能信任状态。
+
+        打包后 `import ApplicationServices` 在部分 PyInstaller/pyobjc 组合里
+        会 ModuleNotFoundError，但同一个框架用 ctypes 依然能调，且不会因为
+        一个 Python 包装层缺失就把设置页永久显示成「未授权」。
+        """
+        try:
+            fw = ctypes.CDLL(
+                '/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices')
+            fw.AXIsProcessTrusted.restype = ctypes.c_bool
+            return bool(fw.AXIsProcessTrusted())
+        except Exception:
+            return bool(self._trusted)
+
     def status(self):
         # 用户可能刚在系统设置里把 Memex 勾上；每次查询都重新读一次，
         # 不要拿启动时那一次 False 一直骗界面。
-        try:
-            from ApplicationServices import AXIsProcessTrusted
-            self._trusted = bool(AXIsProcessTrusted())
-        except Exception:
-            pass
+        self._trusted = self._ax_trusted()
+        need_ax = any(m in ('ctrl_space', 'alt_space')
+                      for m in (self.summon_mode, self.detail_mode))
         return {
             'ok': True,
             'trusted': bool(self._trusted),
+            'need_ax': bool(need_ax),
             'monitor': self._monitor is not None,
             'polling': self._polling(),
             'summon': self.summon_mode,
@@ -203,8 +217,11 @@ class MacHotkey:
             self.log('accessibility prompt trusted=%r' % (self._trusted,))
             return bool(self._trusted)
         except Exception as e:
-            self.log('辅助功能授权弹窗失败：%r' % (e,))
-            return False
+            # 包装层缺失时仍然返回真实信任状态；系统设置页由调用方打开。
+            self._trusted = self._ax_trusted()
+            self.log('辅助功能授权弹窗失败（改用 ctypes 读状态 trusted=%r）：%r' % (
+                self._trusted, e))
+            return bool(self._trusted)
 
     # ------------------------------------------------ 权限
     def _request_permission(self):

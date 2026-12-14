@@ -980,6 +980,17 @@ export default function App() {
     }
   }, [isMac])
 
+  // 原生菜单 Cmd+= / Cmd+- / 双指捏合：把目标缩放交给 React state，
+  // 这样设置页里的 ui_zoom 不会在下一次保存时把缩放顶回旧值。
+  useEffect(() => {
+    if (!isMac) return
+    ;(window as unknown as { __memexZoom?: (z: number) => void }).__memexZoom =
+      (z: number) => setUiZoom(Math.min(200, Math.max(80, Math.round(z))))
+    return () => {
+      delete (window as unknown as { __memexZoom?: unknown }).__memexZoom
+    }
+  }, [isMac])
+
   // 第 327 项：左栏那三块显不显示，是设置里存的（默认都显示）。
   // 一次性取回来即可 —— 设置里改完会同时回调 sbFromSettings，不用再拉一遍。
   useEffect(() => {

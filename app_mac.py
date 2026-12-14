@@ -65,6 +65,15 @@ def _install_menu(api=None) -> None:
                 def showMain_(self, _sender):
                     self.api.show_main()
 
+                def zoomIn_(self, _sender):
+                    self.api.zoom_ui(10)
+
+                def zoomOut_(self, _sender):
+                    self.api.zoom_ui(-10)
+
+                def zoomReset_(self, _sender):
+                    self.api.zoom_reset()
+
             target = _MenuTarget.alloc().init()
             target.api = api
             _MENU_TARGETS.append(target)
@@ -106,6 +115,31 @@ def _install_menu(api=None) -> None:
             win_menu.addItem_(NSMenuItem.separatorItem())
             win_menu.addItem_(NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
                 '前置全部窗口', 'arrangeInFront:', ''))
+
+        # 显示菜单：补 Mac 用户习惯的 Cmd+= / Cmd+- / Cmd+0。
+        # pywebview 自带的「View」菜单里只有刷新/开发者工具，没有缩放。
+        view_menu = None
+        for i in range(main_menu.numberOfItems()):
+            it = main_menu.itemAtIndex_(i)
+            if it is not None and str(it.title()) in ('View', '显示', '视图'):
+                view_menu = it.submenu()
+                break
+        if view_menu is not None and target is not None:
+            if not has_title(view_menu, '放大'):
+                view_menu.insertItem_atIndex_(
+                    NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                        '放大', 'zoomIn_', '='), 0)
+                view_menu.insertItem_atIndex_(
+                    NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                        '缩小', 'zoomOut_', '-'), 1)
+                view_menu.insertItem_atIndex_(
+                    NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                        '实际大小', 'zoomReset_', '0'), 2)
+                view_menu.insertItem_atIndex_(NSMenuItem.separatorItem(), 3)
+                for j in range(4):
+                    item = view_menu.itemAtIndex_(j)
+                    if item is not None and str(item.title()) in ('放大', '缩小', '实际大小'):
+                        item.setTarget_(target)
 
         # 帮助菜单
         if not any(str(main_menu.itemAtIndex_(i).title()) == '帮助'
@@ -310,7 +344,9 @@ class MacApi:
         self.status_item = None
         self._status_target = None
         self._scroll_monitor = None
+        self._zoom_monitor = None
         self._tray_visible = True
+        self._status_rebuilds = 0
 
     # ------------------------------------------------ P6g：macOS 全局双击
     def start_hotkeys(self):
@@ -400,8 +436,15 @@ class MacApi:
 
         def _on_scroll(event):
             try:
-                dy = float(event.scrollingDeltaY())
+                # Cocoa 的 scrollingDeltaY 与 DOM WheelEvent.deltaY 方向相反：
+                # 前者向上为正，后者向下为正。不取反会出现「滚轮一动，列表
+                # 往反方向跳」；小 delta 的触控板尤其明显。
+                dy = -float(event.scrollingDeltaY())
                 if abs(dy) < 0.5:
+                    return event
+                # Ctrl+滚轮 / Cmd+滚轮是系统缩放手势，交给 WKWebView 自己处理。
+                flags = int(event.modifierFlags())
+                if flags & (1 << 18) or flags & (1 << 20):
                     return event
                 win = event.window()
                 if win is None:
@@ -409,16 +452,29 @@ class MacApi:
                 cv = win.contentView()
                 if cv is None:
                     return event
-                p = cv.convertPoint_fromView_(event.locationInWindow(), None)
+                # 滚轮事件的 locationInWindow 在部分 WKWebView 组合下是 (0,0)，
+                # 直接用会把滚动送到左下角。鼠标当前位置才是用户真正在滚的地方。
+                try:
+                    from AppKit import NSEvent
+                    screen_p = NSEvent.mouseLocation()
+                    win_p = win.convertPoint_fromScreen_(screen_p)
+                except Exception:
+                    win_p = event.locationInWindow()
+                p = cv.convertPoint_fromView_(win_p, None)
                 h = float(cv.bounds().size.height)
                 x, y = float(p.x), h - float(p.y)
+                self._wheel_events = getattr(self, '_wheel_events', 0) + 1
+                if self._wheel_events <= 3 or self._wheel_events % 30 == 0:
+                    _log('native wheel #%d at %.0f,%.0f dy=%.2f' % (
+                        self._wheel_events, x, y, dy))
 
                 def _run():
                     try:
                         self.window.evaluate_js(
                             "(function(){var n=Date.now();"
-                            "if(n-(window.__memexWheelAt||0)<80)return;"
-                            "if(window.__memexWheel)window.__memexWheel(%f,%f,%f);})()"
+                            "if(n-(window.__memexWheelAt||0)<80)return 'native';"
+                            "if(window.__memexWheel){window.__memexWheel(%f,%f,%f);return 'bridge';}"
+                            "return 'missing';})()"
                             % (x, y, dy))
                     except Exception as e:
                         _log('滚轮桥接失败：%r' % (e,))
@@ -432,6 +488,16 @@ class MacApi:
         self._scroll_monitor = NSEvent.addLocalMonitorForEventsMatchingMask_handler_(
             NSEventMaskScrollWheel, _on_scroll)
         _log('scroll bridge installed')
+
+        def _check_bridge():
+            time.sleep(3.0)
+            try:
+                r = self.window.evaluate_js("typeof window.__memexWheel")
+                _log('scroll bridge js: %r' % (r,))
+            except Exception as e:
+                _log('scroll bridge js 检查失败：%r' % (e,))
+        threading.Thread(target=_check_bridge, daemon=True,
+                         name='memex-wheel-check').start()
 
     def _show_main(self, focus_search=False):
         _log('show main: focus_search=%r' % (focus_search,))
@@ -611,6 +677,78 @@ class MacApi:
             _log('Quick Look 失败：%r' % (e,))
             return False
 
+    def _install_zoom_bridge(self):
+        """触控板双指捏合 → 界面缩放（Mac 用户肌肉记忆）。"""
+        if getattr(self, '_zoom_monitor', None) is not None:
+            return
+        try:
+            from AppKit import NSEvent, NSEventMaskMagnify
+        except Exception:
+            return
+
+        def _on_magnify(event):
+            try:
+                m = float(event.magnification())
+                if abs(m) >= 0.01:
+                    self.zoom_ui(m * 100.0)
+            except Exception as e:
+                _log('捏合缩放失败：%r' % (e,))
+            return event
+
+        self._zoom_monitor = NSEvent.addLocalMonitorForEventsMatchingMask_handler_(
+            NSEventMaskMagnify, _on_magnify)
+        _log('zoom bridge installed')
+
+    def zoom_ui(self, delta: float):
+        """Cmd+= / Cmd+- / 捏合：改 documentElement.style.zoom 并落盘。
+
+        这里不经过 React state（菜单调用发生在原生线程），但写的是同一个
+        CSS 变量；设置页下次打开会从 settings.json 读到新值。
+        """
+        try:
+            js = (
+                "(function(){var z=parseFloat(document.documentElement.style.zoom)||1;"
+                "z=Math.min(2,Math.max(0.8,z+(%f)/100));"
+                "if(window.__memexZoom){window.__memexZoom(z*100);}else{"
+                "document.documentElement.style.zoom=String(z);"
+                "try{localStorage.setItem('sb_ui_zoom',String(Math.round(z*100)));}catch(e){}}"
+                "try{fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},"
+                "body:JSON.stringify({ui_zoom:Math.round(z*100)})});}catch(e){}"
+                "return Math.round(z*100);})()" % float(delta)
+            )
+            def _run():
+                try:
+                    self.window.evaluate_js(js)
+                except Exception as e:
+                    _log('界面缩放失败：%r' % (e,))
+            threading.Thread(target=_run, daemon=True,
+                             name='memex-zoom').start()
+            return True
+        except Exception as e:
+            _log('界面缩放调度失败：%r' % (e,))
+            return False
+
+    def zoom_reset(self):
+        try:
+            js = (
+                "(function(){if(window.__memexZoom){window.__memexZoom(100);}else{"
+                "document.documentElement.style.zoom='1';"
+                "try{localStorage.setItem('sb_ui_zoom','100');}catch(e){}}"
+                "try{fetch('/api/settings',{method:'POST',headers:{'Content-Type':'application/json'},"
+                "body:JSON.stringify({ui_zoom:100})});}catch(e){}return 100;})()"
+            )
+            def _run():
+                try:
+                    self.window.evaluate_js(js)
+                except Exception as e:
+                    _log('恢复界面缩放失败：%r' % (e,))
+            threading.Thread(target=_run, daemon=True,
+                             name='memex-zoom-reset').start()
+            return True
+        except Exception as e:
+            _log('恢复界面缩放调度失败：%r' % (e,))
+            return False
+
     def full_disk_access_status(self):
         """完全磁盘访问（TCC）体检。
 
@@ -759,10 +897,21 @@ class MacApi:
             target = _StatusTarget.alloc().init()
             target.api = self
             self._status_target = target
-            item = NSStatusBar.systemStatusBar().statusItemWithLength_(
-                NSVariableStatusItemLength)
+            # 菜单栏项必须有宽度；NSSquareStatusItemLength 在部分 Python 绑定里
+            # 取不到，取不到就用固定 26pt。VariableLength + 一张 18pt 图在
+            # macOS 26 上曾出现过「创建成功但宽度 0、肉眼看不见」。
             try:
-                from AppKit import NSImage, NSStatusBar, NSSize, NSWorkspace
+                from AppKit import NSSquareStatusItemLength
+                length = NSSquareStatusItemLength
+            except Exception:
+                length = 26.0
+            item = NSStatusBar.systemStatusBar().statusItemWithLength_(length)
+            if item is None:
+                _log('菜单栏状态项创建失败：statusItemWithLength 返回 nil')
+                return
+            item.setVisible_(True)
+            try:
+                from AppKit import NSImage, NSSize, NSWorkspace
                 icon_path = ''
                 try:
                     from Foundation import NSBundle
@@ -774,12 +923,17 @@ class MacApi:
                 if icon_path:
                     img = NSImage.alloc().initWithContentsOfFile_(icon_path)
                 if img is None:
-                    # 打包后 icns 偶尔不在 Resources 根（或 NSBundle 取不到），
-                    # 用系统给 .app 画的应用图标兜底；这比一个字母 M 更符合
-                    # Mac 用户对菜单栏「应用图标」的预期。
                     try:
                         bundle = self._app_bundle_path()
                         img = NSWorkspace.sharedWorkspace().iconForFile_(bundle)
+                    except Exception:
+                        img = None
+                if img is None:
+                    # 最后兜底用系统符号，保证菜单栏一定有一个能看见的图标；
+                    # 字母 M 在浅色/深色菜单栏里都容易被系统当成文字裁掉。
+                    try:
+                        img = NSImage.imageWithSystemSymbolName_accessibilityDescription_(
+                            'magnifyingglass.circle.fill', 'Memex')
                     except Exception:
                         img = None
                 if img is not None:
@@ -788,9 +942,12 @@ class MacApi:
                     item.button().setImage_(img)
                     item.button().setImagePosition_(1)   # NSImageOnly
                     item.button().setTitle_('')
+                    item.button().setImageScaling_(2)    # NSImageScaleProportionallyDown
                 else:
                     item.button().setTitle_('M')
                 item.button().setToolTip_('Memex %s' % __import__('brain').APP_VERSION)
+                _log('菜单栏状态项已创建：image=%r width=%r' % (
+                    img is not None, float(item.button().frame().size.width)))
             except Exception as e:
                 _log('菜单栏图标设置失败（回退文字 M）：%r' % (e,))
                 try:
@@ -813,8 +970,39 @@ class MacApi:
             menu.addItem_(quit_item)
             item.setMenu_(menu)
             self.status_item = item
+            # 再排一次：某些 macOS 版本在 NSApp 尚未 finishLaunching 时
+            # statusItem 会先创建成功、随后被状态栏丢弃。1.5 秒后确认还在，
+            # 不在就重建（这里不递归调用自身，直接检查 status_item）。
+            try:
+                from PyObjCTools import AppHelper
+                AppHelper.callLater(1.5, self._ensure_status_item)
+            except Exception:
+                pass
         except Exception as e:
             _log('菜单栏图标安装失败：%r' % (e,))
+
+    def _ensure_status_item(self):
+        """启动早期创建的状态项可能还没挂上状态栏，延迟确认一次。"""
+        if not getattr(self, '_tray_visible', False):
+            return
+        try:
+            from AppKit import NSStatusBar
+            item = self.status_item
+            if item is not None:
+                try:
+                    if item.button() is not None and item.button().window() is not None:
+                        return
+                except Exception:
+                    pass
+            if getattr(self, '_status_rebuilds', 0) >= 2:
+                _log('菜单栏状态项仍不可见，停止重建')
+                return
+            self._status_rebuilds = getattr(self, '_status_rebuilds', 0) + 1
+            self.status_item = None
+            self._set_status_visible(True)
+            _log('菜单栏状态项重建完成（第 %d 次）' % self._status_rebuilds)
+        except Exception as e:
+            _log('菜单栏状态项重建失败：%r' % (e,))
 
     def restart_app(self):
         """设置里的「立即重启」在 Mac 上也要真的能用。"""
@@ -947,6 +1135,7 @@ def _open_window(url: str) -> None:
                     api._force_front()
                     _patch_app_delegate(api)
                     api._install_scroll_bridge()
+                    api._install_zoom_bridge()
                 except Exception as e:
                     _log('窗口激活失败：%r' % (e,))
 

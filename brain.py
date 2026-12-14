@@ -142,7 +142,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.98'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.99'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
@@ -4876,9 +4876,11 @@ def _watch_flusher():
 
             continue
 
-        # 全量任务在跑时会 DROP/RENAME files 表，这时写进去也是白写，等它跑完
-
-        if PROG.get('state') == 'busy' or NAMES.get('state') == 'busy':
+        # 全量文件名扫描会 DROP/RENAME files 表，这时写进去也是白写；
+        # 但正文队列（PROG=busy/scan）只是往 doc_rec 写正文，不动 files 表。
+        # 以前两种 busy 一起挡，首次建库的正文阶段能持续几十分钟，用户新建的
+        # 文件在这期间完全搜不到 —— v0.9.99 起只挡 NAMES。
+        if NAMES.get('state') == 'busy':
 
             with _WATCH['lock']:
 
@@ -31447,6 +31449,17 @@ def make_server(port=8765):
                         except Exception:
                             pass
                         d.update(_patch)
+                    # 第 299 项：把老默认里的 Google 换成国内可直连的 Edge 默认组合。
+                    _mig2, _changed2 = _tr.migrate_299(d)
+                    if _changed2:
+                        _patch2 = {'trans_engines': _mig2.get('trans_engines'),
+                                   'trans_engines_299': True,
+                                   'trans_engines_ver': _tr.ENGINE_VER}
+                        try:
+                            _settings_update(_patch2)
+                        except Exception:
+                            pass
+                        d.update(_patch2)
                     # 第 295 项：把"后来新增、用户从没见过"的引擎补进清单，
                     # 否则老配置里只有 4 家，新引擎永远进不来（设置页列着也不生效）。
                     d['trans_engines'] = _tr.active_engines(d)

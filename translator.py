@@ -1188,9 +1188,10 @@ ENGINES = [
     {'id': 'openai',    'name': 'OpenAI 兼容',   'note': '自带密钥',    'since': 279},
 ]
 # 当前"版本号"= 最近一次新增引擎的项号。用户保存勾选时会把它写进 trans_engines_ver。
-# 第 570 项只**下掉**了 tencent（since 295，原最大值）、没新增引擎，
-# 所以这里跟着表里最大的 since 回到 279 —— 老配置的 295 只会让「自动补新引擎」更保守。
-ENGINE_VER = 279
+# 第 299 项（macOS 适配）：Edge 免密钥整句引擎的 since=297，这里必须跟到 297，
+# 否则老配置（ver=295）虽然会在 active_engines() 里补进 Edge，但保存后又被写回
+# 295，下次启动再补一遍，设置页的勾选状态也跟着漂。
+ENGINE_VER = 299
 _SINCE = {e['id']: int(e.get('since') or 0) for e in ENGINES}
 ENGINE_IDS = [e['id'] for e in ENGINES]
 
@@ -1198,7 +1199,11 @@ ENGINE_IDS = [e['id'] for e in ENGINES]
 # 一上来全引擎开，用户看到的是一屏结果、等的是最慢那家；五家「自带密钥」
 # 的更没意义 —— 没填密钥本来就打不通。用户要更多，去设置里一个个点亮。
 # 第 570 项：腾讯那家没了，第三个默认位换成百度（认识词，整句靠前两家）。
-DEFAULT_ENGINES = ['edge', 'google', 'mymemory', 'youdao']
+# 第 299 项（macOS 适配）：Google 的 clients5 接口在国内直连基本不通，放在默认
+# 里会让每次首查都白等一轮（用户感受就是「聚合翻译坏了」）。默认改成
+# Edge + MyMemory + 有道 + 百度：两家整句、两家词典，国内网络下首屏就有结果。
+# Google 仍保留在设置页，有代理的用户可以自己点亮。
+DEFAULT_ENGINES = ['edge', 'mymemory', 'youdao', 'baidu']
 
 
 def migrate_346(st):
@@ -1234,6 +1239,41 @@ def migrate_346(st):
     st['trans_engines'] = keep
     st['trans_engines_346'] = True
     st['trans_engines_ver'] = ENGINE_VER
+    return st, True
+
+
+def migrate_299(st):
+    """第 299 项：把「从没改过」的老默认清单换成国内可用的默认四家。
+
+    只认得出三种历史默认形态，用户自己勾过的任何组合都不动：
+      · google / mymemory / youdao            （tencent 下线后的老默认）
+      · google / mymemory / tencent / youdao  （更老的默认）
+      · edge / google / mymemory / youdao     （0.9.98 的默认）
+    命中的换成 edge / mymemory / youdao / baidu；Google 仍可在设置里点亮。
+    """
+    st = dict(st or {})
+    if st.get('trans_engines_299'):
+        return st, False
+    saved = normalize_engines(st.get('trans_engines')) if st.get('trans_engines') else []
+    known = {
+        frozenset(('google', 'mymemory', 'youdao')),
+        frozenset(('google', 'mymemory', 'tencent', 'youdao')),
+        frozenset(('edge', 'google', 'mymemory', 'youdao')),
+    }
+    if not saved or frozenset(saved) in known:
+        out = list(DEFAULT_ENGINES)
+        try:
+            ready = byok_ready()
+        except Exception:
+            ready = {}
+        for eid in ('deepseek', 'deepl', 'baidu_api', 'google_api', 'openai'):
+            if (ready or {}).get(eid) and eid not in out:
+                out.append(eid)
+        st['trans_engines'] = out
+        st['trans_engines_299'] = True
+        st['trans_engines_ver'] = ENGINE_VER
+        return st, True
+    st['trans_engines_299'] = True
     return st, True
 
 

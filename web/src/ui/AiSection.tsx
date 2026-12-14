@@ -184,6 +184,12 @@ function cfgText(kind: Template, item: AiItem | undefined, info: AiInfo) {
   const mcp = info.mcp_url
   const rest = info.rest_url
   const auth = `Bearer ${key}`
+  // macOS 的 .app 里没有 Memex.exe；info.exe 正常由后端给绝对路径，
+  // 后端异常时也要给一个 Mac 用户能直接粘贴的兜底，不能再抄 Windows 路径。
+  const isMacUI = /Mac/i.test(navigator.platform) || /Macintosh/i.test(navigator.userAgent)
+  const exe = info.exe || (isMacUI
+    ? '/Applications/Memex.app/Contents/MacOS/Memex'
+    : `C:\\Users\\${t('ai_cfg_user')}\\AppData\\Local\\Memex\\App\\Memex.exe`)
   if (kind === 'doubao') {
     return `${t('ai_cfg_server_name')}: memex
 ${t('ai_cfg_transport')}: HTTP
@@ -206,7 +212,7 @@ ${t('ai_cfg_custom_headers')}:
   if (kind === 'claude_desktop') {
     return JSON.stringify(
       { mcpServers: { memex: {
-        command: info.exe || `C:\\Users\\${t('ai_cfg_user')}\\AppData\\Local\\Memex\\App\\Memex.exe`,
+        command: exe,
         args: ['--mcp-stdio'],
         env: { MEMEX_URL: mcp, MEMEX_KEY: key },
       } } },
@@ -216,7 +222,7 @@ ${t('ai_cfg_custom_headers')}:
   }
   if (kind === 'codex') {
     return `[mcp_servers.memex]
-command = ${JSON.stringify(info.exe || `C:\\Users\\${t('ai_cfg_user')}\\AppData\\Local\\Memex\\App\\Memex.exe`)}
+command = ${JSON.stringify(exe)}
 args = ["--mcp-stdio"]
 env = { MEMEX_URL = ${JSON.stringify(mcp)}, MEMEX_KEY = ${JSON.stringify(key)} }`
   }
