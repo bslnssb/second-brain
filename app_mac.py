@@ -778,6 +778,59 @@ class MacApi:
                 _apply()
         threading.Thread(target=_settle, daemon=True,
                          name='memex-quick-settle').start()
+
+        # 告诉页面「宿主又唤出了一次」：Windows 版 show 完就推 __onShow()，
+        # 清空上次输入、回到空态、刷新最近记录/语言/引擎配置全靠它。之前 mac
+        # 版没推，所以关掉再唤出还挂着上次的词（U11）。
+        # 这里不能走 pywebview 的 evaluate_js（它拿信号量等结果，跨线程会把
+        # 主线程的渲染事务堵死，热键就再也不进来），直接打 WKWebView 的
+        # 异步接口：不等回调、不占线程、任何时候都安全。
+        try:
+            wv = getattr(self, '_quick_wkweb', None)
+            if wv is None:
+                # pywebview 的 cocoa 实现把真正的 WKWebView 挂在自己的
+                # BrowserView 实例上（BrowserView.instances[uid].webview），
+                # 这才是能执行 JS 的那个对象；NSWindow 的视图树里摸到的是
+                # NSKVONotifying 代理，没有 evaluateJavaScript_。
+                try:
+                    from webview.platforms import cocoa as _cocoa
+                    uid = getattr(w, 'uid', None)
+                    bv = _cocoa.BrowserView.instances.get(uid) if uid is not None else None
+                    wv = getattr(bv, 'webview', None)
+                except Exception as e:
+                    _log('快搜窗取 BrowserView 失败：%r' % (e,))
+                if wv is None:
+                    from WebKit import WKWebView
+                    n0 = getattr(w, 'native', None)
+                    queue = [n0.contentView() if n0 is not None else None]
+                    guard = 0
+                    while queue and wv is None and guard < 300:
+                        guard += 1
+                        v = queue.pop(0)
+                        if v is None:
+                            continue
+                        try:
+                            if v.isKindOfClass_(WKWebView) and hasattr(v, 'evaluateJavaScript_'):
+                                wv = v
+                                break
+                        except Exception:
+                            pass
+                        try:
+                            queue.extend(list(v.subviews() or []))
+                        except Exception:
+                            pass
+                self._quick_wkweb = wv
+            if wv is not None:
+                _js = 'window.__onShow&&window.__onShow()'
+                try:
+                    wv.evaluateJavaScript_(_js)
+                except Exception:
+                    wv.evaluateJavaScript_completionHandler_(_js, None)
+                _log('快搜窗已推 __onShow（WKWebView 异步）')
+            else:
+                _log('快搜窗找不到可用的 WKWebView，跳过 __onShow')
+        except Exception as e:
+            _log('快搜窗 __onShow 推送失败：%r' % (e,))
         return True
 
     def hide_quick(self):
@@ -1741,6 +1794,17 @@ def _open_window(url: str) -> None:
     try:
         import brain
 
+        def _dev_quick_eval(js):
+            """快搜窗的 evaluate_js 通道（/api/dev/quick_eval）。
+
+            只从 HTTP 线程进来，不能从主线程调（pywebview 的
+            evaluate_js 是 callAfter + Semaphore.acquire()，主线程调用必死锁）。
+            """
+            w = getattr(api, 'quick_window', None)
+            if w is None:
+                raise RuntimeError('quick window not created')
+            return w.evaluate_js(js)
+
         def _dev_state():
             d = {
                 'platform': sys.platform,
@@ -1910,7 +1974,8 @@ def _open_window(url: str) -> None:
         brain.dev_register(state=_dev_state,
                            evaluator=lambda js: window.evaluate_js(js),
                            menu=_dev_menu,
-                           detail=lambda q: api._open_detail(q or ''))
+                           detail=lambda q: api._open_detail(q or ''),
+                           quick_eval=_dev_quick_eval)
         _log('dev api registered')
     except Exception as e:
         _log('dev api 注册失败：%r' % (e,))

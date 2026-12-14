@@ -145,14 +145,14 @@ from pathlib import Path
 APP_VERSION = 'v0.9.99'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 # 仅 MEMEX_DEV=1 时由 app_mac 注册；发布包不会走到这里。
-DEV_HOOKS = {'state': None, 'eval': None, 'menu': None}
+DEV_HOOKS = {'state': None, 'eval': None, 'menu': None, 'quick_eval': None}
 
 
 def dev_enabled():
     return (os.environ.get('MEMEX_DEV') or '').strip() == '1'
 
 
-def dev_register(state=None, evaluator=None, menu=None, detail=None):
+def dev_register(state=None, evaluator=None, menu=None, detail=None, quick_eval=None):
     """app_mac 把窗口状态和 evaluate_js 挂进来，供 /api/dev/* 使用。"""
     if state is not None:
         DEV_HOOKS['state'] = state
@@ -161,6 +161,10 @@ def dev_register(state=None, evaluator=None, menu=None, detail=None):
     if detail is not None:
         # 快搜窗「详细搜索」的进程内入口（/api/dev/detail），用于机制化验收。
         DEV_HOOKS['detail'] = detail
+    if quick_eval is not None:
+        # 快搜窗（/mini）自己的 DOM 断言通道。快搜窗没有主窗那套页面状态可查，
+        # 缺了它就只能靠截图判断「有没有出结果」。
+        DEV_HOOKS['quick_eval'] = quick_eval
     if menu is not None:
         # 菜单加速键探针：VNC 里无法确定 Command 是否真的送达，需要进程内
         # 用 NSEvent 走一遍 NSMenu.performKeyEquivalent:（与真实按键同路径）。
@@ -18410,6 +18414,27 @@ AI_APP_DEFS = {
 }
 
 
+if sys.platform == 'darwin':
+    # macOS 上的配置文件和安装位置都不是 %APPDATA%：Claude Desktop 的配置在
+    # ~/Library/Application Support/Claude/，CLI 走 homebrew 或 ~/.local/bin。
+    # 不换过来，「AI 接入」会永远判「没装」，写配置还会往一个不存在的 %APPDATA% 写。
+    AI_CLIENT_FILES['claude_desktop'] = (
+        '~/Library/Application Support/Claude/claude_desktop_config.json')
+    AI_APP_DEFS['claude_desktop']['probe'] = ['/Applications/Claude.app']
+    AI_APP_DEFS['claude_code']['probe'] = [
+        '/opt/homebrew/bin/claude', '/usr/local/bin/claude',
+        '~/.local/bin/claude', '~/.claude']
+    AI_APP_DEFS['cursor']['probe'] = ['/Applications/Cursor.app', '~/.cursor']
+    AI_APP_DEFS['vscode']['probe'] = ['/Applications/Visual Studio Code.app', '~/.vscode']
+    AI_APP_DEFS['codex']['probe'] = ['/opt/homebrew/bin/codex', '~/.local/bin/codex', '~/.codex']
+    AI_APP_DEFS['cherry']['probe'] = ['/Applications/Cherry Studio.app']
+    AI_APP_DEFS['kimi']['probe'] = ['~/.kimi-code/mcp.json', '/opt/homebrew/bin/kimi']
+    AI_APP_DEFS['gemini']['probe'] = ['/opt/homebrew/bin/gemini']
+    AI_APP_DEFS['zcode']['probe'] = ['~/.zcode', '/Applications/ZCode.app']
+    AI_APP_DEFS['lmstudio']['probe'] = ['~/.lmstudio', '/Applications/LM Studio.app']
+    AI_APP_DEFS['windsurf']['probe'] = ['/Applications/Windsurf.app']
+
+
 def _ai_expand(p):
     return Path(os.path.expandvars(os.path.expanduser(str(p))))
 
@@ -18420,6 +18445,10 @@ _AI_LNK_DIRS = [
     '%USERPROFILE%/Desktop',
     '%PUBLIC%/Desktop',
 ]
+
+if sys.platform == 'darwin':
+    # mac 上没有开始菜单和 .lnk，装机痕迹是 /Applications 里的 .app 包。
+    _AI_LNK_DIRS = ['/Applications', '~/Applications']
 
 
 def _ai_shortcut_exists(names):
@@ -18436,7 +18465,8 @@ def _ai_shortcut_exists(names):
             base = _ai_expand(root)
             if not base.is_dir():
                 continue
-            for f in base.rglob('*.lnk'):
+            # mac 的「快捷方式」是 .app 包，不是开始菜单里的 .lnk
+            for f in base.rglob('*.app' if sys.platform == 'darwin' else '*.lnk'):
                 if f.stem.lower() in want:
                     return True
         except Exception:
@@ -18587,9 +18617,17 @@ def _ai_stdio_launch():
     return str(Path(sys.executable)), [str(Path(__file__).resolve()), 'mcp-stdio']
 
 
+def _ai_claude_desktop_cfg():
+    """Claude Desktop 的配置路径：mac 在 ~/Library/Application Support/Claude/。"""
+    if sys.platform == 'darwin':
+        return Path(os.path.expanduser(
+            '~/Library/Application Support/Claude/claude_desktop_config.json'))
+    return Path(os.path.expandvars('%APPDATA%')) / 'Claude' / 'claude_desktop_config.json'
+
+
 def _ai_write_claude_desktop(key, mcp, path=None):
     """Claude Desktop 只认 stdio：写 command/args/env，指向本机的 stdio 桥。"""
-    path = Path(path) if path else (Path(os.path.expandvars('%APPDATA%')) / 'Claude' / 'claude_desktop_config.json')
+    path = Path(path) if path else _ai_claude_desktop_cfg()
     existed = path.is_file()
     try:
         text = path.read_text(encoding='utf-8') if existed else ''
@@ -18616,8 +18654,7 @@ def _ai_write_claude_desktop(key, mcp, path=None):
 def _ai_claude_desktop_path(path=None):
     if path:
         return Path(path)
-    return Path(os.path.expandvars(os.path.expanduser(
-        '%APPDATA%/Claude/claude_desktop_config.json')))
+    return Path(os.path.expanduser(_ai_claude_desktop_cfg()))
 
 
 def _ai_stdio_probe(command, args, env, timeout=8):
@@ -24478,6 +24515,15 @@ for _k, _v in MINI_L_EXTRA.items():
 
     MINI_L.setdefault(_k, {}).update(_v)
 
+if sys.platform == 'darwin':
+    # mac 上既没有「以管理员身份运行」，也没有全盘 USN 那种兜底索引，
+    # 原样留着等于给用户指一个不存在的入口。
+    for _lang, _items in MINI_L.items():
+        if isinstance(_items, dict) and _items.get('admin_tip'):
+            _items['admin_tip'] = ('可能在不被索引的盘 · 在设置里把这个文件夹加进索引范围'
+                                   if str(_lang).startswith('zh')
+                                   else 'May be on a drive that is not indexed · add that folder in Settings')
+
 # 第 437 项：快搜窗输入 @ 弹出的分组名与 15 类文件类型名
 _AT_L = {
     'zh': {'at_types': '文件类型', 'at_dirs': '文件夹', 'at_none': '没有匹配的类型或文件夹', 'at_loading': '加载中…',
@@ -29649,17 +29695,43 @@ def _cmd_dir(d=None):
 
 
 def system_ui_lang():
-    """Windows 界面语言（不是 Memex 自己的界面语言）。
+    """系统界面语言（不是 Memex 自己的界面语言）。
 
-    `mkdir` 第二次回车会用系统资源管理器同款的默认文件夹名，所以这里必须
-    读 GetUserDefaultUILanguage，而不是 boot_lang()。
+    `mkdir` 第二次回车会用系统资源管理器同款的默认文件夹名，所以这里要读
+    系统语言，而不是 boot_lang()。
+
+    macOS 上**不能**走 ctypes.windll：pywebview/pyobjc 在某些调用之后会给
+    `ctypes` 注入一个 windll 垫片，`GetUserDefaultUILanguage()` 返回 objc 的
+    `_Null`，`_Null & 0x3FF` 直接抛 TypeError，表现为 `/mini`（快搜窗整页）
+    500、窗口白屏。平台分支必须在这里做（M-022）。
     """
+    if sys.platform != 'win32':
+        loc = ''
+        try:
+            from Foundation import NSLocale
+            loc = str(NSLocale.currentLocale().localeIdentifier() or '')
+        except Exception:
+            loc = ''
+        if not loc:
+            loc = os.environ.get('AppleLocale') or os.environ.get('LANG') or ''
+        low = str(loc or '').lower().replace('-', '_')
+        if low.startswith('zh'):
+            # 繁中三地 + 任何 Hant 变体都给「新增資料夾」
+            if any(k in low for k in ('tw', 'hk', 'mo', 'hant')):
+                return 'zh-tw'
+            return 'zh'
+        head = low.split('_')[0]
+        return {'es': 'es', 'pt': 'pt', 'hi': 'hi'}.get(head, 'en')
     try:
         langid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
     except Exception:
         return 'en'
-    prim = langid & 0x3FF
-    sub = langid >> 10
+    try:
+        prim = int(langid) & 0x3FF
+        sub = int(langid) >> 10
+    except Exception:
+        # 垫片返回 _Null / None 之类非整数时不要连累整页渲染
+        return 'en'
     if prim == 0x04:
         # 繁体中文（台湾 / 香港 / 澳门）资源管理器叫「新增資料夾」
         return 'zh-tw' if sub in (1, 3, 5) else 'zh'
@@ -33764,7 +33836,7 @@ def make_server(port=8765):
 
         def _do_POST(self):
             p_dev = self.path.split('?')[0]
-            if p_dev in ('/api/dev/eval', '/api/dev/log', '/api/dev/detail'):
+            if p_dev in ('/api/dev/eval', '/api/dev/log', '/api/dev/detail', '/api/dev/quick_eval'):
                 if not self._dev_ok():
                     self._ai_send(404, {'ok': False, 'err': 'dev api disabled'})
                     return
@@ -33789,6 +33861,28 @@ def make_server(port=8765):
                     fn = DEV_HOOKS.get('eval')
                     if fn is None:
                         self._ai_send(503, {'ok': False, 'err': 'window not ready'})
+                        return
+                    try:
+                        out = fn(js)
+                        try:
+                            json.dumps(out)
+                        except Exception:
+                            out = repr(out)
+                        self._ai_send(200, {'ok': True, 'result': out})
+                    except Exception as e:
+                        self._ai_send(500, {'ok': False, 'err': repr(e)[:500]})
+                    return
+                # /api/dev/quick_eval：快搜窗（/mini）自己的 evaluate_js。
+                # HTTP 线程调用是安全的（只有主线程调用会 callAfter+acquire 死锁），
+                # 用来断言快搜窗的输入框内容、结果条数、空态提示。
+                if p_dev == '/api/dev/quick_eval':
+                    js = str(req.get('js') or '')
+                    if not js:
+                        self._ai_send(400, {'ok': False, 'err': 'js required'})
+                        return
+                    fn = DEV_HOOKS.get('quick_eval')
+                    if fn is None:
+                        self._ai_send(503, {'ok': False, 'err': 'quick window not ready'})
                         return
                     try:
                         out = fn(js)
