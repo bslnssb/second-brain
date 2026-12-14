@@ -171,6 +171,37 @@ except Exception:
     _CA_BUNDLE = ''
 
 
+def _img_alpha_ratio(img, size: int = 18) -> float:
+    """量一下图标有多少像素是实心的。
+
+    菜单栏图标“看不见”最常见的原因是图全透明，或者黑色 symbol 画在深色
+    菜单栏上。把图渲进一张 RGBA 位图数一下非零 alpha 的占比，就能客观判断
+    到底是“没画出来”还是“画出来了但和背景同色”。
+    返回 -1 表示取样失败。
+    """
+    try:
+        from AppKit import (NSBitmapImageRep, NSGraphicsContext, NSMakeRect,
+                            NSDeviceRGBColorSpace)
+        img.setSize_((size, size))
+        rep = NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(
+            None, size, size, 8, 4, True, False, NSDeviceRGBColorSpace, 0, 0)
+        ctx = NSGraphicsContext.graphicsContextWithBitmapImageRep_(rep)
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.setCurrentContext_(ctx)
+        img.drawInRect_(NSMakeRect(0, 0, size, size))
+        NSGraphicsContext.restoreGraphicsState()
+        data = bytes(rep.bitmapData())
+        if not data:
+            return -1.0
+        hit = 0
+        for i in range(3, len(data), 4):
+            if data[i] > 8:
+                hit += 1
+        return round(hit / float(size * size), 3)
+    except Exception:
+        return -1.0
+
+
 def _log(msg: str) -> None:
     line = '[memex-mac] %s' % msg
     print(line, flush=True)
@@ -963,7 +994,10 @@ class MacApi:
                 return
             item.setVisible_(True)
             try:
-                from AppKit import NSImage, NSSize, NSWorkspace
+                from AppKit import NSImage, NSSize
+                img = None
+                kind = ''
+                # 1) 打包版：用 app 自带彩色 icns
                 icon_path = ''
                 try:
                     from Foundation import NSBundle
@@ -971,26 +1005,26 @@ class MacApi:
                         'icon', 'icns') or ''
                 except Exception:
                     icon_path = ''
-                img = None
-                if icon_path:
-                    img = NSImage.alloc().initWithContentsOfFile_(icon_path)
-                if img is None:
+                if icon_path and os.path.exists(icon_path):
                     try:
-                        bundle = self._app_bundle_path()
-                        img = NSWorkspace.sharedWorkspace().iconForFile_(bundle)
+                        img = NSImage.alloc().initWithContentsOfFile_(icon_path)
+                        kind = 'icns'
                     except Exception:
                         img = None
+                # 2) 源码直跑或包里没图：用系统符号 + 模板化。
+                #    模板图由系统按菜单栏明暗自动反色；之前 setTemplate_(False)
+                #    的黑色 symbol 压在深色菜单栏上就是“图标不见了”。
                 if img is None:
-                    # 最后兜底用系统符号，保证菜单栏一定有一个能看见的图标；
-                    # 字母 M 在浅色/深色菜单栏里都容易被系统当成文字裁掉。
                     try:
                         img = NSImage.imageWithSystemSymbolName_accessibilityDescription_(
-                            'magnifyingglass.circle.fill', 'Memex')
+                            'text.magnifyingglass', 'Memex')
+                        if img is not None:
+                            img.setTemplate_(True)
+                            kind = 'symbol-template'
                     except Exception:
                         img = None
                 if img is not None:
                     img.setSize_(NSSize(18, 18))
-                    img.setTemplate_(False)
                     item.button().setImage_(img)
                     item.button().setImagePosition_(1)   # NSImageOnly
                     item.button().setTitle_('')
@@ -998,8 +1032,9 @@ class MacApi:
                 else:
                     item.button().setTitle_('M')
                 item.button().setToolTip_('Memex %s' % __import__('brain').APP_VERSION)
-                _log('菜单栏状态项已创建：image=%r width=%r' % (
-                    img is not None, float(item.button().frame().size.width)))
+                _log('菜单栏状态项已创建：kind=%s image=%r width=%r alpha=%r' % (
+                    kind, img is not None, float(item.button().frame().size.width),
+                    _img_alpha_ratio(img) if img is not None else -1.0))
             except Exception as e:
                 _log('菜单栏图标设置失败（回退文字 M）：%r' % (e,))
                 try:
@@ -1168,6 +1203,9 @@ def _open_window(url: str) -> None:
                         'visible': bool(si.isVisible()) if hasattr(si, 'isVisible') else None,
                         'image_w': float(sz.width) if sz is not None else 0,
                         'image_h': float(sz.height) if sz is not None else 0,
+                        'template': bool(img.isTemplate()) if img is not None else None,
+                        'alpha': _img_alpha_ratio(img) if img is not None else -1.0,
+                        'with_window': bool(btn.window() is not None) if btn is not None else False,
                     }
                 except Exception as e:
                     d['status_item_err'] = repr(e)[:200]
