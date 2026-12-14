@@ -25,8 +25,8 @@ SPACE_CODE = 49
 COMMAND_CODES = (55, 54)
 SHIFT_CODES = (56, 60)
 
-DOUBLE_GAP = 0.48             # 两次按下之间最长间隔
-FIRE_COOLDOWN = 0.35
+DOUBLE_GAP = 0.60             # 两次按下之间最长间隔（macOS 默认双击速度约 0.5s，留一点余量）
+FIRE_COOLDOWN = 0.45
 POLL_INTERVAL = 0.025         # 25ms 轮询，双击手感足够，CPU 几乎为零
 
 
@@ -111,7 +111,12 @@ class MacHotkey:
             states = {}
             try:
                 for code in codes:
-                    states[code] = bool(self._poll_api.CGEventSourceKeyState(0, code))
+                    # kCGEventSourceStateHIDSystemState(=1) 读的是硬件层键态，
+                    # 在前台/后台、窗口不是 key window 时都比 CombinedSession(=0)
+                    # 更可靠；两者 OR 一下，任意一个说按下就算按下。
+                    states[code] = bool(
+                        self._poll_api.CGEventSourceKeyState(1, code)
+                        or self._poll_api.CGEventSourceKeyState(0, code))
                 if first:
                     self.log('hotkey polling ready: ctrl=%r alt=%r' % (
                         states.get(59) or states.get(62),
@@ -263,14 +268,18 @@ class MacHotkey:
         if down and not st['down']:
             st['down'] = True
             # 第一次抬起后，第二次按下必须落在 DOUBLE_GAP 内
-            if st['press'] and st['release'] and (now - st['release']) <= DOUBLE_GAP \
-                    and (now - st['press']) <= DOUBLE_GAP * 2:
+            gap_rel = (now - st['release']) if st['release'] else -1.0
+            gap_press = (now - st['press']) if st['press'] else -1.0
+            if st['press'] and st['release'] and gap_rel <= DOUBLE_GAP \
+                    and gap_press <= DOUBLE_GAP * 2:
                 st['press'] = 0.0
-                self.log('double modifier detected: code=%s' % (code,))
+                self.log('double modifier detected: code=%s gap=%.3f press_gap=%.3f mode=%s/%s' % (
+                    code, gap_rel, gap_press, self.summon_mode, self.detail_mode))
                 self._fire_for_modifier(code)
             else:
                 st['press'] = now
-                self.log('modifier down: code=%s' % (code,))
+                self.log('modifier down: code=%s gap=%.3f press_gap=%.3f mode=%s/%s' % (
+                    code, gap_rel, gap_press, self.summon_mode, self.detail_mode))
         elif (not down) and st['down']:
             st['down'] = False
             st['release'] = now

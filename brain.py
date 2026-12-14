@@ -144,6 +144,23 @@ from pathlib import Path
 
 APP_VERSION = 'v0.9.99'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
+# 仅 MEMEX_DEV=1 时由 app_mac 注册；发布包不会走到这里。
+DEV_HOOKS = {'state': None, 'eval': None}
+
+
+def dev_enabled():
+    return (os.environ.get('MEMEX_DEV') or '').strip() == '1'
+
+
+def dev_register(state=None, evaluator=None):
+    """app_mac 把窗口状态和 evaluate_js 挂进来，供 /api/dev/* 使用。"""
+    if state is not None:
+        DEV_HOOKS['state'] = state
+    if evaluator is not None:
+        DEV_HOOKS['eval'] = evaluator
+    return True
+
+
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
 
@@ -1513,6 +1530,19 @@ def boot_lang():
 
         import ctypes
 
+        if sys.platform == 'darwin':
+            # macOS GUI 进程的 LANG 往往是空的（Finder 启动不继承 shell 环境），
+            # 必须问 NSLocale，否则中文系统会一路回落到英文/默认语言。
+            from Foundation import NSLocale
+            langs = list(NSLocale.preferredLanguages() or [])
+            code = str(langs[0] if langs else '').lower()
+            if code.startswith('zh'):
+                return 'zh'
+            for k in ('en', 'es', 'pt', 'hi'):
+                if code.startswith(k):
+                    return k
+            return 'en'
+
         langid = ctypes.windll.kernel32.GetUserDefaultUILanguage()
 
         prim = langid & 0x3FF
@@ -1544,6 +1574,23 @@ def sys_locale_info():
     """
     out = {'locale': '', 'date': '', 'time': ''}
     try:
+        if sys.platform == 'darwin':
+            # macOS 没有 GetLocaleInfoEx；用 NSLocale + NSDateFormatter 取
+            # 系统「短日期/短时间」样式。前端 fmtPattern 认 y/M/d/H/h/m/s/t，
+            # macOS 的 Unicode 模式里 AM/PM 是 a，先归一成 t。
+            from Foundation import NSLocale, NSDateFormatter
+            out['locale'] = str(NSLocale.currentLocale().localeIdentifier() or '')
+
+            def _pat(date_style, time_style):
+                f = NSDateFormatter.alloc().init()
+                f.setDateStyle_(date_style)
+                f.setTimeStyle_(time_style)
+                pat = str(f.dateFormat() or '')
+                return pat.replace('a', 't').replace('EEEE', '').replace('EEE', '')
+
+            out['date'] = _pat(1, 0)   # NSDateFormatterShortStyle
+            out['time'] = _pat(0, 1)
+            return out
         import ctypes
         k = ctypes.windll.kernel32
         k.GetUserDefaultLocaleName.argtypes = [ctypes.c_wchar_p, ctypes.c_int]
@@ -5421,6 +5468,14 @@ def _watch_apply(batch):
                             'VALUES(?,?,?,?,?,?)', add_d)
 
         con.commit()
+
+        # 实时监听写库后必须让深搜缓存失效。否则：新建文件第一次被搜到，
+        # 结果进了 MINI_CACHE；删掉文件后 DB 已经没了，但 180 秒内再搜仍会
+        # 从缓存里把已删除的文件端出来（macOS 实测：rm 后 /api/files 仍命中）。
+        try:
+            MINI_CACHE.clear()
+        except NameError:
+            pass
 
         _bodyq_offer(add_f, gone)     # 其中的文档顺手排进正文重索引队列（近实时）
 
@@ -14404,6 +14459,122 @@ def _generic_icon_png():
 
 
 
+def icon_path_allowed(path):
+    """图标接口只给索引里/最近搜过的路径取真实图标，避免变成文件探测器。"""
+    try:
+        if ev_recent(path):
+            return True
+    except Exception:
+        pass
+    try:
+        with con_lock:
+            return bool(conn().execute(
+                'SELECT 1 FROM files WHERE path=? LIMIT 1', (path,)).fetchone())
+    except Exception:
+        return False
+
+
+def _app_bundle_icon(bundle_path, size=64):
+    """直接读 .app 包里的 .icns，绕开 NSWorkspace。
+
+    为什么不用 NSWorkspace.iconForFile_：它读的是「别的 App 的图标」，macOS 14+
+    会弹「Memex 想访问其他 App 的数据」（App Management 授权），每次 ad-hoc
+    重签 CDHash 变一次就再弹一次，无人值守的批量排查会被这个模态框卡死。
+    直接按 CFBundleIconFile 找 Resources 里的 icns 是纯文件读取，不触发授权。
+    """
+    try:
+        import os as _os
+        from AppKit import NSImage
+        res = _os.path.join(bundle_path, 'Contents', 'Resources')
+        name = ''
+        try:
+            from Foundation import NSBundle
+            b = NSBundle.bundleWithPath_(bundle_path)
+            if b is not None:
+                name = str(b.infoDictionary().get('CFBundleIconFile') or '')
+        except Exception:
+            name = ''
+        cands = []
+        if name:
+            cands.append(name if name.lower().endswith('.icns') else name + '.icns')
+        cands.append('AppIcon.icns')
+        try:
+            for f in sorted(_os.listdir(res)):
+                if f.lower().endswith('.icns'):
+                    cands.append(f)
+        except Exception:
+            pass
+        for c in cands:
+            p = _os.path.join(res, c)
+            if _os.path.isfile(p):
+                img = NSImage.alloc().initWithContentsOfFile_(p)
+                if img is not None:
+                    return img
+    except Exception:
+        pass
+    return None
+
+
+def mac_icon(path='', ext='', isdir=False, size=64):
+    """macOS 的 Finder 图标：路径优先，退化为扩展名/文件夹图标。
+
+    Windows 的 sys_icon 走 shell32；Mac 上必须走 NSWorkspace，否则
+    /api/icon 永远 204，列表里所有图标都是空白。
+    """
+    key = ('mac', path, ext, bool(isdir), int(size))
+    with ICON_LOCK:
+        if key in ICON_CACHE:
+            return ICON_CACHE[key]
+    png = None
+    try:
+        from AppKit import (NSWorkspace, NSBitmapImageRep, NSGraphicsContext,
+                            NSMakeRect, NSSize, NSDeviceRGBColorSpace,
+                            NSPNGFileType)
+        # 不自己建 NSAutoreleasePool：PyObjC 会在对象释放时再 release 一次，
+        # 实测会打 “pool has already been drained” 并把整个 App 带走。
+        # 主线程/请求线程本来就有外层 pool，直接复用即可。
+        ws = NSWorkspace.sharedWorkspace()
+        img = None
+        if path and str(path).lower().endswith('.app'):
+            # .app 走纯文件读 icns（不触发 App Management 授权弹窗）
+            img = _app_bundle_icon(path, size)
+        if img is None and path and not str(path).lower().endswith('.app'):
+            img = ws.iconForFile_(path)
+        elif img is None and isdir and not str(path or '').lower().endswith('.app'):
+            img = ws.iconForFile_('/')
+        elif img is None and not path:
+            e = (ext or '').lstrip('.').lower()
+            img = ws.iconForFileType_(e or 'txt')
+        if img is None and path and str(path).lower().endswith('.app'):
+            # 包内没有 icns（极少见）：用系统通用应用图标，仍不碰别的 App
+            img = ws.iconForFileType_('app')
+        if img is None:
+            return None
+        img.setSize_(NSSize(size, size))
+        rep = NSBitmapImageRep.alloc().initWithBitmapDataPlanes_pixelsWide_pixelsHigh_bitsPerSample_samplesPerPixel_hasAlpha_isPlanar_colorSpaceName_bytesPerRow_bitsPerPixel_(
+            None, size, size, 8, 4, True, False, NSDeviceRGBColorSpace, 0, 0)
+        if rep is None:
+            return None
+        rep.setSize_(NSSize(size, size))
+        ctx = NSGraphicsContext.graphicsContextWithBitmapImageRep_(rep)
+        if ctx is None:
+            return None
+        NSGraphicsContext.saveGraphicsState()
+        NSGraphicsContext.setCurrentContext_(ctx)
+        img.drawInRect_(NSMakeRect(0, 0, size, size))
+        NSGraphicsContext.restoreGraphicsState()
+        data = rep.representationUsingType_properties_(NSPNGFileType, {})
+        if data is not None:
+            png = bytes(data)
+    except Exception as e:
+        _log_file('mac_icon(%r,%r): %r' % (path, ext, e))
+    with ICON_LOCK:
+        if len(ICON_CACHE) > 600:
+            ICON_CACHE.clear()
+        ICON_CACHE[key] = png
+    return png
+
+
 def sys_icon(ext, isdir=False):
 
     """扩展名 → PNG 字节（按扩展名缓存，首次提取一次就够）。
@@ -16900,6 +17071,19 @@ def _quick_names(dirs, budget=None, max_files=None):
                        and not _noise_dir(os.path.join(cur, d))]
 
             rows = []
+
+            # .app 是目录包：首启只收 .app 本身这一条，绝不进去扫 Contents。
+            # 否则一个 Memex.app 就能塞进上万条 Frameworks 资源，macOS 还会弹
+            # 「想访问其他 App 的数据」。全量扫描那边已有同样的剪枝，这里补齐。
+            for d in list(subs):
+                if d.lower().endswith('.app'):
+                    p = os.path.join(cur, d)
+                    try:
+                        st = os.stat(p)
+                    except OSError:
+                        continue
+                    rows.append((p, d.lower(), cur, '.app', 0, st.st_mtime))
+            subs[:] = [d for d in subs if not d.lower().endswith('.app')]
 
             for fn in files:
 
@@ -30158,6 +30342,15 @@ def make_server(port=8765):
                                    self.headers.get('Referer'),
                                    self.headers.get('Origin'))
 
+        def _dev_ok(self):
+            """开发接口只给本机 + MEMEX_DEV=1，发布包永远 404。"""
+            try:
+                return (dev_enabled()
+                        and _peer_loopback(self.client_address[0])
+                        and _host_ok(self.headers.get('Host')))
+            except Exception:
+                return False
+
         def _ai_send(self, status, payload):
 
             """AI 接口专用响应：带状态码与 Content-Length，不走下面的 200 收尾。"""
@@ -30248,6 +30441,22 @@ def make_server(port=8765):
 
 
         def _do_GET(self):
+
+            if self.path.split('?')[0] == '/api/dev/ui_state':
+                if not self._dev_ok():
+                    self._ai_send(404, {'ok': False, 'err': 'dev api disabled'})
+                    return
+                try:
+                    st = DEV_HOOKS['state']() if DEV_HOOKS.get('state') else {}
+                    payload = {'ok': True}
+                    if isinstance(st, dict):
+                        payload.update(st)
+                    else:
+                        payload['state'] = st
+                    self._ai_send(200, payload)
+                except Exception as e:
+                    self._ai_send(500, {'ok': False, 'err': repr(e)[:300]})
+                return
 
             if not self._guard():
 
@@ -32243,6 +32452,17 @@ def make_server(port=8765):
 
                         png = png or path_icon(p)
 
+                if not png and sys.platform == 'darwin':
+
+                    # Mac 没有 shell32：扩展名/文件夹图标走 NSWorkspace；
+                    # .app / 文件夹 / 快捷方式只有索引里有的路径才允许按路径取，
+                    # 否则 /api/icon 会变成任意路径探测器。
+                    if p and (isdir or ext in ('.app', '.exe', '.lnk')):
+                        if icon_path_allowed(p):
+                            png = mac_icon(p, ext, isdir)
+                    if not png:
+                        png = mac_icon('', ext, isdir)
+
                 if not png:
 
                     png = sys_icon('' if isdir else ext, isdir)
@@ -33512,6 +33732,53 @@ def make_server(port=8765):
 
 
         def _do_POST(self):
+            p_dev = self.path.split('?')[0]
+            if p_dev in ('/api/dev/eval', '/api/dev/log'):
+                if not self._dev_ok():
+                    self._ai_send(404, {'ok': False, 'err': 'dev api disabled'})
+                    return
+                try:
+                    n = int(self.headers.get('Content-Length') or 0)
+                except ValueError:
+                    n = 0
+                if not (0 <= n <= 256 * 1024):
+                    self._ai_send(413, {'ok': False, 'err': 'body too large'})
+                    return
+                try:
+                    req = json.loads(self.rfile.read(n).decode('utf-8')) if n else {}
+                    if not isinstance(req, dict):
+                        req = {}
+                except Exception:
+                    req = {}
+                if p_dev == '/api/dev/eval':
+                    js = str(req.get('js') or '')
+                    if not js:
+                        self._ai_send(400, {'ok': False, 'err': 'js required'})
+                        return
+                    fn = DEV_HOOKS.get('eval')
+                    if fn is None:
+                        self._ai_send(503, {'ok': False, 'err': 'window not ready'})
+                        return
+                    try:
+                        out = fn(js)
+                        try:
+                            json.dumps(out)
+                        except Exception:
+                            out = repr(out)
+                        self._ai_send(200, {'ok': True, 'result': out})
+                    except Exception as e:
+                        self._ai_send(500, {'ok': False, 'err': repr(e)[:500]})
+                    return
+                # /api/dev/log：前端错误回传，落盘到数据目录
+                try:
+                    line = json.dumps(req, ensure_ascii=False)
+                    with open(str(app_dir() / 'dev-web.log'), 'a', encoding='utf-8') as f:
+                        f.write(line + '\n')
+                    self._ai_send(200, {'ok': True})
+                except Exception as e:
+                    self._ai_send(500, {'ok': False, 'err': repr(e)[:300]})
+                return
+
             # 第 553 项：OCR 加速运行时包是 20MB+ 的二进制，不能走 JSON 通道。
             # 这里单独收原始 zip（application/zip），仍然要求同源 + token。
             if self.path.split('?')[0] == '/api/ocr_accel/install':
@@ -36268,7 +36535,16 @@ def make_server(port=8765):
 
         daemon_threads = True
 
-
+        def server_bind(self):
+            # HTTPServer.server_bind 会对监听地址做 socket.getfqdn() 反查；
+            # macOS 虚拟机里这次反查实测要 35 秒（整个后端启动就卡在这），
+            # 而 server_name 只用于日志/错误页，直接用地址即可。
+            # 跳过 getfqdn，保留 TCPServer 的 bind/getsockname 逻辑。
+            import socketserver
+            socketserver.TCPServer.server_bind(self)
+            host, port = self.server_address[:2]
+            self.server_name = host
+            self.server_port = port
 
         def handle_error(self, request, client_address):
 

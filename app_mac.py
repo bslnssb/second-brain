@@ -128,13 +128,13 @@ def _install_menu(api=None) -> None:
             if not has_title(view_menu, '放大'):
                 view_menu.insertItem_atIndex_(
                     NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                        '放大', 'zoomIn_', '='), 0)
+                        '放大', 'zoomIn:', '='), 0)
                 view_menu.insertItem_atIndex_(
                     NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                        '缩小', 'zoomOut_', '-'), 1)
+                        '缩小', 'zoomOut:', '-'), 1)
                 view_menu.insertItem_atIndex_(
                     NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                        '实际大小', 'zoomReset_', '0'), 2)
+                        '实际大小', 'zoomReset:', '0'), 2)
                 view_menu.insertItem_atIndex_(NSMenuItem.separatorItem(), 3)
                 for j in range(4):
                     item = view_menu.itemAtIndex_(j)
@@ -699,6 +699,43 @@ class MacApi:
             NSEventMaskMagnify, _on_magnify)
         _log('zoom bridge installed')
 
+    def _install_dev_error_hook(self):
+        """MEMEX_DEV=1 时把页面 JS 错误回传到 /api/dev/log，便于无人值守排障。"""
+        if (os.environ.get('MEMEX_DEV') or '') != '1':
+            return
+        js = r"""
+(function(){
+  if (window.__memexDevHooked) return;
+  window.__memexDevHooked = true;
+  function post(kind, msg, extra){
+    try {
+      fetch('/api/dev/log', {method:'POST', headers:{'Content-Type':'application/json'},
+        body: JSON.stringify({kind:kind, msg:String(msg||'').slice(0,3000),
+                              extra: extra ? String(extra).slice(0,4000) : null,
+                              url: location.href, ts: Date.now()})});
+    } catch(e) {}
+  }
+  window.addEventListener('error', function(e){
+    post('error', (e.message||'') + ' @' + (e.filename||'') + ':' + (e.lineno||0) + ':' + (e.colno||0),
+         e.error && e.error.stack);
+  });
+  window.addEventListener('unhandledrejection', function(e){
+    post('unhandledrejection', (e.reason && (e.reason.stack || e.reason.message)) || e.reason);
+  });
+  var oe = console.error;
+  console.error = function(){
+    post('console.error', Array.prototype.map.call(arguments, String).join(' '));
+    return oe.apply(console, arguments);
+  };
+  post('ready', 'dev error hook installed');
+})();
+"""
+        try:
+            self.window.evaluate_js(js)
+            _log('dev error hook installed')
+        except Exception as e:
+            _log('dev error hook 安装失败：%r' % (e,))
+
     def zoom_ui(self, delta: float):
         """Cmd+= / Cmd+- / 捏合：改 documentElement.style.zoom 并落盘。
 
@@ -849,6 +886,21 @@ class MacApi:
             return True
         except Exception as e:
             _log('reveal 失败：%r' % (e,))
+            return False
+
+    def open_path(self, p: str):
+        """用系统默认应用打开文件/文件夹（原生桥，避免走 HTTP 的白名单限制）。"""
+        try:
+            if not p:
+                return False
+            q = os.path.expanduser(str(p))
+            if not os.path.exists(q):
+                return False
+            import subprocess
+            subprocess.Popen(['open', q])
+            return True
+        except Exception as e:
+            _log('open_path 失败：%r' % (e,))
             return False
 
     def set_dark(self, _dark: bool, _bg: str | None = None):
@@ -1072,6 +1124,84 @@ def _open_window(url: str) -> None:
     )
     api.window = window
 
+    # 开发验收接口：只在 MEMEX_DEV=1 时由 brain 暴露 /api/dev/*；
+    # 这里把窗口状态和 evaluate_js 挂进去，HTTP 线程就能读状态/跑 JS。
+    try:
+        import brain
+
+        def _dev_state():
+            d = {
+                'platform': sys.platform,
+                'version': getattr(brain, 'APP_VERSION', ''),
+                'data_dir': str(brain.app_dir()),
+                'pid': os.getpid(),
+                'tray_visible': bool(getattr(api, '_tray_visible', False)),
+            }
+            try:
+                win = {}
+                for k in ('title', 'url', 'width', 'height', 'x', 'y'):
+                    try:
+                        win[k] = getattr(window, k)
+                    except Exception:
+                        win[k] = None
+                d['window'] = win
+            except Exception as e:
+                d['window_err'] = repr(e)[:200]
+            native = getattr(window, 'native', None)
+            if native is not None:
+                try:
+                    d['native'] = {
+                        'visible': bool(native.isVisible()),
+                        'key': bool(native.isKeyWindow()),
+                        'main': bool(native.isMainWindow()),
+                        'mini': bool(native.isMiniaturized()),
+                    }
+                except Exception as e:
+                    d['native_err'] = repr(e)[:200]
+            si = getattr(api, 'status_item', None)
+            if si is not None:
+                try:
+                    btn = si.button()
+                    img = btn.image() if btn is not None else None
+                    sz = img.size() if img is not None else None
+                    d['status_item'] = {
+                        'visible': bool(si.isVisible()) if hasattr(si, 'isVisible') else None,
+                        'image_w': float(sz.width) if sz is not None else 0,
+                        'image_h': float(sz.height) if sz is not None else 0,
+                    }
+                except Exception as e:
+                    d['status_item_err'] = repr(e)[:200]
+            hk = getattr(api, 'hotkey', None)
+            if hk is not None:
+                try:
+                    d['hotkey'] = hk.status()
+                except Exception as e:
+                    d['hotkey_err'] = repr(e)[:200]
+            tcc = {}
+            for name in ('Desktop', 'Documents', 'Downloads'):
+                p = Path.home() / name
+                try:
+                    it = os.scandir(str(p))
+                    next(it, None)
+                    it.close()
+                    tcc[name] = True
+                except Exception:
+                    tcc[name] = False
+            d['tcc'] = tcc
+            try:
+                from AppKit import NSApp
+                mm = NSApp.mainMenu()
+                d['menus'] = [str(i.title()) for i in (mm.itemArray() or [])] if mm else []
+            except Exception as e:
+                d['menus_err'] = repr(e)[:200]
+            return d
+
+        brain.dev_register(state=_dev_state,
+                           evaluator=lambda js: window.evaluate_js(js))
+        _log('dev api registered')
+    except Exception as e:
+        _log('dev api 注册失败：%r' % (e,))
+
     def _patch_app_delegate(api_obj):
         """补 Dock 重开与「关窗≠退出」所需的 Cocoa delegate 行为。
 
@@ -1136,6 +1266,8 @@ def _open_window(url: str) -> None:
                     _patch_app_delegate(api)
                     api._install_scroll_bridge()
                     api._install_zoom_bridge()
+                    # evaluate_js 会等主线程；从主线程直接调会把主循环卡死。
+                    threading.Timer(2.5, api._install_dev_error_hook).start()
                 except Exception as e:
                     _log('窗口激活失败：%r' % (e,))
 
