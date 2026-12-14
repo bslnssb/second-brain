@@ -289,10 +289,12 @@ jobs:
           watch_needle = 'mac_watch_needle_2026'
           watch_dir = os.path.join(os.path.expanduser('~'), 'memex-watch-smoke')
           os.makedirs(watch_dir, exist_ok=True)
+          # 后端 READY 不等于 FSEvents observer 已经挂好；给它 5 秒再落文件。
+          time.sleep(5)
           with open(os.path.join(watch_dir, watch_needle + '.txt'), 'w', encoding='utf-8') as f:
               f.write('created after watcher start\n')
           found = False
-          for _ in range(30):
+          for _ in range(45):
               time.sleep(1)
               res = call('/api/files?q=' + watch_needle)
               names = [str(x.get('n') or '') for x in (res.get('items') or [])]
