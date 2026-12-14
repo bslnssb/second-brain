@@ -843,11 +843,22 @@ class MacApi:
                 wv = getattr(getattr(self.window, 'gui', None), 'webview', None)
                 if wv is None:
                     wv = self._find_wkwebview()
-                if wv is None:
-                    _log('带词跳过：拿不到 WKWebView（不用 evaluate_js，避免主线程死锁）')
+                if wv is not None:
+                    wv.evaluateJavaScript_completionHandler_(js, None)
+                    _log('带词塞入主窗搜索框（WKWebView 异步）：q=%r' % (q,))
                     return
-                wv.evaluateJavaScript_completionHandler_(js, None)
-                _log('带词塞入主窗搜索框（WKWebView 异步）：q=%r' % (q,))
+                # 退路：另起线程调 pywebview 的 evaluate_js。
+                # 它内部是 callAfter + Semaphore.acquire()，**只要调用方不是主线程**
+                # 就不会死锁：任务排到主线程，主线程跑完执行它并 release，线程拿到结果返回。
+                # 主线程自己调会等自己，才是死锁。
+                def _bg():
+                    try:
+                        r = self.window.evaluate_js(js)
+                        _log('带词塞入主窗搜索框（后台线程 evaluate_js）：q=%r -> %r' % (q, r))
+                    except Exception as e:
+                        _log('带词塞入（后台线程）失败：%r' % (e,))
+                threading.Thread(target=_bg, daemon=True,
+                                 name='memex-detail-js').start()
             except Exception as e:
                 _log('带词塞入主窗失败：%r' % (e,))
 
@@ -1854,7 +1865,8 @@ def _open_window(url: str) -> None:
 
         brain.dev_register(state=_dev_state,
                            evaluator=lambda js: window.evaluate_js(js),
-                           menu=_dev_menu)
+                           menu=_dev_menu,
+                           detail=lambda q: api._open_detail(q or ''))
         _log('dev api registered')
     except Exception as e:
         _log('dev api 注册失败：%r' % (e,))

@@ -152,12 +152,15 @@ def dev_enabled():
     return (os.environ.get('MEMEX_DEV') or '').strip() == '1'
 
 
-def dev_register(state=None, evaluator=None, menu=None):
+def dev_register(state=None, evaluator=None, menu=None, detail=None):
     """app_mac 把窗口状态和 evaluate_js 挂进来，供 /api/dev/* 使用。"""
     if state is not None:
         DEV_HOOKS['state'] = state
     if evaluator is not None:
         DEV_HOOKS['eval'] = evaluator
+    if detail is not None:
+        # 快搜窗「详细搜索」的进程内入口（/api/dev/detail），用于机制化验收。
+        DEV_HOOKS['detail'] = detail
     if menu is not None:
         # 菜单加速键探针：VNC 里无法确定 Command 是否真的送达，需要进程内
         # 用 NSEvent 走一遍 NSMenu.performKeyEquivalent:（与真实按键同路径）。
@@ -33761,7 +33764,7 @@ def make_server(port=8765):
 
         def _do_POST(self):
             p_dev = self.path.split('?')[0]
-            if p_dev in ('/api/dev/eval', '/api/dev/log'):
+            if p_dev in ('/api/dev/eval', '/api/dev/log', '/api/dev/detail'):
                 if not self._dev_ok():
                     self._ai_send(404, {'ok': False, 'err': 'dev api disabled'})
                     return
@@ -33794,6 +33797,21 @@ def make_server(port=8765):
                         except Exception:
                             out = repr(out)
                         self._ai_send(200, {'ok': True, 'result': out})
+                    except Exception as e:
+                        self._ai_send(500, {'ok': False, 'err': repr(e)[:500]})
+                    return
+                # /api/dev/detail：模拟快搜窗点「详细搜索」（关快搜 → 显示主窗 → 带词）。
+                # 真人的 Ctrl+Enter 在 VNC 里不一定送达（组合键的 ctrlKey 常丢），
+                # 所以留一个进程内入口做机制化验收。
+                if p_dev == '/api/dev/detail':
+                    q = str(req.get('q') or '')
+                    fn = DEV_HOOKS.get('detail')
+                    if fn is None:
+                        self._ai_send(503, {'ok': False, 'err': 'detail hook missing'})
+                        return
+                    try:
+                        out = fn(q)
+                        self._ai_send(200, {'ok': True, 'result': bool(out)})
                     except Exception as e:
                         self._ai_send(500, {'ok': False, 'err': repr(e)[:500]})
                     return
