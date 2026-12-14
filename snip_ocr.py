@@ -240,6 +240,24 @@ def _image_clipboard_payload(pil_img):
     }
 
 
+def _put_image_clip_mac(pil_img):
+    """mac 上把图像写进系统剪贴板：NSPasteboard + PNG（没有 win32clipboard）。"""
+    try:
+        from AppKit import NSPasteboard, NSPasteboardTypePNG
+        from Foundation import NSData
+        im = pil_img if pil_img.mode in ('RGB', 'RGBA') else pil_img.convert('RGB')
+        buf = io.BytesIO()
+        im.save(buf, format='PNG')
+        data = buf.getvalue()
+        pb = NSPasteboard.generalPasteboard()
+        pb.clearContents()
+        nd = NSData.dataWithBytes_length_(data, len(data))
+        return bool(pb.setData_forType_(nd, NSPasteboardTypePNG))
+    except Exception as e:
+        breadcrumb.fail('snip_clip_mac', e)
+        return False
+
+
 def put_image_to_clipboard(pil_img, clipboard=None, constants=None):
     """把裁剪图像以全规格格式放入 Windows 剪贴板：
     1. CF_DIB：兼容常规 Win32 应用、Office、WPS、画图等；
@@ -250,6 +268,8 @@ def put_image_to_clipboard(pil_img, clipboard=None, constants=None):
     """
     if pil_img is None:
         return False
+    if sys.platform == 'darwin' and clipboard is None and constants is None:
+        return _put_image_clip_mac(pil_img)
     try:
         payload = _image_clipboard_payload(pil_img)
         clip_mod = clipboard
@@ -574,6 +594,72 @@ def _snip_trace(msg):
         pass
 
 
+def _mac_screen_access():
+    """macOS 15+ 可预检「屏幕与系统音频录制」是否已授权。
+
+    返回 True/False；老系统或调用失败返回 None（未知，别拦着用户）。
+    有这个预检，没授权时点截图能立刻看到原因，而不是辛辛苦苦框完一场空。
+    """
+    try:
+        import ctypes
+        cg = ctypes.CDLL('/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics')
+        fn = cg.CGPreflightScreenCaptureAccess
+        fn.restype = ctypes.c_bool
+        fn.argtypes = []
+        return bool(fn())
+    except Exception:
+        return None
+
+
+def _capture_mac(timeout=300.0):
+    """macOS 交互式截图：走系统自带的 screencapture 选区（`-i` 框选、`-x` 静音）。
+
+    Windows 那套浮层（snip_overlay / WinForms）在 mac 上不存在，少了这一步
+    点截图只会「闪一下什么都没发生」。
+
+    返回 `(image_or_None, err)`：用户按 Esc 取消是 `(None, '')`；真的失败了
+    （最常见是没给「屏幕与系统音频录制」权限）必须带回 err，否则用户只看到
+    「截了个寂寞」，日志里也查不到为什么。
+    """
+    import subprocess
+    import tempfile
+    fd, path = tempfile.mkstemp(prefix='memex-snip-', suffix='.png')
+    os.close(fd)
+    try:
+        try:
+            r = subprocess.run(['screencapture', '-i', '-x', '-t', 'png', path],
+                               timeout=timeout, check=False,
+                               stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        except Exception as e:
+            breadcrumb.fail('snip_mac_capture', e)
+            return None, '调用系统截图失败：%r' % (e,)
+        if r.returncode != 0:
+            msg = (r.stderr or b'').decode('utf-8', 'replace').strip()
+            breadcrumb.fail('snip_mac_capture_rc',
+                            RuntimeError('rc=%s %s' % (r.returncode, msg)))
+            return None, ('系统截图不可用（%s）。macOS 需要先授予「屏幕与系统音频录制」权限：'
+                          '系统设置 → 隐私与安全性 → 屏幕与系统音频录制，勾上 Python / Memex 后重开程序。'
+                          % (msg or ('rc=%s' % r.returncode)))
+        try:
+            if not os.path.exists(path) or os.path.getsize(path) < 32:
+                # Esc 取消时 screencapture 正常退出但没有产物
+                return None, ''
+        except OSError:
+            return None, ''
+        try:
+            im = Image.open(path)
+            im.load()
+            return (im if im.mode in ('RGB', 'RGBA') else im.convert('RGB')), ''
+        except Exception as e:
+            breadcrumb.fail('snip_mac_open', e)
+            return None, '截图文件读不出来：%r' % (e,)
+    finally:
+        try:
+            os.remove(path)
+        except OSError:
+            pass
+
+
 def trigger_snip(on_done=None, do_ocr=False, do_translate=False, timeout=35.0, copy_text=False):
     """触发截图。
     do_ocr=False: 纯截图（极速无延迟，松手直接将图片拷入剪贴板，不调用 OCR）；
@@ -628,12 +714,41 @@ def trigger_snip(on_done=None, do_ocr=False, do_translate=False, timeout=35.0, c
         # 极短等待让出屏幕并等待 DWM 刷新
         time.sleep(0.03)
 
-        try:
-            import snip_overlay
-            if snip_overlay.HAS_WINFORMS:
-                cropped = snip_overlay.capture_with_overlay()
-        except Exception as e:
-            cropped = None
+        if sys.platform == 'darwin':
+            # mac 上没有 WinForms 遮罩窗，用系统 screencapture 的交互选区。
+            # 失败（多数是没给屏幕录制权限）要落到 error，不能装成「用户取消」。
+            if _mac_screen_access() is False:
+                with _LOCK:
+                    _STATE['status'] = 'error'
+                    _STATE['error'] = ('没有「屏幕与系统音频录制」权限，截不了屏。请到 '
+                                       '系统设置 → 隐私与安全性 → 屏幕与系统音频录制，'
+                                       '勾上 Python / Memex，然后重开程序再试。')
+                    _STATE['ts'] = time.time()
+                if on_done:
+                    try:
+                        on_done(dict(_STATE))
+                    except Exception as e:
+                        breadcrumb.fail('snip_cb_err', e)
+                return
+            cropped, cap_err = _capture_mac()
+            if cropped is None and cap_err:
+                with _LOCK:
+                    _STATE['status'] = 'error'
+                    _STATE['error'] = cap_err
+                    _STATE['ts'] = time.time()
+                if on_done:
+                    try:
+                        on_done(dict(_STATE))
+                    except Exception as e:
+                        breadcrumb.fail('snip_cb_err', e)
+                return
+        else:
+            try:
+                import snip_overlay
+                if snip_overlay.HAS_WINFORMS:
+                    cropped = snip_overlay.capture_with_overlay()
+            except Exception as e:
+                cropped = None
 
         if cropped is not None:
             global _LATEST_IMG, _LATEST_PNG_BYTES, _SNIP_COUNTER
@@ -770,22 +885,38 @@ def save_snip_image(target_path=None):
 
 
 def test_screen_capture():
-    """测试当前进程是否具备屏幕捕获权限。"""
-    import ctypes
-    from PIL import ImageGrab
+    """测试当前进程是否具备屏幕捕获权限。
+
+    返回值必须是 JSON 能序列化的：app 进程里 `ctypes.windll` 被运行时垫片
+    接管，取到的是 objc `_Null`，直接塞进 dict 会让 /api/snip/test_capture
+    整个 500（TypeError: Object of type _Null is not JSON serializable）。
+    """
     res = {}
     try:
         im = ImageGrab.grab(all_screens=True)
-        res['imagegrab'] = {'ok': True, 'size': im.size}
+        res['imagegrab'] = {'ok': True, 'size': [int(im.size[0]), int(im.size[1])]}
+        try:
+            px = im.convert('RGB').getpixel((min(5, im.size[0] - 1), min(5, im.size[1] - 1)))
+            res['imagegrab']['sample'] = [int(px[0]), int(px[1]), int(px[2])]
+        except Exception:
+            pass
     except Exception as e:
-        res['imagegrab'] = {'ok': False, 'err': str(e)}
+        res['imagegrab'] = {'ok': False, 'err': str(e)[:300]}
+
+    if sys.platform == 'darwin':
+        # mac 没有 GDI：报 screencapture 在不在、当前平台，够定位「能不能截」
+        import shutil
+        p = shutil.which('screencapture') or ''
+        res['platform'] = 'darwin'
+        res['screencapture'] = {'ok': bool(p), 'path': p}
+        return res
 
     try:
-        user32 = ctypes.windll.user32
+        u32 = user32 if user32 is not None else ctypes.windll.user32
         gdi32 = ctypes.windll.gdi32
-        w = user32.GetSystemMetrics(0)
-        h = user32.GetSystemMetrics(1)
-        hdc = user32.GetDC(0)
+        w = int(u32.GetSystemMetrics(0))
+        h = int(u32.GetSystemMetrics(1))
+        hdc = u32.GetDC(0)
         hdc_mem = gdi32.CreateCompatibleDC(hdc)
         hbmp = gdi32.CreateCompatibleBitmap(hdc, w, h)
         old = gdi32.SelectObject(hdc_mem, hbmp)
@@ -794,9 +925,9 @@ def test_screen_capture():
         gdi32.SelectObject(hdc_mem, old)
         gdi32.DeleteDC(hdc_mem)
         gdi32.DeleteObject(hbmp)
-        user32.ReleaseDC(0, hdc)
+        u32.ReleaseDC(0, hdc)
     except Exception as e:
-        res['gdi'] = {'ok': False, 'err': str(e)}
+        res['gdi'] = {'ok': False, 'err': str(e)[:300]}
     return res
 
 

@@ -26351,9 +26351,15 @@ var HOME_SHOW=__HOME_SHOW__;
    「这软件就是搜不到我的文件」。Everything / Listary 也是这么提示的。 */
 var IS_ADMIN=__ADMIN__;
 
+/* mac 上没有「以管理员身份运行」这回事（也没有需要提权的全盘索引入口），
+   同一句提示在 mac 上只当说明文字，不做成可点的入口。 */
+var IS_MAC=__IS_MAC__;
+
 function admTip(){
-  return IS_ADMIN ? '' :
-    '<a class="admhint" onclick="admGo()" title="">'+esc(MT('admin_tip'))+'</a>';
+  if(IS_ADMIN) return '';
+  var t=esc(MT('admin_tip'));
+  return IS_MAC ? '<span class="admhint">'+t+'</span>'
+                : '<a class="admhint" onclick="admGo()" title="">'+t+'</a>';
 }
 
 function admGo(){
@@ -30254,6 +30260,7 @@ def make_server(port=8765):
                     .replace('__HOME_COUNT__', str(_hn))
                     .replace('__HOME_COMPACT__', 'true' if _hc else 'false')
                     .replace('__ADMIN__', 'true' if _is_admin() else 'false')
+                    .replace('__IS_MAC__', 'true' if sys.platform == 'darwin' else 'false')
                     .replace('__BODYSEARCH__', '1' if _bs else '0')
                     .replace('__VER__', APP_VERSION)
 
@@ -30698,7 +30705,9 @@ def make_server(port=8765):
             elif self.path.startswith('/api/snip/test_capture'):
                 import snip_ocr
                 data = snip_ocr.test_screen_capture()
-                body = json.dumps(data, ensure_ascii=False).encode('utf-8')
+                # default=str：ctypes 在这套 cocoa 运行时里会返回 objc _Null，
+                # 不做兜底整个接口就是 500（M-022 同源问题）
+                body = json.dumps(data, ensure_ascii=False, default=str).encode('utf-8')
                 ctype = 'application/json; charset=utf-8'
 
             elif self.path.startswith('/api/snip/clipboard_img'):
