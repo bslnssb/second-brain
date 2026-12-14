@@ -297,6 +297,72 @@ def _single_instance_lock():
         return None
 
 
+# ------------------------------------------------ 跨实例热键仲裁
+# 双击修饰键走的是 CGEventSourceKeyState 轮询，不占系统独占热键，所以
+# 每多一个 Memex 进程就多一个「听到」双击的人：用户双击 Ctrl 会同时把
+# 所有实例的窗口都弹出来。单实例锁是按数据目录加的（多索引集要允许并
+# 存），管不到这里。这里补一条进程级仲裁，保证全机只有一个实例注册全
+# 局双击：
+#   1. 打包版（/Applications/Memex.app）优先，源码调试实例让出；
+#   2. 同类之间先启动的（pid 小）优先。
+# 只读 ps，不写共享文件，进程退出自然失效，不会留下需要清理的锁。
+
+def _my_instance_kind():
+    try:
+        exe = os.path.realpath(sys.executable)
+    except Exception:
+        return 'dev'
+    return 'app' if '/Contents/MacOS/Memex' in exe else 'dev'
+
+
+def _memex_peers():
+    """列出同机其它 Memex 实例：[{'pid','kind','cmd'}]，kind 为 app / dev。"""
+    peers = []
+    me = os.getpid()
+    try:
+        import subprocess
+        out = subprocess.run(['ps', '-axo', 'pid=,command='],
+                             capture_output=True, text=True, timeout=5).stdout
+    except Exception:
+        return peers
+    for ln in out.splitlines():
+        parts = ln.strip().split(None, 1)
+        if len(parts) != 2:
+            continue
+        try:
+            pid = int(parts[0])
+        except ValueError:
+            continue
+        cmd = parts[1]
+        if pid == me or '--pdf-worker' in cmd or 'grep' in cmd:
+            continue
+        if '/Contents/MacOS/Memex' in cmd:
+            peers.append({'pid': pid, 'kind': 'app', 'cmd': cmd[:200]})
+        elif 'app_mac.py' in cmd:
+            peers.append({'pid': pid, 'kind': 'dev', 'cmd': cmd[:200]})
+    return peers
+
+
+def hotkey_arbitration():
+    """本实例是否该注册全局热键；返回 (mine: bool, owner: dict|None)。
+
+    owner 用于告诉用户「热键现在由哪个实例响应」，pid 便于排查。
+    """
+    me = os.getpid()
+    kind = _my_instance_kind()
+    peers = _memex_peers()
+    apps = sorted([p for p in peers if p['kind'] == 'app'], key=lambda p: p['pid'])
+    devs = sorted([p for p in peers if p['kind'] == 'dev'], key=lambda p: p['pid'])
+    if kind == 'dev' and apps:
+        # 用户日常用打包版，调试实例不要跟它抢双击。
+        return False, apps[0]
+    if kind == 'app' and apps and apps[0]['pid'] < me:
+        return False, apps[0]
+    if kind == 'dev' and devs and devs[0]['pid'] < me:
+        return False, devs[0]
+    return True, None
+
+
 def _prefer_ipv4() -> None:
     """macOS 上优先用 IPv4 解析外网域名。
 
@@ -421,6 +487,8 @@ class MacApi:
     def __init__(self) -> None:
         self.window = None
         self.hotkey = None
+        # 热键让出时的说明（另一个实例持有），/api/env 与设置页要用。
+        self.hotkey_foreign = None
         self._quitting = False
         self.status_item = None
         self._status_target = None
@@ -445,6 +513,14 @@ class MacApi:
             import mac_hotkey
             if self.hotkey is not None:
                 return self.hotkey.status()
+            mine, owner = hotkey_arbitration()
+            if not mine:
+                # 双击走键态轮询，两个进程都会「听到」，所以只能靠仲裁让出。
+                self.hotkey_foreign = owner or {}
+                _log('hotkey yield -> pid %s (%s)'
+                     % ((owner or {}).get('pid'), (owner or {}).get('kind')))
+                return {'ok': False, 'foreign': True, 'owner': owner,
+                        'err': '全局热键由另一个 Memex 实例响应'}
             st = brain._settings_read() or {}
             self.hotkey = mac_hotkey.MacHotkey(
                 on_summon=lambda: self.show_quick(),
@@ -1010,6 +1086,9 @@ class MacApi:
 
     def hotkey_status(self):
         if self.hotkey is None:
+            if self.hotkey_foreign:
+                return {'ok': False, 'trusted': False, 'monitor': False,
+                        'foreign': True, 'owner': self.hotkey_foreign}
             return {'ok': False, 'trusted': False, 'monitor': False}
         return self.hotkey.status()
 
@@ -1870,6 +1949,11 @@ def _open_window(url: str) -> None:
                     d['hotkey'] = hk.status()
                 except Exception as e:
                     d['hotkey_err'] = repr(e)[:200]
+            else:
+                fg = getattr(api, 'hotkey_foreign', None)
+                if fg:
+                    # 让出热键的实例要能自证原因，否则用户只看到「双击没反应」。
+                    d['hotkey'] = {'ok': False, 'foreign': True, 'owner': fg}
             try:
                 from AppKit import NSApp
                 mm = NSApp.mainMenu()
