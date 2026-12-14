@@ -27,7 +27,7 @@ jobs:
     name: build ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
     env:
-      MAC_VERSION: '0.9.95'
+      MAC_VERSION: '0.9.96'
     strategy:
       fail-fast: false
       matrix:
@@ -171,7 +171,7 @@ jobs:
 
           ping = load('ping')
           assert ping['app'] == 'second-brain'
-          assert ping.get('ver') == 'v0.9.95', ping.get('ver')
+          assert ping.get('ver') == 'v0.9.96', ping.get('ver')
           assert ping.get('platform') == 'darwin', ping.get('platform')
           assert 'state' in load('status')
           assert load('stats').get('ok') is True
@@ -234,7 +234,7 @@ jobs:
 
           ping = load('ping')
           assert ping['app'] == 'second-brain'
-          assert ping.get('ver') == 'v0.9.95', ping.get('ver')
+          assert ping.get('ver') == 'v0.9.96', ping.get('ver')
           assert ping.get('platform') == 'darwin', ping.get('platform')
           assert 'state' in load('status')
           assert load('stats').get('ok') is True
@@ -282,6 +282,25 @@ jobs:
           names = [str(x.get('n') or '') for x in (res.get('items') or [])]
           assert any(needle in n for n in names), names
           print('macOS frozen search smoke OK:', names[:3])
+
+          # 实时索引不能只靠 /api/update 手动触发：往监听根里新建文件，
+          # 等 FSEvents 自动进库，再搜回来。这个用例能抓住 watchdog 没打包、
+          # FSEvents 权限被拒、监听根选错三类回归。
+          watch_needle = 'mac_watch_needle_2026'
+          watch_dir = os.path.join(os.path.expanduser('~'), 'memex-watch-smoke')
+          os.makedirs(watch_dir, exist_ok=True)
+          with open(os.path.join(watch_dir, watch_needle + '.txt'), 'w', encoding='utf-8') as f:
+              f.write('created after watcher start\n')
+          found = False
+          for _ in range(30):
+              time.sleep(1)
+              res = call('/api/files?q=' + watch_needle)
+              names = [str(x.get('n') or '') for x in (res.get('items') or [])]
+              if any(watch_needle in n for n in names):
+                  found = True
+                  break
+          assert found, '实时索引 30s 内没有收进新文件'
+          print('macOS realtime watch smoke OK')
           PY
           kill $pid 2>/dev/null || true
 

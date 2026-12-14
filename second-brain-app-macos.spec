@@ -144,8 +144,8 @@ app = BUNDLE(
     info_plist={
         'CFBundleName': 'Memex',
         'CFBundleDisplayName': 'Memex',
-        'CFBundleShortVersionString': '0.9.95',
-        'CFBundleVersion': '0.9.95',
+        'CFBundleShortVersionString': '0.9.96',
+        'CFBundleVersion': '0.9.96',
         'LSMinimumSystemVersion': '12.0',
         'NSHighResolutionCapable': True,
         'NSRequiresAquaSystemAppearance': False,

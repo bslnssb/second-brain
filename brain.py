@@ -142,7 +142,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.95'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.96'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
@@ -6028,10 +6028,12 @@ def _purge_mac_bundle_rows():
     扫描（它早就对 .app 剪枝），而是旧版增量/对账把 Contents 写进了库。只在
     macOS 启动时跑一次轻量 DELETE，之后的新事件由 _watch_apply 拦截。
     """
-    if os.name != 'darwin':
+    # os.name 在 macOS 上是 'posix'，不是 'darwin'；这里必须看 sys.platform。
+    if sys.platform != 'darwin':
         return 0
     total = 0
     try:
+        _log_file('mac bundle purge: begin')
         con = init_db()
         con.execute('PRAGMA busy_timeout=5000')
         tables = ['files', 'dirs', 'appdesc', 'meta']
@@ -6049,8 +6051,7 @@ def _purge_mac_bundle_rows():
                 continue
         con.commit()
         con.close()
-        if total:
-            _log_file('mac bundle purge: %d stale rows removed' % total)
+        _log_file('mac bundle purge: %d stale rows removed' % total)
     except Exception as e:
         _log_file('mac bundle purge failed: %r' % (e,))
     return total
@@ -6072,6 +6073,7 @@ def start_watcher():
 
     _purge_mac_bundle_rows()
 
+    _log_file('watch bootstrap: purge done')
     start_auto_index()
 
     if _WATCH['on'] or os.environ.get('SB_NO_WATCH'):
@@ -6095,6 +6097,7 @@ def start_watcher():
         pass
 
     roots = _watch_roots()
+    _log_file('watch roots: %d %r' % (len(roots), roots[:8]))
 
     usn_vols = set()
     try:
@@ -6114,6 +6117,7 @@ def start_watcher():
         return
 
     _WATCH['on'] = True
+    _log_file('watch bootstrap: starting %d workers' % len(roots))
 
     if _WATCH['stop'] is None:
 
