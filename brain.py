@@ -6032,10 +6032,15 @@ def _purge_mac_bundle_rows():
     if sys.platform != 'darwin':
         return 0
     total = 0
+    before = 0
     try:
         _log_file('mac bundle purge: begin')
         con = init_db()
         con.execute('PRAGMA busy_timeout=5000')
+        try:
+            before = int((con.execute('SELECT count(*) FROM files').fetchone() or [0])[0] or 0)
+        except sqlite3.Error:
+            before = 0
         tables = ['files', 'dirs', 'appdesc', 'meta']
         try:
             tables.append('doc_rec' if doc_mode(con) == 'v2' else 'docs')
@@ -6050,8 +6055,21 @@ def _purge_mac_bundle_rows():
             except sqlite3.Error:
                 continue
         con.commit()
+        after = 0
+        try:
+            after = int((con.execute('SELECT count(*) FROM files').fetchone() or [0])[0] or 0)
+        except sqlite3.Error:
+            pass
         con.close()
         _log_file('mac bundle purge: %d stale rows removed' % total)
+        # 清完发现库里只剩 .app 内部文件（典型：测试机 / 新装机）→ 允许首启自动建库。
+        # first_run_need() 只在 firstrun_done 为空/error/empty 且 files/meta 都是 0 时才返回 True。
+        if before and not after:
+            try:
+                _settings_mark('firstrun_done', 'empty')
+                _log_file('mac bundle purge: library empty, re-arm first run')
+            except Exception:
+                pass
     except Exception as e:
         _log_file('mac bundle purge failed: %r' % (e,))
     return total
