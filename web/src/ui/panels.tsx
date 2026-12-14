@@ -2521,7 +2521,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
               </Row>
               {!isMac && careBlock}
               {isMac && (
-                <Row title={t('autostart')} desc={t('boot_start_mac_tip')}>
+                <Row title={t('boot_start_mac')} desc={t('boot_start_mac_tip')}>
                   <Toggle
                     label={t('boot_start_mac')}
                     on={macAuto}

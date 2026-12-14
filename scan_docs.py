@@ -789,6 +789,17 @@ def never_index(path):
         t = os.path.normcase(s)
         if t in lp or lp.endswith(t.rstrip('\\')):
             return True
+    # macOS 的系统目录不是用户资料。旧版本曾因为 /tmp -> /private/tmp
+    # 把日志、安装包写进索引，这里在「显式 include」这一层也硬挡住。
+    if sys.platform == 'darwin':
+        p = os.path.normpath(str(path or '')).replace('\\', '/')
+        if p == '/Applications' or p.startswith('/Applications/'):
+            return False          # 应用本身要保留，.app 内部由 mac_bundle_internal 处理
+        for pref in ('/private/', '/var/', '/system/', '/library/', '/usr/',
+                     '/bin/', '/sbin/', '/opt/', '/dev/', '/cores/',
+                     '/.spotlight-v100/', '/.fseventsd/', '/.trashes/'):
+            if p == pref.rstrip('/') or p.startswith(pref):
+                return True
     return False
 
 # Memex从「文档检索」扩为「全文件检索」（对标 Listary）：

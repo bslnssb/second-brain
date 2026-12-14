@@ -142,7 +142,7 @@ from pathlib import Path
 
 
 
-APP_VERSION = 'v0.9.97'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
+APP_VERSION = 'v0.9.98'          # 0.x = 预览 / 开发版；到达 1.0 即视为正式版
 
 def _build_date_from_exe(exe=None):
     """优先读 exe 版本资源里的 build 日期（gen_version.py 打包时写入）。
@@ -166,7 +166,7 @@ def _build_date_from_exe(exe=None):
     return ''
 
 
-BUILD_DATE = _build_date_from_exe() or ('2026-12-13' if sys.platform == 'darwin' else '2026-12-07')
+BUILD_DATE = _build_date_from_exe() or ('2026-12-14' if sys.platform == 'darwin' else '2026-12-07')
 
 PY_VER = sys.version.split()[0]
 
@@ -6075,6 +6075,54 @@ def _purge_mac_bundle_rows():
     return total
 
 
+def _purge_mac_system_rows():
+    """清掉旧库里的 macOS 系统目录噪音（/private、/var、/System…）。
+
+    v0.9.97 之前在虚拟机上曾把 `/tmp` 指向的 `/private/tmp`、`/var/log`
+    这类系统文件写进索引；它们不是用户资料，留在结果里只会让首屏看起来
+    像一台「没有用户文件」的机器。这里只做一次轻量 DELETE，真正的新扫描
+    由 scan_docs / names_targets 的 macOS 根目录保证不会再收进来。
+    """
+    if sys.platform != 'darwin':
+        return 0
+    prefixes = (
+        '/private/', '/var/', '/system/', '/library/', '/usr/', '/bin/',
+        '/sbin/', '/opt/', '/dev/', '/cores/',
+        '/.spotlight-v100/', '/.fseventsd/', '/.trashes/',
+    )
+    total = 0
+    try:
+        con = init_db()
+        con.execute('PRAGMA busy_timeout=5000')
+        tables = ['files', 'dirs', 'appdesc', 'meta']
+        try:
+            tables.append('doc_rec' if doc_mode(con) == 'v2' else 'docs')
+        except Exception:
+            pass
+        for table in tables:
+            for pref in prefixes:
+                try:
+                    total += max(0, int(con.execute(
+                        "DELETE FROM %s WHERE lower(path) LIKE ?" % table,
+                        (pref + '%',)).rowcount or 0))
+                except sqlite3.Error:
+                    break
+            # 用户主目录下的 ~/Library 同样是缓存/配置，不是用户文档。
+            try:
+                total += max(0, int(con.execute(
+                    "DELETE FROM %s WHERE lower(path) LIKE '/users/%%/library/%%'" % table
+                ).rowcount or 0))
+            except sqlite3.Error:
+                pass
+        con.commit()
+        con.close()
+        if total:
+            _log_file('mac system purge: %d stale rows removed' % total)
+    except Exception as e:
+        _log_file('mac system purge failed: %r' % (e,))
+    return total
+
+
 def start_auto_index():
     """启动自动来源增量（幂等；测试里 SB_NO_WATCH 可关掉）。"""
     if _AUTO_INDEX['started'] or os.environ.get('SB_NO_WATCH'):
@@ -6090,6 +6138,8 @@ def start_watcher():
     "watch_body": false 只关正文重索引，文件名层照常。"""
 
     _purge_mac_bundle_rows()
+
+    _purge_mac_system_rows()
 
     _log_file('watch bootstrap: purge done')
     start_auto_index()

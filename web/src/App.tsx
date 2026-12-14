@@ -950,8 +950,34 @@ export default function App() {
         el.scrollTop += e.deltaY
       }, 40)
     }
+    // 原生 Cocoa 滚轮桥（app_mac._install_scroll_bridge）会调用这个函数。
+    // WKWebView 完全不派发 wheel 时，上面的 DOM 兜底也收不到事件，只能由
+    // 原生层把坐标和 delta 送进来。标记时间避免和原生滚动重复。
+    const markWheel = () => {
+      ;(window as unknown as { __memexWheelAt?: number }).__memexWheelAt = Date.now()
+    }
+    ;(window as unknown as {
+      __memexWheel?: (x: number, y: number, dy: number) => void
+    }).__memexWheel = (x: number, y: number, dy: number) => {
+      let n = document.elementFromPoint(x, y) as HTMLElement | null
+      while (n && n !== document.body) {
+        const st = getComputedStyle(n)
+        if (/(auto|scroll)/.test(st.overflowY) && n.scrollHeight > n.clientHeight + 1) {
+          const before = n.scrollTop
+          n.scrollTop += dy
+          if (Math.abs(n.scrollTop - before) > 0.5) return
+        }
+        n = n.parentElement
+      }
+      window.scrollBy(0, dy)
+    }
+    window.addEventListener('wheel', markWheel, { passive: true, capture: true })
     window.addEventListener('wheel', onWheel, { passive: true })
-    return () => window.removeEventListener('wheel', onWheel)
+    return () => {
+      window.removeEventListener('wheel', markWheel, { capture: true } as EventListenerOptions)
+      window.removeEventListener('wheel', onWheel)
+      delete (window as unknown as { __memexWheel?: unknown }).__memexWheel
+    }
   }, [isMac])
 
   // 第 327 项：左栏那三块显不显示，是设置里存的（默认都显示）。

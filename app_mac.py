@@ -309,6 +309,7 @@ class MacApi:
         self._quitting = False
         self.status_item = None
         self._status_target = None
+        self._scroll_monitor = None
         self._tray_visible = True
 
     # ------------------------------------------------ P6g：macOS 全局双击
@@ -381,6 +382,56 @@ class MacApi:
                  for w in NSApp.windows()]))
         except Exception as e:
             _log('主窗置前失败：%r' % (e,))
+
+    def _install_scroll_bridge(self):
+        """把 WKWebView 有时收不到的滚轮事件从 Cocoa 层补到网页。
+
+        macOS 的 WKWebView 在部分 pywebview/Python 组合下不会把滚轮交给
+        DOM（Windows WebView2 正常），表现为「列表能用方向键滚，但鼠标滚轮
+        不动」。本地 NSEvent monitor 只观察、不拦截原生滚动；网页侧再根据
+        最近 80ms 有没有收到原生 wheel 决定是否手动滚，避免双倍滚动。
+        """
+        if self._scroll_monitor is not None:
+            return
+        try:
+            from AppKit import NSEvent, NSEventMaskScrollWheel
+        except Exception:
+            return
+
+        def _on_scroll(event):
+            try:
+                dy = float(event.scrollingDeltaY())
+                if abs(dy) < 0.5:
+                    return event
+                win = event.window()
+                if win is None:
+                    return event
+                cv = win.contentView()
+                if cv is None:
+                    return event
+                p = cv.convertPoint_fromView_(event.locationInWindow(), None)
+                h = float(cv.bounds().size.height)
+                x, y = float(p.x), h - float(p.y)
+
+                def _run():
+                    try:
+                        self.window.evaluate_js(
+                            "(function(){var n=Date.now();"
+                            "if(n-(window.__memexWheelAt||0)<80)return;"
+                            "if(window.__memexWheel)window.__memexWheel(%f,%f,%f);})()"
+                            % (x, y, dy))
+                    except Exception as e:
+                        _log('滚轮桥接失败：%r' % (e,))
+
+                threading.Thread(target=_run, daemon=True,
+                                 name='memex-wheel-bridge').start()
+            except Exception as e:
+                _log('滚轮事件读取失败：%r' % (e,))
+            return event
+
+        self._scroll_monitor = NSEvent.addLocalMonitorForEventsMatchingMask_handler_(
+            NSEventMaskScrollWheel, _on_scroll)
+        _log('scroll bridge installed')
 
     def _show_main(self, focus_search=False):
         _log('show main: focus_search=%r' % (focus_search,))
@@ -711,7 +762,7 @@ class MacApi:
             item = NSStatusBar.systemStatusBar().statusItemWithLength_(
                 NSVariableStatusItemLength)
             try:
-                from AppKit import NSImage, NSSize
+                from AppKit import NSImage, NSStatusBar, NSSize, NSWorkspace
                 icon_path = ''
                 try:
                     from Foundation import NSBundle
@@ -719,15 +770,27 @@ class MacApi:
                         'icon', 'icns') or ''
                 except Exception:
                     icon_path = ''
-                img = NSImage.alloc().initWithContentsOfFile_(icon_path) if icon_path else None
+                img = None
+                if icon_path:
+                    img = NSImage.alloc().initWithContentsOfFile_(icon_path)
+                if img is None:
+                    # 打包后 icns 偶尔不在 Resources 根（或 NSBundle 取不到），
+                    # 用系统给 .app 画的应用图标兜底；这比一个字母 M 更符合
+                    # Mac 用户对菜单栏「应用图标」的预期。
+                    try:
+                        bundle = self._app_bundle_path()
+                        img = NSWorkspace.sharedWorkspace().iconForFile_(bundle)
+                    except Exception:
+                        img = None
                 if img is not None:
                     img.setSize_(NSSize(18, 18))
                     img.setTemplate_(False)
                     item.button().setImage_(img)
+                    item.button().setImagePosition_(1)   # NSImageOnly
                     item.button().setTitle_('')
                 else:
                     item.button().setTitle_('M')
-                item.button().setToolTip_('Memex')
+                item.button().setToolTip_('Memex %s' % __import__('brain').APP_VERSION)
             except Exception as e:
                 _log('菜单栏图标设置失败（回退文字 M）：%r' % (e,))
                 try:
@@ -883,6 +946,7 @@ def _open_window(url: str) -> None:
                         api._set_status_visible(True)
                     api._force_front()
                     _patch_app_delegate(api)
+                    api._install_scroll_bridge()
                 except Exception as e:
                     _log('窗口激活失败：%r' % (e,))
 
