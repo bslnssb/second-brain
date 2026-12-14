@@ -39,6 +39,20 @@ class SkipSegmentTest(unittest.TestCase):
             self.assertFalse(scan_docs._has_skip_segment(p), p)
 
 
+class MacBundleTest(unittest.TestCase):
+    def test_bundle_internal(self):
+        for p in ('/Applications/Memex.app/Contents/MacOS/Memex',
+                  '/Applications/Google Chrome.app/Contents/Frameworks/x',
+                  '/Applications/Foo.app/Contents'):
+            self.assertTrue(scan_docs.mac_bundle_internal(p), p)
+
+    def test_bundle_itself_and_lookalike(self):
+        for p in ('/Applications/Memex.app',
+                  '/Users/me/Documents/foo.appnotes/Contents/x.txt',
+                  '/Users/me/Documents/report.txt'):
+            self.assertFalse(scan_docs.mac_bundle_internal(p), p)
+
+
 class NovelDirTest(unittest.TestCase):
     def test_novel_keywords(self):
         for p in ('D:\\小说写作素材', 'E:\\我的书屋', 'F:\\net novel', 'G:\\light_novel'):

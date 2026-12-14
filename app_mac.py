@@ -216,6 +216,53 @@ def _prefer_ipv4() -> None:
         _log('network: IPv4-first DNS 设置失败：%r' % (e,))
 
 
+def _delayed_tcc_rescan() -> None:
+    """首启先被 TCC 拦住、用户随后才点「允许」时，补一次全量扫描。
+
+    首启扫描遇到「操作不允许」不会写任何文件，但会留下 firstrun_done='done'
+    与 7 条系统自带文件；此后 first_run_need() 永远 false，界面就卡在 7。
+    这里等窗口完全起来、权限也放行后检查一次：库还是很小就重置标记再扫一遍。
+    只做一次（mac_tcc_rescan），用户以后清库仍走设置里的手动重建。
+    """
+    try:
+        time.sleep(12)
+        import brain
+        st = brain._settings_read() or {}
+        if st.get('mac_tcc_rescan'):
+            return
+        home = Path.home()
+        roots = [home / 'Desktop', home / 'Documents', home / 'Downloads']
+        readable = False
+        for d in roots:
+            try:
+                if d.is_dir():
+                    next(iter(d.iterdir()), None)
+                    readable = True
+                    break
+            except (PermissionError, OSError):
+                continue
+        if not readable:
+            _log('tcc-rescan: Desktop/Documents/Downloads 仍不可读，跳过')
+            return
+        if brain.FIRST_RUN.get('state') == 'busy':
+            _log('tcc-rescan: 首启扫描还在跑，跳过')
+            return
+        try:
+            n = brain._count_files(brain.conn())
+        except Exception as e:
+            _log('tcc-rescan: 读文件数失败：%r' % (e,))
+            return
+        if n >= 200:
+            brain._settings_mark('mac_tcc_rescan', 1)
+            return
+        brain._settings_mark('mac_tcc_rescan', 1)
+        brain._settings_mark('firstrun_done', 'empty')
+        brain._log_file('tcc-rescan: 权限已放行但只有 %s 条，重新首启建库' % n)
+        brain.first_run_auto()
+    except Exception as e:
+        _log('tcc-rescan 失败：%r' % (e,))
+
+
 def _start_backend(port: int):
     import brain
     # macOS 用系统标题栏（左上角红黄绿）。Windows 那套自绘按钮在 WKWebView
@@ -234,6 +281,11 @@ def _start_backend(port: int):
                          name='memex-watch-boot').start()
     except Exception as e:
         _log('启动实时索引失败：%r' % (e,))
+    try:
+        threading.Thread(target=_delayed_tcc_rescan, daemon=True,
+                         name='memex-tcc-rescan').start()
+    except Exception as e:
+        _log('启动 TCC 补偿扫描失败：%r' % (e,))
     # 桌面进程里不弹 AI 确认小窗；mac 第一版没有对应窗口。
     try:
         brain.AI_POPUP = False
@@ -556,7 +608,10 @@ class MacApi:
 
     def set_autostart(self, enabled: bool):
         p = Path(os.path.expanduser('~/Library/LaunchAgents/com.memex.app.plist'))
+        detail = ''
         try:
+            import subprocess
+            uid = os.getuid()
             if enabled:
                 p.parent.mkdir(parents=True, exist_ok=True)
                 app = self._app_bundle_path()
@@ -571,12 +626,26 @@ class MacApi:
                     '<string>%s</string></array>'
                     '<key>RunAtLoad</key><true/>'
                     '</dict></plist>\n' % app.replace('&', '&amp;'))
+                # 只写 plist 不会让 launchd 立刻接管；bootstrap 一次才算真的
+                # 「登录时启动」。已在运行时重复 bootstrap 会报 EIO，属正常。
+                r = subprocess.run(
+                    ['launchctl', 'bootstrap', 'gui/%d' % uid, str(p)],
+                    capture_output=True, text=True, timeout=15)
+                if r.returncode != 0 and 'already' not in (r.stderr or '').lower():
+                    detail = (r.stderr or '').strip()
+                    _log('launchctl bootstrap 提示：%s' % detail)
             else:
+                subprocess.run(
+                    ['launchctl', 'bootout', 'gui/%d' % uid, str(p)],
+                    capture_output=True, text=True, timeout=15)
                 try:
                     p.unlink()
                 except FileNotFoundError:
                     pass
-            return {'ok': True, 'on': bool(enabled)}
+            out = {'ok': True, 'on': bool(enabled)}
+            if detail:
+                out['detail'] = detail
+            return out
         except Exception as e:
             _log('设置登录启动失败：%r' % (e,))
             return {'ok': False, 'on': p.is_file(), 'err': str(e)}
@@ -642,10 +711,29 @@ class MacApi:
             item = NSStatusBar.systemStatusBar().statusItemWithLength_(
                 NSVariableStatusItemLength)
             try:
-                item.button().setTitle_('M')
+                from AppKit import NSImage, NSSize
+                icon_path = ''
+                try:
+                    from Foundation import NSBundle
+                    icon_path = NSBundle.mainBundle().pathForResource_ofType_(
+                        'icon', 'icns') or ''
+                except Exception:
+                    icon_path = ''
+                img = NSImage.alloc().initWithContentsOfFile_(icon_path) if icon_path else None
+                if img is not None:
+                    img.setSize_(NSSize(18, 18))
+                    img.setTemplate_(False)
+                    item.button().setImage_(img)
+                    item.button().setTitle_('')
+                else:
+                    item.button().setTitle_('M')
                 item.button().setToolTip_('Memex')
-            except Exception:
-                pass
+            except Exception as e:
+                _log('菜单栏图标设置失败（回退文字 M）：%r' % (e,))
+                try:
+                    item.button().setTitle_('M')
+                except Exception:
+                    pass
             menu = NSMenu.alloc().initWithTitle_('Memex')
             show = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
                 '显示 Memex', 'showMain:', '')

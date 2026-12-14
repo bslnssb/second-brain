@@ -391,6 +391,49 @@ def _fetch_google(text, src_lang, tgt_lang):
     return None
 
 
+def _fetch_edge(text, src_lang, tgt_lang):
+    """微软 Edge 在线翻译（免密钥）。
+
+    `edge.microsoft.com/translate/translatetext` 是 Edge 浏览器自带的翻译
+    接口，不要 token、支持整句；在国内直连通常比 Google 稳。把它放在默认
+    引擎第一位，避免「Google 被墙 + 词典只认单词」时整页翻译空白。
+    """
+    try:
+        def _code(v):
+            c = str(v or '').strip().replace('_', '-')
+            low = c.lower()
+            if not c or low == 'auto':
+                return ''
+            if low in ('zh', 'zh-cn', 'zh-hans'):
+                return 'zh-Hans'
+            if low in ('zh-tw', 'zh-hant'):
+                return 'zh-Hant'
+            return c
+
+        sl = _code(src_lang)
+        tl = _code(tgt_lang) or 'zh-Hans'
+        url = ('https://edge.microsoft.com/translate/translatetext'
+               '?from=%s&to=%s&isEnterpriseClient=false'
+               % (urllib.parse.quote(sl), urllib.parse.quote(tl)))
+        req = urllib.request.Request(
+            url,
+            data=json.dumps([text.strip()], ensure_ascii=False).encode('utf-8'),
+            headers={'Content-Type': 'application/json', 'User-Agent': _UA},
+        )
+        with _open(req, timeout=_TIMEOUT) as resp:
+            data = json.loads(resp.read().decode('utf-8'))
+        if isinstance(data, list) and data:
+            tr = (data[0] or {}).get('translations') or []
+            t = str((tr[0] or {}).get('text') or '').strip() if tr else ''
+            if t:
+                if looks_echo(text, t):
+                    return {'engine': 'Bing 翻译', 'echo': True}
+                return {'engine': 'Bing 翻译', 'text': t, 'extra': '微软在线'}
+    except Exception:
+        pass
+    return None
+
+
 def _fetch_mymemory(text, src_lang, tgt_lang):
     """MyMemory 神经机器翻译（全句与长文本聚合）。"""
     try:
@@ -1128,6 +1171,8 @@ def byok_test(provider, fields=None):
 # 一旦改名/改序，老用户的配置就会静默失效 —— 所以 id 只增不改（第 274 项只增三家）。
 # name/note 只用于设置页展示，前端也从 /api/translate 的 engines 字段里认得出来。
 ENGINES = [
+    # 免密钥整句翻译：Edge 国内通常可直连，放第一位；Google 仍保留给有代理的环境。
+    {'id': 'edge',      'name': 'Bing 翻译',    'note': '微软在线',    'since': 297},
     {'id': 'google',    'name': 'Google 翻译',   'note': '全球 14 语',  'since': 268},
     {'id': 'mymemory',  'name': 'MyMemory',      'note': '全球记忆库',   'since': 268},
     # 第 570 项：'tencent'（腾讯交互翻译）已整条移除 —— transmart 主机 80/443 全不通，
@@ -1153,7 +1198,7 @@ ENGINE_IDS = [e['id'] for e in ENGINES]
 # 一上来全引擎开，用户看到的是一屏结果、等的是最慢那家；五家「自带密钥」
 # 的更没意义 —— 没填密钥本来就打不通。用户要更多，去设置里一个个点亮。
 # 第 570 项：腾讯那家没了，第三个默认位换成百度（认识词，整句靠前两家）。
-DEFAULT_ENGINES = ['google', 'mymemory', 'youdao', 'baidu']
+DEFAULT_ENGINES = ['edge', 'google', 'mymemory', 'youdao']
 
 
 def migrate_346(st):
@@ -1227,6 +1272,7 @@ def _engine_id_of(name):
 
 
 _ENGINE_FETCHERS = {
+    'edge': _fetch_edge,
     'google': _fetch_google,
     'mymemory': _fetch_mymemory,
     'youdao': _fetch_youdao_dict,

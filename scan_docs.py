@@ -765,7 +765,15 @@ def mac_bundle_internal(path):
     普通目录误杀；路径统一按 ``/`` 比较，兼容 macOS 与测试里的 Windows 写法。
     """
     p = str(path or '').replace('\\', '/').lower()
-    return '/contents/' in p and '.app/' in p or p.endswith('.app/contents')
+    # 只认「某个 .app 直接跟着 Contents」这一种形态：
+    #   /Applications/Memex.app/Contents/MacOS/Memex   → True
+    #   /Applications/Memex.app                        → False
+    #   ~/Documents/foo.appnotes/Contents/x            → False
+    i = p.find('.app/contents')
+    if i < 0:
+        return False
+    tail = i + len('.app/contents')
+    return tail == len(p) or p[tail] == '/'
 
 
 def never_index(path):

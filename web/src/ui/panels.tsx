@@ -461,6 +461,7 @@ const transLangOptions = () => [
  *  用户勾选状态就按 id 存进 settings.json 的 trans_engines。
  *  第 278 项：名字和说明改存 i18n 键 —— 界面语言一变，这里跟着变（原来写死中文）。 */
 const TRANS_ENGINES = [
+  { id: 'edge', nameKey: 'te_edge', noteKey: 'te_edge_note' },
   { id: 'google', nameKey: 'te_google', noteKey: 'te_google_note' },
   { id: 'mymemory', nameKey: 'te_mymemory', noteKey: 'te_mymemory_note' },
   // 第 570 项：'tencent'（腾讯交互翻译）整条移除 —— 官方 transmart 主机 80/443 全不通、

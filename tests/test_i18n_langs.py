@@ -140,7 +140,9 @@ class TestI18n(unittest.TestCase):
         # 1567：macOS v0.9.96 —— 索引范围提示 / Quick Look / 完全磁盘访问 /
         #       登录启动 / 关闭双击热键；旧检查值 1425 已落后于实际词条，
         #       本次五语言各新增 11 键后统一到 1567。
-        self.assertEqual(1567, len(self.D['ZH']))
+        # 1569：macOS v0.9.97 —— 聚合翻译新增免密钥 Bing/Edge 引擎
+        #       （te_edge / te_edge_note 两个键）。
+        self.assertEqual(1569, len(self.D['ZH']))
         for n in ('EN', 'ES', 'PT', 'HI'):
             self.assertEqual(len(self.D['ZH']), len(self.D[n]), n)
 

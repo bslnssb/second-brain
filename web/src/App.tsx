@@ -291,9 +291,16 @@ function Snip({ text }: { text: string }) {
   )
 }
 
-function MacAccessBanner() {
+function MacAccessBanner({ files, onReady }: { files: number; onReady?: () => void }) {
   const [needed, setNeeded] = useState(false)
   const [hidden, setHidden] = useState(false)
+  const [rescuing, setRescuing] = useState(false)
+  const sawNeeded = useRef(false)
+  const rescued = useRef(false)
+  const filesRef = useRef(files)
+  const readyRef = useRef(onReady)
+  filesRef.current = files
+  readyRef.current = onReady
   useEffect(() => {
     let alive = true
     const check = async () => {
@@ -303,7 +310,30 @@ function MacAccessBanner() {
       if (!api?.full_disk_access_status) return
       try {
         const st = await api.full_disk_access_status()
-        if (alive) setNeeded(!!st?.needed)
+        const need = !!st?.needed
+        if (alive) setNeeded(need)
+        if (need) {
+          sawNeeded.current = true
+          return
+        }
+        // 用户刚在系统设置里点了「允许」：首启扫描往往已经带着 7 条失败记录
+        // 结束了（first_run_need 只看 files==0，不会再触发）。这里补一次全量，
+        // 否则界面会永远停在「7 个文件」。只补一次，避免空目录反复扫。
+        if (!sawNeeded.current || rescued.current || filesRef.current >= 1000) return
+        rescued.current = true
+        setRescuing(true)
+        try {
+          await fetch('/api/firstrun', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'Sec-Fetch-Site': 'same-origin' },
+            body: '{}',
+          })
+          readyRef.current?.()
+        } catch {
+          /* 下一轮统计还会刷新，失败不弹错 */
+        } finally {
+          if (alive) setRescuing(false)
+        }
       } catch {
         /* 桥没准备好：下一轮再试 */
       }
@@ -325,6 +355,7 @@ function MacAccessBanner() {
       <div className="min-w-0 flex-1">
         <div className="font-medium">{t('mac_fda_title')}</div>
         <div className="mt-0.5 leading-5 opacity-80">{t('mac_fda_desc')}</div>
+        {rescuing && <div className="mt-1 text-[11.5px] opacity-70">{t('ob_sub_running')}</div>}
       </div>
       <button
         type="button"
@@ -1468,6 +1499,28 @@ export default function App() {
     setReload((x) => x + 1)
   }, [])
 
+  // 用户刚放行「完全磁盘访问」后，后端会再跑一次全量扫描；页脚不是实时推送，
+  // 这里在 20 秒内多问几次，让 7 → 14,969 自己跳过来。
+  const refreshAfterPermission = useCallback(() => {
+    let n = 0
+    const tick = () => {
+      api<Stats>('/api/stats').then(setStats).catch(() => {})
+      n += 1
+      if (n < 10) window.setTimeout(tick, 2000)
+    }
+    tick()
+    setReload((x) => x + 1)
+  }, [])
+
+  // 索引总数不是推送式接口；后台补正文/补全盘时也会变，低频轮询让页脚不至于一直
+  // 停在旧数字（尤其 Mac 首启授权后）。
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      api<Stats>('/api/stats').then(setStats).catch(() => {})
+    }, 15000)
+    return () => window.clearInterval(id)
+  }, [])
+
   // 搜索：两种来源并行——文件名索引（/api/files，快、量大）与正文命中（/api，带相关度）
   useEffect(() => {
     const my = ++seq.current
@@ -2513,7 +2566,7 @@ export default function App() {
       {/* 第 532 项：普通权限时的「满血提示」—— 一次性、可延后、可永久闭嘴。
           macOS 没有 USN / 管理员提权这套，P6g 直接不渲染。 */}
       {!isMac && <AdminBanner />}
-      {isMac && <MacAccessBanner />}
+      {isMac && <MacAccessBanner files={stats?.files ?? 0} onReady={refreshAfterPermission} />}
 
       {/* 第 571 项：连续启动失败后的安全模式说明（只在安全模式那一次出现） */}
       <SafeModeBanner />

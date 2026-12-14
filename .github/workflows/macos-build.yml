@@ -27,7 +27,7 @@ jobs:
     name: build ${{ matrix.arch }}
     runs-on: ${{ matrix.os }}
     env:
-      MAC_VERSION: '0.9.96'
+      MAC_VERSION: '0.9.97'
     strategy:
       fail-fast: false
       matrix:
@@ -78,8 +78,7 @@ jobs:
           test -s dist/se/baidu.png
           test -s dist/manual.html
 
-      - name: 生成 .icns（没有就是默认图标，不拦构建）
-        continue-on-error: true
+      - name: 生成 .icns（Dock / Finder / 菜单栏共用，缺了就红）
         run: |
           mkdir -p build/icon.iconset
           for spec in 16:16x16 32:16x16@2x 32:32x32 64:32x32@2x 128:128x128 256:128x128@2x 256:256x256 512:256x256@2x 512:512x512 1024:512x512@2x; do
@@ -88,6 +87,7 @@ jobs:
             sips -z "$size" "$size" assets/icon_preview.png --out "build/icon.iconset/icon_${name}.png" >/dev/null
           done
           iconutil -c icns build/icon.iconset -o assets/icon.icns
+          test -s assets/icon.icns
 
       - name: 平台契约与 OCR 单测（硬门禁）
         run: |
@@ -171,7 +171,7 @@ jobs:
 
           ping = load('ping')
           assert ping['app'] == 'second-brain'
-          assert ping.get('ver') == 'v0.9.96', ping.get('ver')
+          assert ping.get('ver') == 'v0.9.97', ping.get('ver')
           assert ping.get('platform') == 'darwin', ping.get('platform')
           assert 'state' in load('status')
           assert load('stats').get('ok') is True
@@ -234,7 +234,7 @@ jobs:
 
           ping = load('ping')
           assert ping['app'] == 'second-brain'
-          assert ping.get('ver') == 'v0.9.96', ping.get('ver')
+          assert ping.get('ver') == 'v0.9.97', ping.get('ver')
           assert ping.get('platform') == 'darwin', ping.get('platform')
           assert 'state' in load('status')
           assert load('stats').get('ok') is True
@@ -316,7 +316,19 @@ jobs:
           mkdir -p dist/dmg-root
           cp -R dist/Memex.app dist/dmg-root/
           ln -s /Applications dist/dmg-root/Applications
-          hdiutil create -volname Memex -srcfolder dist/dmg-root -ov -format UDZO "dist/Memex-v${MAC_VERSION}-macOS-${{ matrix.arch }}.dmg"
+          cat > "dist/dmg-root/安装说明.txt" <<EOF
+          Memex ${MAC_VERSION} (${{ matrix.arch }})
+
+          macOS 应用没有 Windows 那种“选择安装路径”的安装向导。
+          把 Memex.app 拖到右侧 Applications 文件夹即可完成安装。
+
+          想放到其他位置也可以：拖到任意文件夹后双击运行；
+          首次打开若被 Gatekeeper 拦截，请右键 Memex.app → 打开。
+
+          首次启动请允许“桌面 / 文档 / 下载”访问；
+          要索引整个磁盘，请在“系统设置 → 隐私与安全性 → 完全磁盘访问”里勾选 Memex。
+          EOF
+          hdiutil create -volname "Memex ${MAC_VERSION}" -srcfolder dist/dmg-root -ov -format UDZO "dist/Memex-v${MAC_VERSION}-macOS-${{ matrix.arch }}.dmg"
           ls -lh dist/*.dmg
 
       - name: 上传 dmg
