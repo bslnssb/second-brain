@@ -350,6 +350,9 @@ def hotkey_arbitration():
     """
     me = os.getpid()
     kind = _my_instance_kind()
+    # 调试用：验证热键逻辑时强制本实例接管，不受同机其它实例影响。
+    if (os.environ.get('MEMEX_HOTKEY_FORCE') or '').strip() == '1':
+        return True, None
     peers = _memex_peers()
     apps = sorted([p for p in peers if p['kind'] == 'app'], key=lambda p: p['pid'])
     devs = sorted([p for p in peers if p['kind'] == 'dev'], key=lambda p: p['pid'])

@@ -29,6 +29,11 @@ DOUBLE_GAP = 0.60             # 两次按下之间最长间隔（macOS 默认双
 FIRE_COOLDOWN = 0.45
 POLL_INTERVAL = 0.025         # 25ms 轮询，双击手感足够，CPU 几乎为零
 
+# CGEventSourceCounterForEventType 的 eventType：kCGEventKeyDown。
+# 用它数「两次 Ctrl 之间有没有按过别的键」：轮询只看得到修饰键，
+# 看不到 A/C/V 这些字母键，导致 Ctrl+A 连按两次会被当成双击 Ctrl。
+KEYDOWN_EVENT = 10
+
 
 class MacHotkey:
     def __init__(self, on_summon, on_detail, log=None):
@@ -93,6 +98,14 @@ class MacHotkey:
                 '/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices')
             cg.CGEventSourceKeyState.restype = ctypes.c_bool
             cg.CGEventSourceKeyState.argtypes = [ctypes.c_int, ctypes.c_uint16]
+            try:
+                # 普通按键累计计数。修饰键走 flagsChanged、不进这个计数，
+                # 所以两次 Ctrl 之间差值 > 0 就说明用户按过字母键。
+                cg.CGEventSourceCounterForEventType.restype = ctypes.c_uint64
+                cg.CGEventSourceCounterForEventType.argtypes = [
+                    ctypes.c_uint32, ctypes.c_uint32]
+            except Exception as e:
+                self.log('按键计数 API 不可用，双击修饰键退回原判定：%r' % (e,))
             self._poll_api = cg
         except Exception as e:
             self.log('hotkey polling 初始化失败：%r' % (e,))
@@ -109,6 +122,7 @@ class MacHotkey:
         last_state_log = 0.0
         while not self._poll_stop.is_set():
             states = {}
+            kcount = None
             try:
                 for code in codes:
                     # kCGEventSourceStateHIDSystemState(=1) 读的是硬件层键态，
@@ -117,6 +131,11 @@ class MacHotkey:
                     states[code] = bool(
                         self._poll_api.CGEventSourceKeyState(1, code)
                         or self._poll_api.CGEventSourceKeyState(0, code))
+                try:
+                    kcount = int(self._poll_api.CGEventSourceCounterForEventType(
+                        1, KEYDOWN_EVENT))
+                except Exception:
+                    kcount = None
                 if first:
                     self.log('hotkey polling ready: ctrl=%r alt=%r' % (
                         states.get(59) or states.get(62),
@@ -152,7 +171,7 @@ class MacHotkey:
                 # 之后双击 Ctrl / Alt 完全没有反应，界面看起来像"热键失灵"。
                 # 包一层，线程永不死。
                 try:
-                    self._modifier(code, down, now)
+                    self._modifier(code, down, now, kcount)
                 except Exception as e:
                     self.log('热键状态处理异常（线程继续）：%r' % (e,))
             time.sleep(POLL_INTERVAL)
@@ -271,23 +290,35 @@ class MacHotkey:
         except Exception as e:
             self.log('hotkey event 处理失败：%r' % (e,))
 
-    def _modifier(self, code, down, now):
-        st = self._state.setdefault(code, {'down': False, 'press': 0.0, 'release': 0.0})
+    def _modifier(self, code, down, now, kcount=None):
+        st = self._state.setdefault(
+            code, {'down': False, 'press': 0.0, 'release': 0.0, 'kcount': None})
         if down and not st['down']:
             st['down'] = True
             # 第一次抬起后，第二次按下必须落在 DOUBLE_GAP 内
             gap_rel = (now - st['release']) if st['release'] else -1.0
             gap_press = (now - st['press']) if st['press'] else -1.0
+            # 两次 Ctrl 之间如果按过字母键（Ctrl+A / Ctrl+C 连按），不算双击。
+            # 轮询只看得到修饰键，没有这一步的话「Ctrl+A、Ctrl+A」必然误触。
+            keys_between = None
+            if kcount is not None and st['kcount'] is not None:
+                keys_between = kcount - st['kcount']
+            combo_used = bool(keys_between)   # None / 0 都按「没按过」处理
             if st['press'] and st['release'] and gap_rel <= DOUBLE_GAP \
-                    and gap_press <= DOUBLE_GAP * 2:
+                    and gap_press <= DOUBLE_GAP * 2 and not combo_used:
                 st['press'] = 0.0
+                st['kcount'] = kcount
                 self.log('double modifier detected: code=%s gap=%.3f press_gap=%.3f mode=%s/%s' % (
                     code, gap_rel, gap_press, self.summon_mode, self.detail_mode))
                 self._fire_for_modifier(code)
             else:
+                if combo_used:
+                    # 中间夹了别的键：把它当成「一次性组合键」，直接重新开始计数。
+                    st['release'] = 0.0
                 st['press'] = now
-                self.log('modifier down: code=%s gap=%.3f press_gap=%.3f mode=%s/%s' % (
-                    code, gap_rel, gap_press, self.summon_mode, self.detail_mode))
+                st['kcount'] = kcount
+                self.log('modifier down: code=%s gap=%.3f press_gap=%.3f combo=%r mode=%s/%s' % (
+                    code, gap_rel, gap_press, keys_between, self.summon_mode, self.detail_mode))
         elif (not down) and st['down']:
             st['down'] = False
             st['release'] = now
