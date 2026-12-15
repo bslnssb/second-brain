@@ -1793,6 +1793,21 @@ export default function App() {
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       const typing = ['INPUT', 'TEXTAREA', 'SELECT'].includes((e.target as HTMLElement)?.tagName)
+      // macOS 原生 Ctrl+A 是 Emacs 的「移到行首」，全选是 Cmd+A。
+      // 从 Windows 过来的用户按 Ctrl+A 想全选，光标却跳行首；
+      // 连按两次时还会落到系统默认处理上，把文本弄丢（截图识字文本框可复现）。
+      // 这里只在输入框内把 Ctrl+A 明确映射成全选并吃掉默认行为，Cmd+A 保持原生。
+      if (typing && e.ctrlKey && !e.metaKey && !e.altKey && !e.shiftKey
+          && e.key.toLowerCase() === 'a') {
+        const el = e.target as HTMLInputElement | HTMLTextAreaElement | null
+        if (el && typeof el.setSelectionRange === 'function') {
+          e.preventDefault()
+          try {
+            el.setSelectionRange(0, (el.value || '').length)
+          } catch {}
+          return
+        }
+      }
       if ((e.ctrlKey || e.metaKey) && e.key === ',') {
         // macOS 肌肉记忆：Cmd+, 打开设置。Windows 的 Ctrl+, 同样可用。
         e.preventDefault()

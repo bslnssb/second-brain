@@ -323,6 +323,19 @@ def _memex_peers():
         import subprocess
         out = subprocess.run(['ps', '-axo', 'pid=,command='],
                              capture_output=True, text=True, timeout=5).stdout
+        # 只要 pid→可执行名。启动脚本的 shell（zsh -c "... nohup python
+        # app_mac.py ...") 命令行里同样含 'app_mac.py'，只按命令行匹配会把
+        # 它当成第二个实例，真正在跑的实例于是「让出热键」，双击 Ctrl 全无
+        # 反应。用可执行名区分：只有 python / Memex 本体才算实例。
+        comms = {}
+        for ln2 in subprocess.run(['ps', '-axo', 'pid=,comm='],
+                                  capture_output=True, text=True, timeout=5).stdout.splitlines():
+            p2 = ln2.strip().split(None, 1)
+            if len(p2) == 2:
+                try:
+                    comms[int(p2[0])] = p2[1]
+                except ValueError:
+                    pass
     except Exception:
         return peers
     for ln in out.splitlines():
@@ -339,7 +352,9 @@ def _memex_peers():
         if '/Contents/MacOS/Memex' in cmd:
             peers.append({'pid': pid, 'kind': 'app', 'cmd': cmd[:200]})
         elif 'app_mac.py' in cmd:
-            peers.append({'pid': pid, 'kind': 'dev', 'cmd': cmd[:200]})
+            base = os.path.basename(comms.get(pid, '') or '').lower()
+            if base.startswith('python') or base.startswith('memex'):
+                peers.append({'pid': pid, 'kind': 'dev', 'cmd': cmd[:200]})
     return peers
 
 
