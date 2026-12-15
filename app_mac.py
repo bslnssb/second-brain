@@ -507,6 +507,8 @@ class MacApi:
         self.hotkey = None
         # 热键让出时的说明（另一个实例持有），/api/env 与设置页要用。
         self.hotkey_foreign = None
+        # 快搜窗被用户手动拖到的位置（cocoa 原点）；None = 每次唤出回屏幕上方居中
+        self._quick_pos = None
         self._quitting = False
         self.status_item = None
         self._status_target = None
@@ -800,7 +802,9 @@ class MacApi:
             x, y = _quick_origin(QUICK_W, self._quick_h or QUICK_MIN_H)
 
             def _frame():
-                native.setFrame_display_(_quick_ns_rect(QUICK_W, self._quick_h or QUICK_MIN_H), True)
+                native.setFrame_display_(_quick_ns_rect(
+                    QUICK_W, self._quick_h or QUICK_MIN_H,
+                    getattr(self, '_quick_pos', None)), True)
                 try:
                     native.setAlphaValue_(1.0)
                 except Exception:
@@ -858,7 +862,8 @@ class MacApi:
                     # 复核时用页面刚报到的高度，不要写死：唤出瞬间页面还在算
                     # 空态高度，此时钉一个固定值会把窗口从 120 又拉回 430。
                     _h = self._quick_h or QUICK_MIN_H
-                    native.setFrame_display_(_quick_ns_rect(QUICK_W, _h), True)
+                    native.setFrame_display_(_quick_ns_rect(
+                        QUICK_W, _h, getattr(self, '_quick_pos', None)), True)
                     f = native.frame()
                     _log('快搜窗几何复核：%dx%d @%d,%d' % (
                         int(f.size.width), int(f.size.height),
@@ -1656,6 +1661,67 @@ class QuickApi:
 
     def __init__(self, host: MacApi) -> None:
         self._host = host
+        # 拖动锚点：[x, y]，Cocoa 屏幕坐标（左下原点）。每次 pointerdown 重取。
+        self._drag_origin = None
+
+    def _on_main(self, fn) -> None:
+        """把 AppKit 调用送回主线程。非主线程碰 NSWindow 会静默卡死渲染事务。"""
+        if threading.current_thread() is threading.main_thread():
+            try:
+                fn()
+            except Exception as e:
+                _log('快搜窗主线程调用失败：%r' % (e,))
+            return
+        try:
+            from PyObjCTools import AppHelper
+            AppHelper.callAfter(fn)
+        except Exception as e:
+            _log('快搜窗 callAfter 失败：%r' % (e,))
+
+    # 拖动：页面在 pointerdown 时 drag_begin() 记锚点，pointermove 每帧
+    # drag_by(dx, dy) 按**位移增量**挪窗。这里故意不用 Windows 版那套
+    # 「绝对屏幕坐标 + devicePixelRatio」：Cocoa 是左下原点，Retina 下
+    # 前端 screenX 和点也未必 1:1，换算错一次窗口就会跳到半屏外。
+    def drag_begin(self):
+        def _do():
+            try:
+                w2 = self._host.quick_window
+                native = getattr(w2, 'native', None) if w2 is not None else None
+                if native is None:
+                    return
+                f = native.frame()
+                self._drag_origin = [float(f.origin.x), float(f.origin.y)]
+            except Exception as e:
+                _log('快搜窗 drag_begin 失败：%r' % (e,))
+        self._on_main(_do)
+        return True
+
+    def drag_by(self, dx=0, dy=0):
+        try:
+            dx = float(dx or 0)
+            dy = float(dy or 0)
+        except Exception:
+            return False
+
+        def _do():
+            try:
+                w2 = self._host.quick_window
+                native = getattr(w2, 'native', None) if w2 is not None else None
+                if native is None:
+                    return
+                if not self._drag_origin:
+                    f = native.frame()
+                    self._drag_origin = [float(f.origin.x), float(f.origin.y)]
+                # 页面 y 向下增大，Cocoa y 向上增大，所以是 base_y - dy
+                nx = self._drag_origin[0] + dx
+                ny = self._drag_origin[1] - dy
+                native.setFrameOrigin_((nx, ny))
+                # 记住用户手动拖到的位置：下次唤出沿用，不再弹回屏幕居中
+                self._host._quick_pos = [nx, ny]
+            except Exception as e:
+                _log('快搜窗 drag_by 失败：%r' % (e,))
+        self._on_main(_do)
+        return True
 
     # 窗口本体
     def hide(self):
@@ -1688,7 +1754,8 @@ class QuickApi:
                     native = getattr(w2, 'native', None) if w2 is not None else None
                     if native is None:
                         return
-                    native.setFrame_display_(_quick_ns_rect(QUICK_W, h), True)
+                    native.setFrame_display_(_quick_ns_rect(
+                        QUICK_W, h, getattr(self._host, '_quick_pos', None)), True)
                 except Exception as e:
                     _log('快搜窗 resize 应用失败：%r' % (e,))
             if threading.current_thread() is threading.main_thread():
@@ -1813,12 +1880,15 @@ def _quick_origin(w: int, h: int) -> tuple:
     return (120, 140)
 
 
-def _quick_ns_rect(w: int, h: int):
-    """快搜窗在 cocoa 坐标系里的目标 NSRect（左上角距屏幕顶 140）。
+def _quick_ns_rect(w: int, h: int, pos=None):
+    """快搜窗在 cocoa 坐标系里的目标 NSRect（默认左上角距屏幕顶 140）。
 
     pywebview 的 create_window(x=, y=) 收的是「距顶」，但 NSWindow.setFrame 走
     cocoa 的原生坐标（原点在左下）。混用会把窗口丢到屏幕下半部分，所以这里
     统一按 visibleFrame 换算出 ns rect。
+
+    pos 是用户手动拖到的地方（cocoa 原点）；给了就沿用，但夹到可见区内，
+    免得换显示器/改分辨率后窗口跑到屏幕外再也点不到。
     """
     from Foundation import NSMakeRect
     try:
@@ -1826,6 +1896,15 @@ def _quick_ns_rect(w: int, h: int):
         scr = NSScreen.mainScreen()
         if scr is not None:
             f = scr.visibleFrame()
+            if pos:
+                try:
+                    px = float(pos[0])
+                    py = float(pos[1])
+                    px = max(f.origin.x, min(px, f.origin.x + f.size.width - w))
+                    py = max(f.origin.y, min(py, f.origin.y + f.size.height - h))
+                    return NSMakeRect(px, py, w, h)
+                except Exception:
+                    pass
             x = f.origin.x + (f.size.width - w) / 2
             y = f.origin.y + f.size.height - 140 - h
             return NSMakeRect(x, y, w, h)

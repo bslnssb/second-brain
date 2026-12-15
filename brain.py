@@ -27710,16 +27710,37 @@ function bindDrag(el){
       return;
     }
     var base = null, ax = e.screenX, ay = e.screenY, lax = ax, lay = ay;
-    var dpr = window.devicePixelRatio || 1, pending = false;
+    var dpr = window.devicePixelRatio || 1, pending = false, lastAt = 0;
+    /* API 这个全局变量要等 pywebviewready 才有值，而 bindDrag 在脚本执行期
+       就挂在 body 上了——不能在挂载时判断能力，每次事件现取。 */
+    function apiNow(){ return API || (window.pywebview && window.pywebview.api) || null; }
     try{ el.setPointerCapture(e.pointerId); }catch(err){}
     function frame(){
       pending = false;
-      if(!base) return;
-      try{ API.drag_move(Math.round(base[0] + (lax - ax) * dpr),
-                         Math.round(base[1] + (lay - ay) * dpr)); }catch(err){}
+      var a = apiNow();
+      /* macOS：原生桥提供 drag_by，直接按位移增量挪窗（Cocoa 左下原点 + Retina
+         缩放对屏幕坐标换算很不友好，增量法两头都不需要）。 */
+      if(a && a.drag_by){
+        try{ a.drag_by(Math.round(lax - ax), Math.round(lay - ay)); }catch(err){}
+        return;
+      }
+      if(!base || !a) return;
+      try{ a.drag_move(Math.round(base[0] + (lax - ax) * dpr),
+                       Math.round(base[1] + (lay - ay) * dpr)); }catch(err){}
     }
     function onMove(ev){
       lax = ev.screenX; lay = ev.screenY;
+      var a = apiNow();
+      /* macOS 走同步直调，不排 requestAnimationFrame：窗口一跟着鼠标动，
+         WKWebView 的 rAF 就被节流甚至停摆，等下一帧等于永远不动。
+         位移按「相对起点的总量」算，丢帧也不会累计漂移。 */
+      if(a && a.drag_by){
+        var now2 = Date.now();
+        if(now2 - lastAt < 8) return;
+        lastAt = now2;
+        try{ a.drag_by(Math.round(lax - ax), Math.round(lay - ay)); }catch(err){}
+        return;
+      }
       if(!base || pending) return;
       pending = true;
       requestAnimationFrame(frame);
@@ -27737,8 +27758,11 @@ function bindDrag(el){
     window.addEventListener('pointerup', onUp, true);
     window.addEventListener('pointercancel', onUp, true);
     try{
-      if(API && API.drag_begin){
-        API.drag_begin().then(function(r){
+      var a0 = apiNow();
+      if(a0 && a0.drag_by){
+        a0.drag_begin();
+      } else if(a0 && a0.drag_begin){
+        a0.drag_begin().then(function(r){
           if(!r || typeof r[0] !== 'number') return;
           base = [r[0], r[1]];      /* 拿到窗口原点的时间点当锚点，避免起手一跳 */
           ax = lax; ay = lay;
