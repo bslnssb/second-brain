@@ -26,7 +26,7 @@ a.btn-primary{box-shadow:0 10px 26px -14px rgba(17,20,20,0.6)}
 .topbar a.btn-sm.bt-dl:hover{background:#2A62E8;box-shadow:0 3px 8px -1px rgba(4,20,20,0.3),0 12px 24px -8px rgba(13,20,20,0.6)}
 .grid-lines{background-image:linear-gradient(to right,rgba(255,255,255,0.05) 1px,transparent 1px),
                     linear-gradient(to bottom,rgba(255,255,255,0.05) 1px,transparent 1px)}
-.hero h1 .hl::after{background:linear-gradient(180deg,rgba(18,23,31,0.15),var(--mark))}
+.hero h1 .hl::after{background:linear-gradient(180deg,rgba(23,29,38,0.15),var(--mark))}
 .lead{color:#D3D9E3}
 .meta-row span::before{background:#1B222C}
 /* ---------- 示意窗 ---------- */
@@ -46,7 +46,6 @@ a.btn-primary{box-shadow:0 10px 26px -14px rgba(17,20,20,0.6)}
 .wname{color:#E9ECF2}
 .wpath{color:#A7AFBD}
 .wsnip{color:#D3D9E3}
-.wsnip mark,.wname mark{color:#E9ECF2}
 .tag-body{background:#171D26;color:#D3D9E3;border:1px solid #2A313B}
 .tag-scan{background:#12171F;color:#D3D9E3;border:1px solid #2A313B}
 .wsep{color:#A7AFBD}
@@ -98,7 +97,6 @@ p.body{color:#D3D9E3}
 .badge-note{color:#A7AFBD;background:#12171F;border:1px solid #2A313B}
 .ocr-out{background:#12171F}
 .ocr-txt{color:#D3D9E3}
-.ocr-txt .on{color:#E9ECF2}
 .note-box{background:#12171F}
 .note-box p{color:#D3D9E3}
 .spec .v{color:#D3D9E3}
@@ -378,7 +376,6 @@ p.body{color:#D3D9E3}
 .aiout{background:#12171F;border:1px solid #2A313B;box-shadow:0 12px 26px -20px rgba(10,20,20,0.6)}
 .aiout>b{color:#8FB0FF}
 .aiout p{color:#E9ECF2}
-.aiout mark{color:#E9ECF2}
 .aiout i{color:#A7AFBD}
 .aibox.hot .aistep{background:#17233C;color:#8FB0FF}
 /* ===== in-dialog 图文卡 ===== */

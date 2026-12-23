@@ -29,7 +29,7 @@
   --teal-soft:#EAF0FE;
   --amber:#A9552A;
   --amber-soft:#FBF0E7;
-  --mark:#FFF1B8;
+  --mark:#DCE8FF;
   --serif:"Noto Serif SC","Songti SC","STSong","Source Han Serif SC",serif;
   --sans:"Noto Sans SC","PingFang SC","Microsoft YaHei UI","Microsoft YaHei",system-ui,sans-serif;
   --mono:"JetBrains Mono","Cascadia Mono",Consolas,"SF Mono",Menlo,monospace;
@@ -127,7 +127,7 @@ a.btn-primary{background:var(--ink);color:#fff;font-weight:500;box-shadow:0 10px
 .hero h1 .hl{position:relative;white-space:nowrap;padding:0 .1em;z-index:0}
 .hero h1 .hl::after{
   content:"";position:absolute;left:0;right:0;bottom:.04em;height:.56em;
-  background:linear-gradient(180deg,rgba(255,241,184,.15),var(--mark));
+  background:linear-gradient(180deg,rgba(220,232,255,.15),var(--mark));
   z-index:-1;border-radius:3px;
 }
 .lead{font-size:16px;line-height:1.95;color:#4C5158;max-width:34em;margin:0 0 32px}
@@ -164,7 +164,7 @@ a.btn-primary{background:var(--ink);color:#fff;font-weight:500;box-shadow:0 10px
 .wname{font-size:13px;font-weight:500;color:#161A20;line-height:1.55;overflow-wrap:anywhere}
 .wpath{font-family:var(--mono);font-size:9px;color:#989FA9;margin-top:1px;overflow-wrap:anywhere}
 .wsnip{font-size:11px;color:#5A616B;line-height:1.65;margin-top:3px}
-.wsnip mark,.wname mark{background:var(--mark);color:#3B3010;border-radius:2px;padding:0 1px}
+.wsnip mark,.wname mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 1px}
 .tag{display:inline-block;font-family:var(--mono);font-size:8px;letter-spacing:.04em;padding:1px 4px;border-radius:2px;vertical-align:1px;margin-left:5px}
 .tag-body{background:#EFEAF8;color:#6444A2;border:1px solid #E4DAF5}
 .tag-scan{background:#FAEDE3;color:#98501C;border:1px solid #F2DCC8}
@@ -291,7 +291,7 @@ body.imgopen{overflow:hidden}
 .ocr-out .oh b{color:var(--teal);font-weight:400}
 .ocr-txt{font-family:var(--mono);font-size:11px;line-height:1.95;color:#5C6268}
 .ocr-txt div{margin-bottom:7px}
-.ocr-txt .on{background:var(--mark);color:#3B3010;border-radius:2px;padding:1px 3px}
+.ocr-txt .on{background:var(--mark);color:inherit;border-radius:2px;padding:1px 3px}
 .ocr-ok{margin-top:16px;padding-top:13px;border-top:1px dashed var(--line);display:flex;align-items:center;gap:8px;font-family:var(--mono);font-size:9px;letter-spacing:.06em;color:var(--teal)}
 .ocr-ok i{width:5px;height:5px;border-radius:50%;background:var(--teal);display:block}
 
@@ -982,7 +982,7 @@ html.js .rev.in{opacity:1;transform:none}
 .aiout{background:#fff;border:1px solid #C7DEDA;border-left:3px solid #0A34B8;border-radius:8px;padding:10px 12px 11px;margin-top:10px;box-shadow:0 12px 26px -20px rgba(10,52,184,.6)}
 .aiout>b{display:block;font-family:var(--mono);font-size:9.5px;letter-spacing:.14em;color:#0A34B8;margin-bottom:7px}
 .aiout p{margin:0;font-size:12.8px;line-height:1.82;color:#14161A}
-.aiout mark{background:var(--mark);color:#3B3010;border-radius:2px;padding:0 2px}
+.aiout mark{background:var(--mark);color:inherit;border-radius:2px;padding:0 2px}
 .aiout i{display:block;margin-top:8px;font-style:normal;font-family:var(--mono);font-size:9.5px;color:#8B9099}
 .aibox.hot .aistep{background:#EAF0FE;border-radius:6px;padding:6px 9px;margin-top:12px;color:#0A34B8}
 
@@ -1216,11 +1216,12 @@ html.js .rev.in{opacity:1;transform:none}
       <span class="brand-txt"><b>Memex</b><span>LOCAL INDEX</span></span>
     </a>
     <nav class="nav">
-      <a href="quick.html" class="on"><em>01</em>快搜窗</a>
-      <a href="detail.html"><em>02</em>详情窗</a>
-      <a href="ai.html"><em>03</em>与 AI</a>
-      <a href="index.html#extras"><em>04</em>顺手六件</a>
-    </nav>
+<a href="quick.html" class="on">快搜窗</a>
+<a href="detail.html">详情窗</a>
+<a href="ai.html">与 AI</a>
+<a href="pricing.html">定价</a>
+<a href="roadmap.html">路线图</a>
+</nav>
     
     <a class="btn btn-primary btn-sm bt-dl" href="download.html"><span class="bt-full">下载 Windows 版</span><span class="bt-short">下载</span></a>
   </div>

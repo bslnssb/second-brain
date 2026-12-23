@@ -14,9 +14,9 @@ body{background:#0E131A;color:#E9ECF2}
 /* 顶栏 */
 .topbar{background:rgba(18,23,31,0.86)}
 .brand .sub{color:#A7AFBD}
-.nav a{color:#D3D9E3}
-.nav a em{color:#7E8898}
-.nav a.on em{color:#A7AFBD}
+.nav a{color:#E9ECF2}
+.nav a:hover{color:#8FB0FF;background:#12171F}
+.nav a.on{color:#8FB0FF}
 .bt{background:linear-gradient(180deg,#2A62E8,#2A62E8);box-shadow:0 8px 20px -10px rgba(20,20,20,0.7)}
 /* Hero */
 .hero{background:linear-gradient(180deg,#12171F 0%,#12171F 62%,#12171F 100%)}
@@ -34,7 +34,7 @@ body{background:#0E131A;color:#E9ECF2}
 .cmpc.hot .cmpt i{box-shadow:0 0 0 3px rgba(20,20,20,0.14)}
 .cmpq{color:#E9ECF2;background:#12171F}
 .cmpc.hot .cmpq{background:#12171F;border:1px solid #2A313B}
-.cmpq b{background:#4A3F12}
+.cmpq b{background:#171D26}
 .cmpn{color:#A7AFBD}
 .cmpc.hot .cmpn{color:#D3D9E3}
 .step{background:#12171F}
@@ -45,7 +45,7 @@ body{background:#0E131A;color:#E9ECF2}
 .adapt{background:#12171F;border-top:1px solid #2A313B;border-bottom:1px solid #2A313B}
 .agrp h4{color:#A7AFBD}
 .chips span{background:#12171F;border:1px solid #2A313B;color:#E9ECF2;box-shadow:0 1px 2px rgba(17,20,20,0.03)}
-.chips span.hi{background:linear-gradient(180deg,#12171F,#171D26);border-color:#2A313B;color:#8FB0FF}
+.chips span.hi{background:linear-gradient(180deg,#1C3763,#172C50);border-color:#3F6FE0;color:#CFE0FF}
 .priv>div>p{color:#D3D9E3}
 .pl .tick{background:#12171F}
 .pl .tick svg{stroke:#D3D9E3}
@@ -68,7 +68,7 @@ body{background:#0E131A;color:#E9ECF2}
 .case .out{border:1px solid #2A313B;background:#12171F}
 .case .out .oh{color:#A7AFBD}
 .case .out .ob{color:#E9ECF2}
-.case .out .ob b{background:#4A3F12}
+.case .out .ob b{background:#171D26}
 .case .ref span{background:#12171F;border:1px solid #2A313B;color:#D3D9E3}
 .case .quest{border-left:2px solid #2A313B}
 .case .quest p{color:#A7AFBD}
