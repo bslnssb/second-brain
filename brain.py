@@ -17627,8 +17627,12 @@ def _settings_restore_backup(sp):
 
 
 def _default_hotkey_mode():
-    """默认快搜热键：macOS 用符合平台习惯的 ⌥Space，其它平台仍是双击 Ctrl。"""
-    return 'alt_space' if sys.platform == 'darwin' else 'double_ctrl'
+    """默认快搜热键全平台统一为双击 Ctrl，和官网宣传/使用手册一致。
+
+    macOS 的 ⌥Space、⌃Space 仍可在设置里选；但默认保持“双击 Ctrl”，避免
+    双端默认值分裂，也避免无辅助功能拦截键态时 ⌥Space 在后台输入框留下空格。
+    """
+    return 'double_ctrl'
 
 
 def _settings_read():

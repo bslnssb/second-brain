@@ -4,8 +4,8 @@
 Windows 的 hotkey.py 依赖低级键盘钩子和 RegisterHotKey，macOS 没有对应实现。
 这里统一轮询系统键态（CGEventSourceKeyState），修饰键和 Space 都能读：
 
-    alt_space     ⌥Space       → 唤出快搜（Mac 默认，符合 Mac 习惯）
-    double_ctrl   双击 Control → 唤出快搜
+    double_ctrl   双击 Control → 唤出快搜（默认，与 Windows/官网宣传统一）
+    alt_space     ⌥Space       → 可选（符合 Mac 习惯）
     double_alt    双击 Option  → 唤出详细搜索
     ctrl_space    ⌃Space       → 可选（注意可能与系统切换输入法冲突）
 
@@ -41,7 +41,7 @@ class MacHotkey:
         self.on_summon = on_summon
         self.on_detail = on_detail
         self.log = log or (lambda _m: None)
-        self.summon_mode = 'alt_space'
+        self.summon_mode = 'double_ctrl'
         self.detail_mode = 'double_alt'
         self._space_down = False
         self._monitor = None
@@ -54,8 +54,8 @@ class MacHotkey:
         self._trusted = False
 
     # ------------------------------------------------ 生命周期
-    def start(self, summon_mode='alt_space', detail_mode='double_alt'):
-        self.summon_mode = str(summon_mode or 'alt_space')
+    def start(self, summon_mode='double_ctrl', detail_mode='double_alt'):
+        self.summon_mode = str(summon_mode or 'double_ctrl')
         self.detail_mode = str(detail_mode or 'double_alt')
         # 所有模式（包括 ⌥Space / ⌃Space）都由轮询完成：CGEventSourceKeyState
         # 既能读修饰键也能读 Space，不需要辅助功能权限，也就不会出现「没授权
@@ -197,7 +197,7 @@ class MacHotkey:
 
     def set_modes(self, summon=None, detail=None):
         if summon is not None:
-            self.summon_mode = str(summon or 'alt_space')
+            self.summon_mode = str(summon or 'double_ctrl')
         if detail is not None:
             self.detail_mode = str(detail or 'double_alt')
         self.log('hotkey modes: summon=%s detail=%s' % (self.summon_mode, self.detail_mode))

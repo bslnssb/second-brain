@@ -2594,8 +2594,8 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   <div className="mt-0.5 text-[12px] leading-5 text-sub">{t('hotkey_mac_tip')}</div>
                   <div className="mt-3 grid gap-2 sm:grid-cols-2">
                     {[
-                      { mode: 'alt_space', title: t('hotkey_mac_quick'), label: '⌥ Space' },
                       { mode: 'double_ctrl', title: t('hotkey_mac_quick'), label: hkLabel('double_ctrl') },
+                      { mode: 'alt_space', title: t('hotkey_mac_quick'), label: '⌥ Space' },
                       { mode: 'ctrl_space', title: t('hotkey_mac_quick'), label: '⌃ Space' },
                     ].map((opt) => (
                       <button
@@ -2603,7 +2603,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                         type="button"
                         onClick={() => { void setSummonMode(opt.mode) }}
                         className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
-                          String(s.hotkey_mode || 'alt_space') === opt.mode
+                          String(s.hotkey_mode || 'double_ctrl') === opt.mode
                             ? 'border-accent bg-accent/10 text-accent'
                             : 'border-line bg-bg/40 text-ink hover:border-accent'
                         }`}
@@ -2641,7 +2641,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                       <div className="mt-0.5 text-[14px] font-medium">{t('hotkey_opt_off')}</div>
                     </button>
                   </div>
-                  {String(s.hotkey_mode || 'alt_space') === 'ctrl_space' && (
+                  {String(s.hotkey_mode || 'double_ctrl') === 'ctrl_space' && (
                     <div className="mt-2 rounded-lg border border-amber-300/50 bg-amber-50/60 px-2.5 py-1.5 text-[11.5px] leading-snug text-amber-800">
                       {t('hotkey_mac_ctrl_conflict')}
                     </div>

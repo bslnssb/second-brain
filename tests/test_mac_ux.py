@@ -50,11 +50,11 @@ class MacUpdateAssetTest(unittest.TestCase):
         self.assertEqual(arch, 'arm64')
 
 
-    def test_default_hotkey_mode_is_platform_aware(self):
-        with mock.patch.object(sys, 'platform', 'darwin'):
-            self.assertEqual(brain._default_hotkey_mode(), 'alt_space')
-        with mock.patch.object(sys, 'platform', 'win32'):
-            self.assertEqual(brain._default_hotkey_mode(), 'double_ctrl')
+    def test_default_hotkey_mode_matches_site_claim(self):
+        # 官网/手册统一宣传“双击 Ctrl”，macOS 默认值不能另起炉灶（⌥Space 仍可在设置选）。
+        for plat in ('darwin', 'win32'):
+            with mock.patch.object(sys, 'platform', plat):
+                self.assertEqual(brain._default_hotkey_mode(), 'double_ctrl')
 
     def test_mac_arch_normalization(self):
         with mock.patch.object(platform, 'machine', lambda: 'aarch64'):
@@ -139,9 +139,9 @@ class MacAutostartTest(unittest.TestCase):
 
 
 class MacHotkeyDefaultsTest(unittest.TestCase):
-    def test_default_is_alt_space_without_accessibility(self):
+    def test_default_is_double_ctrl_without_accessibility(self):
         hk = mac_hotkey.MacHotkey(lambda: None, lambda: None)
-        self.assertEqual(hk.summon_mode, 'alt_space')
+        self.assertEqual(hk.summon_mode, 'double_ctrl')
         self.assertEqual(hk.detail_mode, 'double_alt')
         st = hk.status()
         self.assertFalse(st['need_ax'])
@@ -151,6 +151,7 @@ class MacHotkeyDefaultsTest(unittest.TestCase):
         fired = []
         hk = mac_hotkey.MacHotkey(lambda: fired.append('summon'),
                                   lambda: fired.append('detail'))
+        hk.summon_mode = 'alt_space'
         hk._last_fire = {'summon': -1000.0, 'detail': -1000.0}
         alt_down = {58: True, 49: True}
         hk._check_space_combo(alt_down)
@@ -170,6 +171,7 @@ class MacHotkeyDefaultsTest(unittest.TestCase):
         fired = []
         hk = mac_hotkey.MacHotkey(lambda: fired.append('summon'),
                                   lambda: fired.append('detail'))
+        hk.summon_mode = 'alt_space'
         hk._last_fire = {'summon': -1000.0, 'detail': -1000.0}
         # 模拟轮询循环里的边沿检测
         hk._space_down = False
