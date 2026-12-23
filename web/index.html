@@ -1741,6 +1741,7 @@ html.js .rev.in{opacity:1;transform:none}
         <button type="button" data-lang="en">English</button>
         <button type="button" data-lang="hi">हिन्दी</button>
         <button type="button" data-lang="pt">Português (Brasil)</button>
+          <button type="button" data-lang="ja">日本語</button>
       </div>
     </div>
     <a class="bt-dl" href="download.html"><span class="bt-full">下载 Windows 版</span><span class="bt-short">下载</span></a>
@@ -2667,7 +2668,7 @@ html.js .rev.in{opacity:1;transform:none}
   window.MXSRC = setSrc;
   if (!(window.localStorage && localStorage.getItem('mx_lang'))) {
     var nav = (navigator.language || 'zh').toLowerCase();
-    if (nav.indexOf('zh') !== 0) setSrc('en');
+    if (nav.indexOf('en') === 0) setSrc('en');
   }
 })();
 </script>
@@ -2861,7 +2862,7 @@ html.js .rev.in{opacity:1;transform:none}
   setTimeout(sync,300);
 })();
 </script>
-<script src="assets/i18n.js?v=4"></script>
+<script src="assets/i18n.js?v=5"></script>
 <script>
 (function(){
   var dock=document.querySelector(".dock"); if(!dock) return;
