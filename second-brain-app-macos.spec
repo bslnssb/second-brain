@@ -9,6 +9,7 @@
 产物：
     dist/Memex.app
 """
+import os
 from pathlib import Path
 from PyInstaller.utils.hooks import collect_all
 
@@ -156,5 +157,7 @@ app = BUNDLE(
         'NSDownloadsFolderUsageDescription': 'Memex 读取“下载”中的文件，用于建立仅保存在本机的文件索引。',
         'NSRemovableVolumesUsageDescription': 'Memex 读取外接磁盘中的文件，用于建立仅保存在本机的文件索引。',
         'NSNetworkVolumesUsageDescription': 'Memex 读取网络磁盘中的文件，用于建立仅保存在本机的文件索引。',
+        # 构建身份：CI 传 MEMEX_BUILD=<ref>@<sha>，本地没传时写 local。
+        'MemexBuild': (os.environ.get('MEMEX_BUILD') or 'local')[:40],
     },
 )

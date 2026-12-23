@@ -7,6 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [mac-port-p6b, mac-port-p6b-x64]
+    tags: ['v*']
     paths:
       - 'app_mac.py'
       - 'second-brain-app-macos.spec'
@@ -28,6 +29,9 @@ jobs:
     runs-on: ${{ matrix.os }}
     env:
       MAC_VERSION: '0.9.99'
+      # 产物身份：分支/tag 名 @ commit sha。spec 会写进 Info.plist 的 MemexBuild，
+      # 以后不用再靠比对 MD5 猜「这份包是哪份代码打的」。
+      MEMEX_BUILD: ${{ github.ref_name }}@${{ github.sha }}
     strategy:
       fail-fast: false
       matrix:
@@ -43,6 +47,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+
+      - name: 计算产物身份（sha7）
+        id: buildid
+        run: echo "sha7=${GITHUB_SHA:0:7}" >> "$GITHUB_OUTPUT"
 
       - uses: actions/setup-python@v5
         with:
@@ -308,8 +316,17 @@ jobs:
 
       - name: ad-hoc 签名 + dmg
         run: |
-          codesign --force --deep --sign - dist/Memex.app
-          codesign --verify --deep --strict --verbose=2 dist/Memex.app || true
+          # 由内向外签：先把包内所有 .so / .dylib 逐个签好，最后再签 .app 本体。
+          # 不 --deep（Apple 已弃用，公证阶段会被拒）。
+          find dist/Memex.app \( -name '*.so' -o -name '*.dylib' \) -type f -print0 \
+            | xargs -0 codesign --force --sign -
+          codesign --force --sign - dist/Memex.app
+          # 不再 || true：签名验证失败必须红灯，不能「打了包但其实是旧档」也绿。
+          codesign --verify --deep --strict --verbose=2 dist/Memex.app
+          # 构建身份必须真的进包：spec 从 MEMEX_BUILD 写进 Info.plist 的 MemexBuild。
+          BUILT_ID="$(/usr/libexec/PlistBuddy -c 'Print :MemexBuild' dist/Memex.app/Contents/Info.plist)"
+          echo "MemexBuild=${BUILT_ID}"
+          test "${BUILT_ID}" = "${MEMEX_BUILD:0:40}"
           # DMG 里给 /Applications 快捷方式，Mac 用户打开后直接拖进去；
           # 这不是 Windows 式安装向导（macOS 正常应用都没有）。
           rm -rf dist/dmg-root
@@ -318,6 +335,8 @@ jobs:
           ln -s /Applications dist/dmg-root/Applications
           cat > "dist/dmg-root/安装说明.txt" <<EOF
           Memex ${MAC_VERSION} (${{ matrix.arch }})
+
+          构建：${MEMEX_BUILD:0:40}
 
           macOS 应用没有 Windows 那种“选择安装路径”的安装向导。
           把 Memex.app 拖到右侧 Applications 文件夹即可完成安装。
@@ -328,14 +347,14 @@ jobs:
           首次启动请允许“桌面 / 文档 / 下载”访问；
           要索引整个磁盘，请在“系统设置 → 隐私与安全性 → 完全磁盘访问”里勾选 Memex。
           EOF
-          hdiutil create -volname "Memex ${MAC_VERSION}" -srcfolder dist/dmg-root -ov -format UDZO "dist/Memex-v${MAC_VERSION}-macOS-${{ matrix.arch }}.dmg"
+          hdiutil create -volname "Memex ${MAC_VERSION}" -srcfolder dist/dmg-root -ov -format UDZO "dist/Memex-v${MAC_VERSION}-macOS-${{ matrix.arch }}-${{ steps.buildid.outputs.sha7 }}.dmg"
           ls -lh dist/*.dmg
 
       - name: 上传 dmg
         uses: actions/upload-artifact@v4
         with:
-          name: Memex-v${{ env.MAC_VERSION }}-macOS-${{ matrix.arch }}
-          path: dist/Memex-v${{ env.MAC_VERSION }}-macOS-${{ matrix.arch }}.dmg
+          name: Memex-v${{ env.MAC_VERSION }}-macOS-${{ matrix.arch }}-${{ steps.buildid.outputs.sha7 }}
+          path: dist/Memex-v${{ env.MAC_VERSION }}-macOS-${{ matrix.arch }}-${{ steps.buildid.outputs.sha7 }}.dmg
           if-no-files-found: error
           retention-days: 30
 
