@@ -52,6 +52,8 @@ import io
 
 import json
 
+import math
+
 import os
 
 import queue
@@ -7013,7 +7015,9 @@ def _xlsx_text(path: Path):
 
 def _csv_text(path: Path):
 
-    """CSV：按行读，保留「第 N 行」前缀，GBK/UTF-8 都认（Excel 导出的 CSV 常是 GBK）。"""
+    """CSV：按记录读，保留「第 N 行」前缀，GBK/UTF-8 都认（Excel 导出的 CSV 常是 GBK）。
+
+    用 csv.reader 处理引号/逗号/换行，别让 `"a,b",c` 被拆成两列。"""
 
     try:
 
@@ -7035,43 +7039,33 @@ def _csv_text(path: Path):
 
     total = 0
 
-    for i, line in enumerate(text.splitlines(), 1):
+    try:
 
-        line = line.strip()
+        for i, row in enumerate(csv.reader(io.StringIO(text)), 1):
 
-        if not line:
+            cells = [str(c).strip() for c in row]
 
-            continue
+            cells = [c for c in cells if c]
 
-        cells = [c.strip().strip('"') for c in line.split(',')]
+            if not cells:
 
-        line = '第 %d 行：%s' % (i, ' | '.join(c for c in cells if c))
+                continue
 
-        total += len(line)
+            line = '第 %d 行：%s' % (i, ' | '.join(cells))
 
-        if total > MAX_BODY:
+            total += len(line)
 
-            break
+            if total > MAX_BODY:
 
-        out.append(line)
+                break
+
+            out.append(line)
+
+    except csv.Error:
+
+        pass
 
     return '\n'.join(out)[:MAX_BODY] or None
-
-
-
-
-
-_COM_STATE = {}          # {'doc': True/False, 'xls': ..., 'ppt': ...}：探过一次就记住，别对 238 个文件重复撞墙
-
-
-
-_COM_PROGS = {'doc': ('Word.Application', 'Kwps.Application'),
-
-              'xls': ('Excel.Application', 'KET.Application'),
-
-              'ppt': ('PowerPoint.Application', 'KWPP.Application')}
-
-
 
 
 
@@ -13142,12 +13136,17 @@ def _qsize(num, unit):
 
         v = float(num)
 
-    except (TypeError, ValueError):
+        if not math.isfinite(v):
+
+            return None
+
+        n = int(v * _SU.get((unit or '').lower(), 1))
+
+    except (TypeError, ValueError, OverflowError):
 
         return None
 
-    return int(v * _SU.get((unit or '').lower(), 1))
-
+    return n
 
 
 # 第 229 项五轮：用户嘴里说的「格式名」→ 真扩展名。ext:word 不是 .word（根本
@@ -13318,9 +13317,15 @@ def parse_qsyn(q):
 
                 _op0, n1, u1, n2, u2 = m.groups()
 
-                syn['size'] = (_qsize(n1, u1), _qsize(n2, u2))
+                a = _qsize(n1, u1)
 
-                continue
+                b = _qsize(n2, u2)
+
+                if a is not None and b is not None:
+
+                    syn['size'] = (a, b)
+
+                    continue
 
             m = re.fullmatch(r'size:(>=|<=|>|<)?([0-9.]+)([kmgt]?)b?', low)
 
@@ -13330,19 +13335,17 @@ def parse_qsyn(q):
 
                 a = _qsize(n1, u1)
 
-                if op in ('>', '>='):
+                if a is not None:
 
-                    syn['size'] = (a, None)
+                    if op in ('<', '<='):
 
-                elif op in ('<', '<='):
+                        syn['size'] = (None, a)
 
-                    syn['size'] = (None, a)
+                    else:
 
-                else:
+                        syn['size'] = (a, None)
 
-                    syn['size'] = (a, None)
-
-                continue
+                    continue
 
         if low.startswith('dm:'):
 
@@ -13459,7 +13462,15 @@ def syn_ok(path, size, mtime, syn):
 
     if days and mtime:
 
-        if mtime < time.time() - days * 86400.0:
+        try:
+
+            cutoff = time.time() - days * 86400.0
+
+        except OverflowError:
+
+            cutoff = float('-inf')
+
+        if mtime < cutoff:
 
             return False
 
@@ -17228,11 +17239,15 @@ def _quick_names(dirs, budget=None, max_files=None):
 
                 try:
 
+                    before = con.total_changes if hasattr(con, 'total_changes') else None
+
                     con.executemany(
 
                         'INSERT OR IGNORE INTO files(path,name,dir,ext,size,mtime) '
 
                         'VALUES(?,?,?,?,?,?)', rows)
+
+                    inserted = (con.total_changes - before) if before is not None else len(rows)
 
                     for d in _parent_dirs(cur):
 
@@ -17244,6 +17259,8 @@ def _quick_names(dirs, budget=None, max_files=None):
 
                 except sqlite3.Error:
 
+                    inserted = 0
+
                     try:
 
                         con.rollback()
@@ -17252,7 +17269,7 @@ def _quick_names(dirs, budget=None, max_files=None):
 
                         pass
 
-                n += len(rows)
+                n += inserted
 
                 FIRST_RUN['files'] = n
 
@@ -17869,13 +17886,29 @@ def _settings_update(patch):
         # 第 462 项：先把「上一份有效配置」留档，再写新配置。
         # 断电只会看到旧文件或新文件；若新文件以后被外部原因写坏，
         # _settings_read() 能自动回滚到这里，而不是直接回到出厂默认。
+        # 写前校验：patch 必须能 JSON 往返后仍等于原值（拒绝 tuple / NaN / 不可序列化对象），
+
+        # 否则读回校验失败但文件已落盘，破坏「ok=False 时旧配置不变」的事务不变量。
+
+        try:
+
+            payload = json.dumps(d, ensure_ascii=False, indent=2, allow_nan=False)
+
+            if any(json.loads(payload).get(k) != v for k, v in patch.items()):
+
+                return False, d
+
+        except (TypeError, ValueError):
+
+            return False, d
+
         _settings_backup_current(sp)
 
         tmp = sp.with_name('settings.json.tmp-%d' % os.getpid())
 
         try:
 
-            tmp.write_text(json.dumps(d, ensure_ascii=False, indent=2), encoding='utf-8')
+            tmp.write_text(payload, encoding='utf-8')
 
             os.replace(tmp, sp)
 

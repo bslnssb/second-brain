@@ -460,8 +460,16 @@ class WatchAndQuickGeometryPropertyTest(unittest.TestCase):
             self.assertGreaterEqual(y, oy - 1e-6)
             self.assertLessEqual(y, oy + sh - h + 1e-6)
         else:
-            self.assertAlmostEqual(x, ox + (sw - w) / 2.0, places=6)
-            self.assertAlmostEqual(y, oy + sh - 140 - h, places=6)
+            exp_x = ox + (sw - w) / 2.0
+            exp_y = oy + sh - 140 - h
+            exp_x = max(ox, min(exp_x, ox + sw - w))
+            exp_y = max(oy, min(exp_y, oy + sh - h))
+            self.assertAlmostEqual(x, exp_x, places=6)
+            self.assertAlmostEqual(y, exp_y, places=6)
+        self.assertGreaterEqual(x, ox - 1e-6)
+        self.assertLessEqual(x + rw, ox + sw + 1e-6)
+        self.assertGreaterEqual(y, oy - 1e-6)
+        self.assertLessEqual(y + rh, oy + sh + 1e-6)
 
 
 class ExtractionAndRetryPropertyTest(unittest.TestCase):

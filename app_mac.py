@@ -2311,6 +2311,8 @@ def _quick_ns_rect(w: int, h: int, pos=None):
                     pass
             x = f.origin.x + (f.size.width - w) / 2
             y = f.origin.y + f.size.height - 140 - h
+            x = max(f.origin.x, min(x, f.origin.x + f.size.width - w))
+            y = max(f.origin.y, min(y, f.origin.y + f.size.height - h))
             return NSMakeRect(x, y, w, h)
     except Exception:
         pass
