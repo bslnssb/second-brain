@@ -56,10 +56,14 @@ jobs:
           python -m pip install -U pip wheel
           python -m pip install \
             pywebview onnxruntime pypdfium2 zstandard pillow numpy \
-            opencv-python-headless shapely pyclipper rapidocr omegaconf pypdf
+            opencv-python-headless shapely pyclipper rapidocr omegaconf pypdf \
+            -r tests/requirements-test.txt
 
       - name: 平台层契约测试（这一条是硬门禁：17 条本来就该在任何平台全绿）
         run: python -m unittest tests.test_plat_382 -v
+
+      - name: 历史 Bug 属性测试（Hypothesis 硬门禁）
+        run: python -m unittest tests.test_property_core tests.test_property_mac -v
 
       - name: 全量单测（report-only，结论写进 summary + annotation）
         run: |

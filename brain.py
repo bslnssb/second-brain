@@ -6637,15 +6637,17 @@ def _decode_text(raw: bytes):
 
             pass
 
-    for cut in range(4):                    # 截断可能切在多字节字符中间，回退几个字节再试
-
-        try:
-
-            return raw[:len(raw) - cut].decode('utf-8') if cut else raw.decode('utf-8')
-
-        except UnicodeDecodeError:
-
-            continue
+    try:
+        return raw.decode('utf-8')
+    except UnicodeDecodeError as e:
+        # 只处理「文件被截断在多字节 UTF-8 字符中间」这一种情况；
+        # 不能无条件往回砍 1~3 字节，否则 2 字节 GBK 单字（或 GBK 行尾）会被
+        # 砍成空串/半行还被当成 UTF-8 成功（属性测试在单字 CSV 上抓到）。
+        if e.reason == 'unexpected end of data' and e.start > 0:
+            try:
+                return raw[:e.start].decode('utf-8')
+            except UnicodeDecodeError:
+                pass
 
     try:
 

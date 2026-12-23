@@ -1,0 +1,2 @@
+# 属性测试依赖（tests/test_property_*.py）；CI 在 macos.yml 里安装
+hypothesis>=6.100
