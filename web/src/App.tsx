@@ -54,7 +54,7 @@ type Stats = { files: number; docs: number }
 const THUMB_EXT = ['png', 'jpg', 'jpeg', 'gif', 'webp', 'bmp', 'pdf', 'docx', 'xlsx', 'pptx']
 const APP_EXTS = ['.exe', '.lnk', '.bat', '.cmd', '.msi', '.appref-ms', '.url', '.ps1', '.app', '.pkg']
 
-type Row = Hit & { dn?: string; z?: number; d?: string; e?: string; b?: string; alts?: number; pin?: number; off?: boolean; sem?: number }
+type Row = Hit & { dn?: string; z?: number; d?: string; e?: string; b?: string; alts?: number; pin?: number; off?: boolean; sem?: number; src?: string }
 
 const sortLabel = (k: SortKey) => t('sort_' + k)
 
@@ -3080,9 +3080,14 @@ export default function App() {
                   <span className="min-w-0" title={r.dn || r.n}>
                     <span className="block truncate">
                       <Hi text={midName(String(r.dn || r.n || r.p.split(/[\\/]/).pop() || ''), 80)} q={q} />
-                      {scope === 'all' && !r.sem && (
+                      {scope === 'all' && !r.sem && r.src !== 'spotlight' && (
                         <span className="ml-1.5 rounded bg-card px-1 py-[1px] align-[1px] text-[9.5px] font-normal text-sub">
                           {r.ty === 'hit' ? t('match_body') : t('match_name')}
+                        </span>
+                      )}
+                      {r.src === 'spotlight' && (
+                        <span className="ml-1 rounded bg-accent/10 px-1 py-[1px] align-[1px] text-[9.5px] font-normal text-accent">
+                          {t('match_spotlight')}
                         </span>
                       )}
                       {r.sem && (

@@ -138,6 +138,64 @@ class MacAutostartTest(unittest.TestCase):
             self.assertIn('/Applications/Memex.app', text)
 
 
+class MacSpotlightBridgeTest(unittest.TestCase):
+    def setUp(self):
+        brain._SPOTLIGHT_CACHE.clear()
+
+    def test_non_mac_is_noop(self):
+        with mock.patch.object(sys, 'platform', 'win32'), \
+                mock.patch.object(brain.subprocess, 'run') as run:
+            self.assertEqual(brain.spotlight_search('invoice'), [])
+        self.assertFalse(run.called)
+
+    def test_mdfind_rows_are_normalized_and_cached(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            f = Path(td) / 'invoice_2026.txt'
+            f.write_text('hello', encoding='utf-8')
+            fake = subprocess.CompletedProcess(
+                args=[], returncode=0, stdout=str(f) + '\n', stderr='')
+            with mock.patch.object(sys, 'platform', 'darwin'), \
+                    mock.patch.object(brain, '_spotlight_bin', lambda: '/usr/bin/mdfind'), \
+                    mock.patch.object(brain.subprocess, 'run', return_value=fake) as run:
+                rows = brain.spotlight_search('invoice')
+                rows2 = brain.spotlight_search('invoice')  # 命中 20s TTL 缓存
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows2, rows)
+        self.assertEqual(rows[0]['src'], 'spotlight')
+        self.assertEqual(rows[0]['t'], 'file')
+        self.assertEqual(rows[0]['e'], 'txt')
+        self.assertEqual(rows[0]['s'], 5)
+        self.assertEqual(run.call_count, 1)
+        expr = ' '.join(run.call_args[0][0])
+        self.assertIn('kMDItemTextContent', expr)
+        self.assertIn('kMDItemFSName', expr)
+
+    def test_query_quotes_are_escaped_and_merge_dedupes(self):
+        import subprocess
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            a = Path(td) / 'a.txt'
+            b = Path(td) / 'b.txt'
+            a.write_text('a', encoding='utf-8')
+            b.write_text('b', encoding='utf-8')
+            fake = subprocess.CompletedProcess(
+                args=[], returncode=0,
+                stdout=str(a) + '\n' + str(a) + '\n' + str(b) + '\n', stderr='')
+            with mock.patch.object(sys, 'platform', 'darwin'), \
+                    mock.patch.object(brain, '_spotlight_bin', lambda: '/usr/bin/mdfind'), \
+                    mock.patch.object(brain.subprocess, 'run', return_value=fake) as run:
+                rows = brain.spotlight_search('a"b')
+        self.assertIn('\\"', run.call_args[0][0][-1])
+        self.assertEqual(len(rows), 2)
+        items = [{'p': str(a), 'n': 'a.txt'}]
+        with mock.patch.object(brain, 'spotlight_search', return_value=rows):
+            added = brain._spotlight_merge(items, 'x', 5)
+        self.assertEqual(added, 1)
+        self.assertEqual([x['p'] for x in items], [str(a), str(b)])
+
+
 class MacHotkeyDefaultsTest(unittest.TestCase):
     def test_default_is_double_ctrl_without_accessibility(self):
         hk = mac_hotkey.MacHotkey(lambda: None, lambda: None)

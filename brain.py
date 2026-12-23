@@ -2342,6 +2342,115 @@ def body_progress():
             'active': pend > 0}
 
 
+# ---------------------------------------------------------------- macOS Spotlight 桥
+# M-032：Mac 上有些文件不在 Memex 的扫描根/黑名单里，但系统 Spotlight 已经索引过。
+# 本地结果很少时用一次 `mdfind` 查询补几条（只查不扫盘，不常驻进程，带超时与 TTL 缓存），
+# 路径仍进打开白名单；它不是扫描替代品，只兜底「Memex 没有但 Spotlight 有」。
+_SPOTLIGHT_CACHE = {}
+_SPOTLIGHT_CACHE_MAX = 64
+_SPOTLIGHT_TTL = 20.0
+_SPOTLIGHT_TIMEOUT = 1.0
+
+
+def _spotlight_bin():
+    if os.path.exists('/usr/bin/mdfind'):
+        return '/usr/bin/mdfind'
+    try:
+        return shutil.which('mdfind') or ''
+    except Exception:
+        return ''
+
+
+def spotlight_search(q, limit=6, prefix=''):
+    """用 macOS 自带 Spotlight 查文件名/正文元数据，返回 Memex 行格式。"""
+    try:
+        if sys.platform != 'darwin':
+            return []
+        q = str(q or '').strip()
+        if len(q) < 2 or int(limit) <= 0:
+            return []
+        exe = _spotlight_bin()
+        if not exe:
+            return []
+        now = time.monotonic()
+        key = (q.lower(), str(prefix or '').lower())
+        hit = _SPOTLIGHT_CACHE.get(key)
+        if hit and now - hit[0] < _SPOTLIGHT_TTL:
+            return [dict(x) for x in hit[1][:limit]]
+        esc = q.replace('\\', '\\\\').replace('"', '\\"').replace('*', '\\*')
+        expr = ('(kMDItemFSName == "*%s*"cd || kMDItemDisplayName == "*%s*"cd '
+                '|| kMDItemTextContent == "*%s*"cd)') % (esc, esc, esc)
+        cmd = [exe]
+        if prefix and os.path.exists(prefix):
+            cmd += ['-onlyin', prefix]
+        cmd.append(expr)
+        p = subprocess.run(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                           timeout=_SPOTLIGHT_TIMEOUT, text=True,
+                           encoding='utf-8', errors='replace')
+        rows = []
+        seen = set()
+        for line in (p.stdout or '').splitlines():
+            path = line.strip()
+            if not path or path in seen:
+                continue
+            if '/Caches/' in path or '/.Trash/' in path or '/.Spotlight-V100/' in path:
+                continue
+            try:
+                if not os.path.exists(path):
+                    continue
+                st = os.stat(path)
+            except OSError:
+                continue
+            name = os.path.basename(path.rstrip('/')) or path
+            isdir = os.path.isdir(path)
+            ext = '' if isdir else os.path.splitext(name)[1].lower().lstrip('.')
+            rows.append({'p': path, 'n': name, 't': 'dir' if isdir else 'file',
+                         'e': ext, 'm': int(st.st_mtime),
+                         's': 0 if isdir else int(st.st_size),
+                         'z': 0 if isdir else int(st.st_size),
+                         'd': os.path.dirname(path), 'src': 'spotlight'})
+            seen.add(path)
+            if len(rows) >= max(int(limit), 1) * 2:
+                break
+        _SPOTLIGHT_CACHE[key] = (now, rows)
+        if len(_SPOTLIGHT_CACHE) > _SPOTLIGHT_CACHE_MAX:
+            old = sorted(_SPOTLIGHT_CACHE.items(), key=lambda kv: kv[1][0])
+            for k, _v in old[:len(_SPOTLIGHT_CACHE) - _SPOTLIGHT_CACHE_MAX]:
+                _SPOTLIGHT_CACHE.pop(k, None)
+        return [dict(x) for x in rows[:limit]]
+    except Exception:
+        return []
+
+
+def _spotlight_merge(items, q, slots, prefix=''):
+    """把 Spotlight 兜底行去重后补到 items 末尾，返回实际补了几条。"""
+    slots = int(slots)
+    if slots <= 0:
+        return 0
+    rows = spotlight_search(q, limit=max(slots * 2, slots), prefix=prefix)
+    if not rows:
+        return 0
+    seen = set()
+    for x in items:
+        p = str(x.get('p') or '')
+        if p:
+            seen.add(os.path.normcase(os.path.abspath(p)))
+    added = 0
+    for row in rows:
+        p = str(row.get('p') or '')
+        if not p:
+            continue
+        k = os.path.normcase(os.path.abspath(p))
+        if k in seen:
+            continue
+        seen.add(k)
+        items.append(row)
+        added += 1
+        if added >= slots:
+            break
+    return added
+
+
 def idx_status():
     """托盘菜单用的状态。pending 走 60 秒缓存，右键多少次都不卡。"""
     st = {'pause': bool(IDXMODE.get('pause')),
@@ -32671,6 +32780,23 @@ def make_server(port=8765):
 
                 items = sort_items(items, srt)
 
+                # M-032：Mac Spotlight 兜底。只在「纯关键词 + 本地结果很少」时查一次
+                # `mdfind`，避免每敲一个字都起进程；有明确语法/文件夹范围时不掺全局结果。
+                spot_n = 0
+                if (q and len(items) < 3 and st != 'busy'
+                        and not syn['content'] and not syn['ext']
+                        and syn['size'] == (None, None) and not syn['days']
+                        and not syn.get('since') and not syn.get('until')
+                        and not syn['folder'] and not pf):
+                    try:
+                        spot_n = _spotlight_merge(items, q, min(6, 6 - len(items)))
+                    except Exception:
+                        spot_n = 0
+                    if spot_n:
+                        if st == 'off':
+                            st = 'ok'
+                        allow_open([x['p'] for x in items if x.get('src') == 'spotlight'])
+
                 # 第 323 项：`q` 为空说明走的是「浏览最近文件」或「纯语法筛选（ext:pdf 这类）」，
                 # 这两条路以前一条都不验活 —— 删掉的图片还挂在列表里，点开就是打不开。
                 # 关键字那一路 `mini_search` 自己会验（top N 逐条 exists），这里不重复。
@@ -32712,6 +32838,7 @@ def make_server(port=8765):
                         allow_open([x['p'] for x in items if x.get('sem')])
 
                 body = json.dumps({'items': items, 'st': st, 'semantic_n': sem_n,
+                                   'spotlight_n': spot_n,
                                    'more': total > len(items)},
 
                                   ensure_ascii=False).encode()
@@ -32893,6 +33020,22 @@ def make_server(port=8765):
                                 (_pre_nc,)).fetchone() else 1
                     except Exception:
                         d['scope_cold'] = 0
+
+                # M-032：快搜窗同样在本地结果很少时补 Spotlight 兜底（见 spotlight_search）。
+                spot_m_n = 0
+                if (q and not scope and len(d.get('items') or []) < 3
+                        and not syn_m['content'] and not syn_m['ext']
+                        and syn_m['size'] == (None, None) and not syn_m['days']
+                        and not syn_m.get('since') and not syn_m.get('until')
+                        and not syn_m['folder']):
+                    try:
+                        cur = d.setdefault('items', [])
+                        spot_m_n = _spotlight_merge(cur, q, min(6, 6 - len(cur)))
+                    except Exception:
+                        spot_m_n = 0
+                    if spot_m_n:
+                        d['spotlight_n'] = spot_m_n
+                        d['n'] = len(d.get('items') or [])
 
 
                 if d['items']:
