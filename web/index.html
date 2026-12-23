@@ -419,12 +419,18 @@ body.imgopen{overflow:hidden}
 .key span{font-size:20px;font-weight:500;color:#ADB6C7;letter-spacing:.02em}
 .key.wide{width:520px}
 .key.wide span{font-size:15px;letter-spacing:.3em;color:#C9D0DC}
-.key.acc{background:linear-gradient(180deg,#3B6BFF 0%,#0D44E8 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.32),0 0 0 1px rgba(13,68,232,.45),0 12px 24px -12px rgba(13,68,232,.55),0 2px 4px rgba(13,68,232,.22)}
+.key.acc{background:linear-gradient(180deg,#3B6BFF 0%,#0D44E8 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.32),0 0 0 1px rgba(13,68,232,.45),0 12px 24px -12px rgba(13,68,232,.55),0 2px 4px rgba(13,68,232,.22);cursor:pointer;transition:transform .14s cubic-bezier(.3,.7,.4,1),box-shadow .14s ease}
 .key.acc span{color:#FFFFFF;font-weight:700;font-size:19px}
-.key.acc::after{content:"";position:absolute;inset:-2px;border-radius:13px;border:1.5px solid rgba(46,92,255,.35);animation:khalo 3s ease-out infinite}
-.key.press{animation:kpress 3.4s ease-in-out infinite}
+.key.acc::after{content:"";position:absolute;inset:-2px;border-radius:13px;border:1.5px solid rgba(46,92,255,.35);opacity:0;pointer-events:none}
+.key.acc.on::after{animation:khalo 1.3s ease-out infinite}
+.key.acc.on{transform:translateY(6px);background:linear-gradient(180deg,#2F5CE6 0%,#0A3ACB 100%);box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 0 0 1px rgba(13,68,232,.35),0 5px 12px -8px rgba(13,68,232,.4)}
 @keyframes khalo{0%{transform:scale(1);opacity:.55}58%{transform:scale(1.35);opacity:0}100%{transform:scale(1.35);opacity:0}}
-@keyframes kpress{0%,44%{transform:translateY(0);box-shadow:inset 0 1px 0 rgba(255,255,255,.32),0 0 0 1px rgba(13,68,232,.45),0 12px 24px -12px rgba(13,68,232,.55)}52%,62%{transform:translateY(6px);box-shadow:inset 0 1px 0 rgba(255,255,255,.25),0 0 0 1px rgba(13,68,232,.35),0 5px 12px -8px rgba(13,68,232,.4)}70%,100%{transform:translateY(0);box-shadow:inset 0 1px 0 rgba(255,255,255,.32),0 0 0 1px rgba(13,68,232,.45),0 12px 24px -12px rgba(13,68,232,.55)}}
+.ks[data-k]{cursor:pointer;border-radius:8px}
+.kbshort.hover .ks{opacity:.4}
+.kbshort.hover .ks.on{opacity:1}
+.ks.on .kbd2{animation:kbdpress 1s ease-in-out infinite;color:#2A62E8;border-color:#2A62E8}
+.ks.on .kbd2:nth-child(2){animation-delay:.16s}
+@keyframes kbdpress{0%,36%,100%{transform:translateY(0);box-shadow:0 2px 0 #E9EEF8,0 1px 2px rgba(16,26,56,.05)}46%,60%{transform:translateY(2px);box-shadow:0 0 0 #E9EEF8,0 0 0 3px rgba(46,92,255,.18)}}
 .kbhead{position:relative;z-index:2;margin:0;padding-left:clamp(0px,3vw,42px)}
 .kbhead h2{color:#0E1A35;font-size:32px;letter-spacing:-.01em;margin:0 0 14px;max-width:none;text-wrap:balance}
 .kbhead p{color:#78849C;font-size:14.5px;line-height:1.9;max-width:400px;margin:0}
@@ -435,7 +441,7 @@ body.imgopen{overflow:hidden}
 @media (max-width:1080px){.kbsplit{grid-template-columns:1fr;gap:14px}.kbwrap{height:360px;max-width:560px}.kb{--kbs:.56}.kbhead h2{font-size:28px}.kbhead p{max-width:560px}}
 @media (max-width:820px){.kbwrap{height:300px;max-width:470px}.kb{--kbs:.46}.kbsec{padding:64px 0}.kbhead h2{font-size:26px}}
 @media (max-width:560px){.kbwrap{height:222px;max-width:350px}.kb{--kbs:.34}.kbsec{padding:52px 0}.kbhead h2{font-size:22px}.kbhead p{font-size:13px}.kbshort{gap:9px;margin-top:20px}}
-@media (prefers-reduced-motion:reduce){.key.acc::after,.key.press{animation:none}}
+@media (prefers-reduced-motion:reduce){.key.acc::after,.ks .kbd2{animation:none!important}}
 .sc3grid{display:grid;grid-template-columns:repeat(3,1fr);gap:18px;width:min(1200px,calc(100vw - 48px));margin:0 auto}
 .sc3{
   background:#EFF4FE;border-radius:15px;padding:26px 24px 0;overflow:hidden;display:flex;flex-direction:column;transition:transform .22s ease,box-shadow .22s ease}
@@ -1917,8 +1923,8 @@ html.js .rev.in{opacity:1;transform:none}
         <h2>双击 Ctrl，它就在这儿</h2>
         <p>不用找图标，也不用切窗口。双击 Ctrl 唤出快搜，双击 Alt 直接开详情窗，Esc 收起。</p>
         <div class="kbshort">
-          <div class="ks"><span class="kbd2">Ctrl</span><span class="kbd2">Ctrl</span><b>快搜窗</b></div>
-          <div class="ks"><span class="kbd2">Alt</span><span class="kbd2">Alt</span><b>详情窗</b></div>
+          <div class="ks" data-k="ctrl"><span class="kbd2">Ctrl</span><span class="kbd2">Ctrl</span><b>快搜窗</b></div>
+          <div class="ks" data-k="alt"><span class="kbd2">Alt</span><span class="kbd2">Alt</span><b>详情窗</b></div>
           <div class="ks"><span class="kbd2">Esc</span><b>收起</b></div>
         </div>
       </div>
@@ -1957,8 +1963,8 @@ html.js .rev.in{opacity:1;transform:none}
             <div class="key"><span>B</span></div>
           </div>
           <div class="kbrow">
-            <div class="key acc press"><span>Ctrl</span></div>
-            <div class="key acc"><span>Alt</span></div>
+            <div class="key acc" data-k="ctrl"><span>Ctrl</span></div>
+            <div class="key acc" data-k="alt"><span>Alt</span></div>
             <div class="key wide"><span>SPACE</span></div>
           </div>
         </div>
@@ -1966,6 +1972,31 @@ html.js .rev.in{opacity:1;transform:none}
     </div>
   </div>
 </section>
+<script>
+(function(){
+  var kb=document.querySelector('.kb'), list=document.querySelector('.kbshort');
+  if(!kb||!list) return;
+  var keys=[].slice.call(kb.querySelectorAll('.key.acc[data-k]'));
+  var rows=[].slice.call(list.querySelectorAll('.ks[data-k]'));
+  var cur=null;
+  function show(k){
+    if(k===cur) return;
+    cur=k;
+    keys.forEach(function(el){ el.classList.toggle('on', el.getAttribute('data-k')===k); });
+    rows.forEach(function(el){ el.classList.toggle('on', el.getAttribute('data-k')===k); });
+    list.classList.toggle('hover', !!k);
+  }
+  function bind(el){
+    var k=el.getAttribute('data-k');
+    el.addEventListener('mouseenter', function(){ show(k); });
+    el.addEventListener('mouseleave', function(){ if(cur===k) show(null); });
+    el.addEventListener('click', function(e){
+      if(e.pointerType==='touch' || (e.sourceCapabilities && e.sourceCapabilities.firesTouchEvents)) show(cur===k?null:k);
+    });
+  }
+  keys.concat(rows).forEach(bind);
+})();
+</script>
 <section class="sec" id="scenes">
   <div class="wrap">
     <div class="scenes-head rev">
