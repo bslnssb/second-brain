@@ -7862,7 +7862,7 @@ def doc_mode(con):
     保证迁移在同一连接上完成时立刻翻成 v2。"""
     try:
         key = (id(con), str(DB))
-        if key in _DOC_MODE_V2:
+        if _DOC_MODE_V2.get(key) is con:
             return 'v2'
     except Exception:
         key = None
@@ -7878,13 +7878,13 @@ def doc_mode(con):
         if mode == 'v2' and key is not None:
             if len(_DOC_MODE_V2) > 256:
                 _DOC_MODE_V2.clear()
-            _DOC_MODE_V2.add(key)
+            _DOC_MODE_V2[key] = con
         return mode
     except Exception:
         return 'v1'
 
 
-_DOC_MODE_V2 = set()
+_DOC_MODE_V2 = {}
 
 
 _ZSTD = threading.local()
@@ -9764,7 +9764,7 @@ def _v2_scan_snapshot(con):
     stamp = (dv, tc)
     with _SCAN_SNAP_LOCK:
         got = _SCAN_SNAP.get(key)
-        if got is not None and got[0] == stamp:
+        if got is not None and got[0] == stamp and got[2] is con:
             return got[1]
     rows, chars, ok = [], 0, True
     try:
@@ -9781,12 +9781,12 @@ def _v2_scan_snapshot(con):
         rows.append((rid, path, low))
     if not ok:
         with _SCAN_SNAP_LOCK:
-            _SCAN_SNAP[key] = (stamp, None)
+            _SCAN_SNAP[key] = (stamp, None, con)
         return None
     with _SCAN_SNAP_LOCK:
         if len(_SCAN_SNAP) > 16:
             _SCAN_SNAP.clear()
-        _SCAN_SNAP[key] = (stamp, rows)
+        _SCAN_SNAP[key] = (stamp, rows, con)
     return rows
 
 def _v2_scan_rows(con, toks, limit):
