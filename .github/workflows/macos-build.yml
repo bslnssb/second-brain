@@ -289,7 +289,16 @@ jobs:
           res = call('/api/files?q=' + needle)
           names = [str(x.get('n') or '') for x in (res.get('items') or [])]
           assert any(needle in n for n in names), names
-          print('macOS frozen search smoke OK:', names[:3])
+          # 只查文件名不够：M-038 的根因是 macOS 大小写敏感导致正文 index() 把
+          # 所有 /Users/... 路径判成范围外，文件名索引照样能搜到，所以这里必须
+          # 查正文命中 + docs 计数，才能拦住「文件名有、正文全空」的回归。
+          body = call('/api?q=' + needle)
+          bpaths = [str(x.get('p') or '') for x in (body.get('hits') or [])]
+          assert any(needle in p for p in bpaths), ('body search missed', body)
+          env = call('/api/env')
+          ih = (env.get('info') or {}).get('index_health') or {}
+          assert int(ih.get('docs') or 0) >= 1, ih
+          print('macOS frozen search smoke OK:', names[:3], 'body hits:', bpaths[:3])
 
           # 实时索引不能只靠 /api/update 手动触发：往监听根里新建文件，
           # 等 FSEvents 自动进库，再搜回来。这个用例能抓住 watchdog 没打包、
