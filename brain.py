@@ -7850,12 +7850,22 @@ def _extract_subprocess(path: Path, timeout: float):
 
 
 def doc_mode(con):
+
     """这份库是「老结构」还是「压缩结构」。
 
     v1：docs 带 content 表（docs_content 存明文正文），snippet() 可用；
     v2：docs contentless + doc_rec 存 zstd 正文（体积评估 #2/#3）。
     两种都必须在运行期支持 —— 用户库只有迁移过才变 v2。
-    """
+
+    性能：v2 一旦建成就不会回退；高频调用（短文扫描每篇都会问一次）
+    缓存 v2 结果，避免每篇多跑两条 sqlite_master 查询。v1 不缓存，
+    保证迁移在同一连接上完成时立刻翻成 v2。"""
+    try:
+        key = (id(con), str(DB))
+        if key in _DOC_MODE_V2:
+            return 'v2'
+    except Exception:
+        key = None
     try:
         hit = con.execute(
             "SELECT 1 FROM sqlite_master WHERE name='doc_rec' LIMIT 1").fetchone()
@@ -7864,9 +7874,17 @@ def doc_mode(con):
         # 迁移中可能两张表并存：docs_content 还在就仍按老结构读
         old = con.execute(
             "SELECT 1 FROM sqlite_master WHERE name='docs_content' LIMIT 1").fetchone()
-        return 'v1' if old else 'v2'
+        mode = 'v1' if old else 'v2'
+        if mode == 'v2' and key is not None:
+            if len(_DOC_MODE_V2) > 256:
+                _DOC_MODE_V2.clear()
+            _DOC_MODE_V2.add(key)
+        return mode
     except Exception:
         return 'v1'
+
+
+_DOC_MODE_V2 = set()
 
 
 _ZSTD = threading.local()
@@ -9685,12 +9703,14 @@ def _search_sql(q, ext=None, pf=None, con=None):
 
 
 
-def _v2_snip(con, rid, toks, width=45):
+def _v2_snip(con, rid, toks, width=45, body=None, low=None):
     """v2 的片段：FTS 只给 rowid，正文要自己解压，再按第一个命中词取窗口。"""
-    body = doc_body_get(con, rid)
+    if body is None:
+        body = doc_body_get(con, rid)
     if not body:
         return ''
-    low = body.lower()
+    if low is None:
+        low = body.lower()
     pos = -1
     for t in toks:
         p = low.find(str(t).lower())
@@ -9723,13 +9743,85 @@ def _v2_ok(path, toks, ext=None, pf=None):
     return bool(body_toks)
 
 
-def _v2_scan_rows(con, toks, limit):
-    """短词（1 字 / AI / C 这类）在 v2 下只能解压后扫：9.6k 篇 ≈ 0.5s，够用。"""
-    out = []
-    for rid, path in con.execute('SELECT id, path FROM doc_rec ORDER BY id'):
-        body = doc_body_get(con, rid)
+_SCAN_SNAP = {}
+_SCAN_SNAP_MAX_CHARS = 24_000_000
+_SCAN_SNAP_LOCK = threading.Lock()
+
+def _v2_scan_snapshot(con):
+    """给短词扫描准备一份「已解压+小写」的快照；同一连接/同一数据版本复用。
+
+    短词（1 字 / AI / C）每次查询都要解压全表；缓存快照后，冷查询只解压一次，
+    后续查询只做内存子串匹配。超过 24M 字符不缓存，避免吃内存。"""
+    try:
+        dv = con.execute('PRAGMA data_version').fetchone()[0]
+    except Exception:
+        dv = -1
+    try:
+        tc = con.total_changes
+    except Exception:
+        tc = 0
+    key = (id(con), str(DB))
+    stamp = (dv, tc)
+    with _SCAN_SNAP_LOCK:
+        got = _SCAN_SNAP.get(key)
+        if got is not None and got[0] == stamp:
+            return got[1]
+    rows, chars, ok = [], 0, True
+    try:
+        cur = con.execute('SELECT id, path, z, n FROM doc_rec ORDER BY id')
+    except sqlite3.Error:
+        return None
+    for rid, path, z, n in cur:
+        body = _z_unpack(z, n)
         low = body.lower()
-        if all(str(t).lower() in low for t in toks):
+        chars += len(low)
+        if chars > _SCAN_SNAP_MAX_CHARS:
+            ok = False
+            break
+        rows.append((rid, path, low))
+    if not ok:
+        with _SCAN_SNAP_LOCK:
+            _SCAN_SNAP[key] = (stamp, None)
+        return None
+    with _SCAN_SNAP_LOCK:
+        if len(_SCAN_SNAP) > 16:
+            _SCAN_SNAP.clear()
+        _SCAN_SNAP[key] = (stamp, rows)
+    return rows
+
+def _v2_scan_rows(con, toks, limit):
+    """短词（1 字 / AI / C 这类）在 v2 下只能解压后扫：9.6k 篇 ≈ 0.5s，够用。
+
+    一次 SELECT 取回全表再逐行解压并缓存小写快照；旧实现每篇走
+    doc_body_get，额外做 doc_mode 的 sqlite_master 查询 + 单行 SELECT，
+    且每次查询都重新解压全库。"""
+    out = []
+    needles = [str(t).lower() for t in toks]
+    snap = _v2_scan_snapshot(con)
+    if snap is not None:
+        need = limit * 2
+        if len(needles) == 1:
+            needle = needles[0]
+            for rid, path, low in snap:
+                if needle in low:
+                    out.append((rid, path))
+                    if len(out) >= need:
+                        break
+        else:
+            for rid, path, low in snap:
+                if all(t in low for t in needles):
+                    out.append((rid, path))
+                    if len(out) >= need:
+                        break
+        return out
+    try:
+        rows = con.execute('SELECT id, path, z, n FROM doc_rec ORDER BY id')
+    except sqlite3.Error:
+        return out
+    for rid, path, z, n in rows:
+        body = _z_unpack(z, n)
+        low = body.lower()
+        if all(t in low for t in needles):
             out.append((rid, path))
             if len(out) >= limit * 2:
                 break
@@ -9754,18 +9846,24 @@ def _search_v2(con, q, limit, ext=None, path_filter=None):
             # trigram 索引只保证「三元组出现」，不保证词真的完整出现 —— 必须回扫确认
             if not all(str(t).lower() in low for t in toks):
                 continue
-            hits.append((path, _v2_snip(con, rid, toks)))
+            hits.append((path, _v2_snip(con, rid, toks, body=body, low=low)))
             if len(hits) >= want:
                 break
         return hits
 
     if not _need_like(q):
+        fts_ok = False
         try:
             rids = [r for (r,) in con.execute(
                 'SELECT rowid FROM docs WHERE docs MATCH ? ORDER BY rank LIMIT ?',
                 (_fts_query(q), want * 6))]
+            fts_ok = True
         except sqlite3.Error:
             rids = []
+        if fts_ok and not rids:
+            # trigram FTS 已覆盖 >=3 字符 token：MATCH 0 条说明全库没有完整词，
+            # 再走全量解压扫描是白烧 CPU（每个错词/冷门词都会扫全库）。
+            return []
         if rids:
             paths = dict(con.execute(
                 'SELECT id, path FROM doc_rec WHERE id IN (%s)'
@@ -13691,7 +13789,45 @@ def _v2_add_name_hits(con, q, hits, limit, ext=None, path_filter=None):
     return out
 
 
+_SEARCH_CACHE = {}
+_SEARCH_CACHE_LOCK = threading.Lock()
+
 def search_rows(con, q, limit=20, ext=None, path_filter=None, with_name=True):
+    """带结果缓存的检索入口：按连接的数据版本/写入计数失效，重复查询直接返回。"""
+    try:
+        dv = con.execute('PRAGMA data_version').fetchone()[0]
+    except Exception:
+        return _search_rows_core(con, q, limit, ext, path_filter, with_name)
+    try:
+        tc = con.total_changes
+    except Exception:
+        tc = 0
+    stamp = (dv, tc, str(DB))
+    cid = id(con)
+    ckey = (str(q), int(limit or 20), str(ext or ''), str(path_filter or ''), bool(with_name))
+    with _SEARCH_CACHE_LOCK:
+        ent = _SEARCH_CACHE.get(cid)
+        if ent is not None and ent[0] is con and ent[1] == stamp:
+            cache = ent[2]
+            hit = cache.get(ckey)
+            if hit is not None:
+                return list(hit)
+        else:
+            cache = {}
+            if len(_SEARCH_CACHE) > 16:
+                _SEARCH_CACHE.clear()
+            _SEARCH_CACHE[cid] = (con, stamp, cache)
+    res = _search_rows_core(con, q, limit, ext, path_filter, with_name)
+    with _SEARCH_CACHE_LOCK:
+        ent = _SEARCH_CACHE.get(cid)
+        if ent is not None and ent[0] is con and ent[1] == stamp:
+            cache = ent[2]
+            if len(cache) >= 64:
+                cache.pop(next(iter(cache)))
+            cache[ckey] = tuple(res)
+    return res
+
+def _search_rows_core(con, q, limit=20, ext=None, path_filter=None, with_name=True):
 
     """正文检索 + 文件名补充检索。
 
