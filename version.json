@@ -1,8 +1,8 @@
 {
-  "version": "v0.9.86",
+  "version": "v0.9.99",
   "published": "2026-12-13",
   "page": "https://github.com/bslnssb/second-brain/releases",
-  "notes": "v0.9.86：macOS 修复版。首启改为扫描用户主目录、/Applications 与挂载卷，不再因为 Windows 盘符为空而显示“自动建库没成功”；同步最新主题与界面；macOS 使用系统原生标题栏，隐藏托盘、全局热键、截图、剪贴板历史、悬浮球、快搜窗等 Windows 专属入口；补上文件选择框与剪贴板图片桥，修滚轮滚动兜底。Windows 版仍维持原有功能。",
+  "notes": "v0.9.99：macOS 打包版正文抽取链路修复（PDF/DOC/XLS/RTF 可索引，旧库解析失败自动重排），热键身份仲裁、悬浮球、命令页与快搜窗补齐，CI 双架构构建通过。",
   "manual_page": "",
   "assets": []
 }

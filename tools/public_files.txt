@@ -232,3 +232,31 @@ sync  tests/
 # Pro 版的两个测试不能公开：它们测的是 ocr_batch.py / xlsx_writer.py（PRIVATE_PATHS）。
 skip  tests/test_ocr_batch.py
 skip  tests/test_xlsx.py
+
+# ─────────────── macOS 分支补齐（P6b，2026-12-23 隐私体检） ───────────────
+sync  CROSSPLATFORM.md
+sync  boot_guard.py
+sync  capacity_watchdog.py
+sync  defaults.py
+sync  feature_maturity.py
+sync  hygiene.py
+sync  mac_ball.py
+sync  mac_hotkey.py
+sync  netretry.py
+sync  pdf_ipc.py
+sync  pdf_worker.py
+sync  theme_orn.py
+sync  tuning.py
+sync  usn_watch.py
+sync  winpath.py
+sync  assets/orn/
+sync  web/public/assets/
+sync  web/public/manual.html
+sync  web/public/se/
+sync  web/public/websearch-demo.gif
+sync  web/public/websearch-demo.png
+# 以下两个只在 mac 分支/打包仓库维护（开发根没有对应源）
+local assets/icon.icns
+local requirements-macos-x64.txt
+# 运行期统计文件（分支里已跟踪，避免 sync_public 用旧数据覆盖）
+local feature_metrics.json
