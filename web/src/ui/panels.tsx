@@ -1723,11 +1723,9 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     setSec(startSec || 'general')
   }, [open, startSec])
 
-  // macOS 的「命令」页已开放（平台专属命令在页内过滤）；快搜窗设置仍只在
-  // Windows 提供，深链落到不存在的分区时回常规页，不能留空白页。
-  useEffect(() => {
-    if (isMac && sec === 'mini') setSec('general')
-  }, [isMac, sec])
+  // macOS 的「命令」页已开放（平台专属命令在页内过滤）；快搜窗设置页在 Mac
+  // 同样开放：正文搜索与最近记录设置由共享的 /mini 页面直接读取，只有依赖
+  // Windows 文件对话框/资源管理器钩子的「对话框自动弹出 / 文件夹直接打字」在页内隐藏。
 
   /* 第 454 项：录制组合键。纯修饰键先显示「Ctrl + …」，按到主键才提交；
      Esc 取消。校验只做前端能做的（至少 Ctrl/Alt/Win），冲突由后端注册结果说了算。 */
@@ -2124,7 +2122,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     /* 第 358 项：原「使用帮助」弹窗并进设置 —— 弹窗里的语法/命令/其它操作全搬过来，
        只把和「热键」页重复的快捷键列删掉，一处维护一份。 */
     { id: 'help', label: t('help_title'), icon: <IconHelp size={22} /> },
-  ] as { id: SecId; label: string; icon: React.ReactNode }[]).filter((n) => !isMac || n.id !== 'mini')
+  ] as { id: SecId; label: string; icon: React.ReactNode }[])
 
   /* 第 522 项：搜索命中。分区名或分区里任一文案（标题、说明都算）包含关键词即算命中；
      命中项最多列 4 条，剩下的折成「还有 n 项」。 */
@@ -2919,8 +2917,12 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
           )}
           {/* 第 197 项：两个「自己冒出来」的开关。默认开（Listary 那种手感），
               嫌打扰的用户在这里关掉，不用去改 settings.json。 */}
-          {sec === 'mini' && !isMac && (
+          {sec === 'mini' && (
             <>
+      {/* Windows 文件对话框钩子/资源管理器直接打字在 macOS 没有对应实现，
+          这两项只在 Windows 显示；其余快搜窗设置由共享 /mini 页面直接读取。 */}
+      {!isMac && (
+        <>
       <Row title={t('auto_popup')}>
         <Toggle
           label={t('auto_popup_label')}
@@ -2935,6 +2937,8 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
           onClick={() => patch({ type_search: s.type_search === false })}
         />
       </Row>
+        </>
+      )}
       {/* 第 233 项：正文搜索从快搜窗按钮挪到这里（按钮点亮是主题蓝底，和两侧图标
           不协调）。默认开 —— 这是与 Listary 的主要差异，关掉就退回纯文件名搜索。 */}
       <Row title={t('body_search')}>

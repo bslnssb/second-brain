@@ -556,6 +556,17 @@ describe('SettingsDrawer Listary 式分页（第 207 项）', () => {
     expect(screen.queryByText(t('scope_title'))).toBeNull()
   })
 
+  it('macOS 设置也开放快搜窗页：正文搜索/最近记录可用，Windows 专属钩子项隐藏', async () => {
+    mockSettingsFetch()
+    render(<SettingsDrawer {...drawerProps} isMac />)
+    await screen.findByText(t('nav_general'))
+    fireEvent.click(screen.getByText(t('nav_mini')))
+    expect(await screen.findByText(t('body_search'))).toBeTruthy()
+    expect(screen.getByText(t('qs_home_group'))).toBeTruthy()
+    expect(screen.queryByText(t('auto_popup'))).toBeNull()
+    expect(screen.queryByText(t('type_search'))).toBeNull()
+  })
+
   it('常规「开机启动」识别管理员计划任务，并显示真实来源（第 573 项）', async () => {
     mockSettingsFetch(undefined, { on: true, run_on: false, admin_on: true, source: 'admin' })
     render(<SettingsDrawer {...drawerProps} />)
