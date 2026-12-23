@@ -56,7 +56,8 @@ hiddenimports += [
     'doc_render', 'quick_switch', 'boot_guard', 'capacity_watchdog',
     'defaults', 'hygiene', 'tuning', 'winpath', 'plat', 'plat.paths', 'plat.shell',
     'plat.certs',
-    'mac_hotkey',
+    'mac_hotkey', 'mac_ball', 'floating_ball',
+    'PyObjCTools', 'PyObjCTools.AppHelper',
     'selftest',
     # 这些是 brain 在函数里延迟 import 的，静态分析收不到
     'semantic', 'tts', 'zstandard', 'zstandard.backend_c',

@@ -2502,7 +2502,6 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                 </select>
               </Row>
               {!isMac && (
-                <>
               <Row
                 title={t('autostart')}
                 desc={autoSource === 'admin' ? t('adm_boot_on') : undefined}
@@ -2514,7 +2513,9 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   onClick={() => void toggleAutostart()}
                 />
               </Row>
-              {/* 第 467 项：悬浮球是常驻显示开关，不属于快捷键；从热键页挪到常规设置。 */}
+              )}
+              {/* 第 467 项：悬浮球是常驻显示开关，不属于快捷键；从热键页挪到常规设置。
+                  M-036：macOS 也补上了原生悬浮球，开关不再随 Windows 项一起隐藏。 */}
               <Row
                 title={t('floating_ball')}
                 tip={t('floating_ball_tip')}
@@ -2525,8 +2526,6 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   onClick={() => patch({ floating_ball: !s.floating_ball })}
                 />
               </Row>
-                </>
-              )}
               {/* 第 386 项：详情栏要不要默认展开。有人就喜欢一选中就摊开看大图，
                   默认仍按原来的窄栏走，别把所有人一起改掉。 */}
               <Row title={t('dtl_expand')} tip={t('dtl_expand_tip')}>

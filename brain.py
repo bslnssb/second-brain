@@ -17723,6 +17723,18 @@ DETAIL_HOTKEY_APPLIER = None
 # 第 534 项：改「开机即管理员」要跑 schtasks，普通权限得弹 UAC —— 只有 UI 进程
 # 能做（ShellExecuteW runas）。纯 serve 时为空，接口回 no_ui。
 ADMIN_AUTOSTART_APPLIER = None
+# macOS 壳（app_mac）拿这个钩子即时开关悬浮球；Windows 不设，行为不变。
+FLOATING_BALL_APPLIER = None
+
+
+def _notify_floating_ball(enabled):
+    fn = FLOATING_BALL_APPLIER
+    if not callable(fn):
+        return
+    try:
+        fn(bool(enabled))
+    except Exception as e:
+        _log_file('floating ball applier failed: %r' % (e,))
 
 
 def _notify_detail_hotkey_mode(mode):
@@ -35842,6 +35854,10 @@ def make_server(port=8765):
                         self.end_headers()
                         self.wfile.write(body)
                         return
+
+                # 悬浮球开关：macOS 壳用这个钩子当场显示/隐藏，不等轮询
+                if 'floating_ball' in patch:
+                    _notify_floating_ball(bool(patch.get('floating_ball')))
 
                 # 第 299 项：改完代理立刻清缓存 + 同步环境变量，下一次联网请求就生效
                 if any(k in patch for k in ('proxy_mode', 'proxy_host', 'proxy_port', 'proxy_pac_url')):

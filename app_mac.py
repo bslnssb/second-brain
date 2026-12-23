@@ -1743,6 +1743,147 @@ class MacApi:
             _log('open_mini 失败：%r' % (e,))
             return False
 
+    # ------------------------------------------------ 悬浮球（mac_ball.py）
+    _BALL_TAGS = ('search', 'detail', 'snip', 'translate', 'settings', 'hide')
+
+    def ball_action_tag(self, key):
+        try:
+            return self._BALL_TAGS.index(str(key))
+        except Exception:
+            return 0
+
+    def ball_action_key(self, tag):
+        try:
+            return self._BALL_TAGS[int(tag)]
+        except Exception:
+            return ''
+
+    def ball_labels(self):
+        try:
+            import floating_ball
+            return floating_ball.ball_labels()
+        except Exception:
+            return {'search': '🔍 Open quick search', 'detail': '🔎 Full search window',
+                    'snip': '✂️ Screenshot', 'translate': '🌐 Translate',
+                    'settings': '⚙️ Settings', 'hide': '❌ Hide floating ball'}
+
+    def ball_menu_target(self):
+        import mac_ball
+        return mac_ball._state.get('target')
+
+    def _quick_is_visible(self):
+        w = self.quick_window
+        native = getattr(w, 'native', None)
+        if native is None or not getattr(self, '_quick_shown_once', False):
+            return False
+        try:
+            return bool(float(native.alphaValue()) > 0.5 and native.isVisible())
+        except Exception:
+            return False
+
+    def _sync_floating_ball(self, enabled):
+        import mac_ball
+        if not enabled:
+            mac_ball.hide_ball()
+            return
+        import brain
+        try:
+            st = brain._settings_read()
+        except Exception:
+            st = {}
+        _log('悬浮球同步 enabled=%r pos=%r,%r' % (
+            bool(enabled), st.get('floating_ball_x'), st.get('floating_ball_y')))
+        mac_ball.show_ball(self, st.get('floating_ball_x'), st.get('floating_ball_y'))
+
+    def apply_floating_ball(self, enabled):
+        """settings POST 钩子：可能来自 HTTP 线程，AppKit 操作回主线程。"""
+        def _do():
+            try:
+                self._sync_floating_ball(bool(enabled))
+            except Exception as e:
+                _log('悬浮球同步失败：%r' % (e,))
+        try:
+            from PyObjCTools import AppHelper
+            if threading.current_thread() is threading.main_thread():
+                _do()
+            else:
+                AppHelper.callAfter(_do)
+        except Exception:
+            _do()
+
+    def on_ball_pos(self, x, y):
+        def _save():
+            try:
+                import brain
+                brain._settings_update({
+                    'floating_ball_x': int(round(x)),
+                    'floating_ball_y': int(round(y)),
+                })
+                _log('悬浮球位置已保存：%d,%d' % (round(x), round(y)))
+            except Exception as e:
+                _log('保存悬浮球位置失败：%r' % (e,))
+        threading.Thread(target=_save, daemon=True, name='memex-ball-pos').start()
+
+    def _open_main_panel(self, panel):
+        """显示主窗并落到指定弹层（translate / settings）。"""
+        self._show_main()
+        try:
+            import json as _json
+            url = '%s?panel=%s' % (self.base_url, panel)
+            js = 'window.location.href=%s;' % _json.dumps(url, ensure_ascii=False)
+            wv = getattr(getattr(self.window, 'gui', None), 'webview', None)
+            if wv is None:
+                try:
+                    from webview.platforms import cocoa as _cocoa
+                    uid = getattr(self.window, 'uid', None)
+                    bv = _cocoa.BrowserView.instances.get(uid) if uid is not None else None
+                    wv = getattr(bv, 'webview', None)
+                except Exception as e:
+                    _log('主窗取 BrowserView 失败：%r' % (e,))
+            if wv is None:
+                wv = self._find_wkwebview()
+            if wv is not None:
+                try:
+                    wv.evaluateJavaScript_completionHandler_(js, None)
+                except Exception:
+                    wv.evaluateJavaScript_(js)
+                _log('主窗跳转面板：%s' % panel)
+            else:
+                _log('主窗找不到 WKWebView，无法跳转面板 %s' % panel)
+        except Exception as e:
+            _log('主窗跳转面板失败（%s）：%r' % (panel, e))
+
+    def on_ball_action(self, key):
+        key = str(key or '')
+        _log('悬浮球动作：%s' % key)
+        try:
+            if key == 'search':
+                if self._quick_is_visible():
+                    self.hide_quick()
+                else:
+                    self.show_quick()
+            elif key == 'detail':
+                self._show_main()
+            elif key == 'snip':
+                import snip_ocr
+                threading.Thread(
+                    target=lambda: snip_ocr.trigger_snip(on_done=None, do_ocr=False),
+                    daemon=True, name='memex-ball-snip').start()
+            elif key == 'translate':
+                self._open_main_panel('translate')
+            elif key == 'settings':
+                self._open_main_panel('settings')
+            elif key == 'hide':
+                try:
+                    import brain
+                    brain._settings_update({'floating_ball': False})
+                except Exception:
+                    pass
+                import mac_ball
+                mac_ball.hide_ball()
+        except Exception as e:
+            _log('悬浮球动作失败（%s）：%r' % (key, e))
+
     def set_tray_visible(self, visible: bool):
         """macOS 的托盘对应菜单栏 NSStatusItem；设置页开关可即时生效。"""
         try:
@@ -2480,6 +2621,14 @@ def _open_window(url: str) -> None:
                             pass
                     if api._tray_visible:
                         api._set_status_visible(True)
+                    try:
+                        brain.FLOATING_BALL_APPLIER = api.apply_floating_ball
+                    except Exception as e:
+                        _log('挂悬浮球开关钩子失败：%r' % (e,))
+                    try:
+                        api.apply_floating_ball(bool(brain._settings_read().get('floating_ball')))
+                    except Exception as e:
+                        _log('启动恢复悬浮球失败：%r' % (e,))
                     api._force_front()
                     _patch_app_delegate(api)
                     api._install_scroll_bridge()
