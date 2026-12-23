@@ -37,6 +37,12 @@ class MacExtractEntryTest(unittest.TestCase):
         self.assertIn('_needs(p, p, dry=True)', src)
         self.assertIn('if not _needs(p, p):', src)
 
+    def test_update_retries_stale_mac_failures_once(self):
+        src = (ROOT / 'brain.py').read_text(encoding='utf-8')
+        self.assertIn('def _retry_stale_mac_failures()', src)
+        self.assertIn('_retry_stale_mac_failures()\n', src)
+        self.assertIn("reason='解析失败' OR reason LIKE '这种旧格式%'", src)
+
     @unittest.skipUnless(sys.platform == 'darwin', 'textutil 只在 macOS 上存在')
     def test_mac_textutil_reads_doc_rtf(self):
         import brain

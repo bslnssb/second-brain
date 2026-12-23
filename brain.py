@@ -23103,6 +23103,28 @@ def _parent_dirs(p):
 
 
 
+def _retry_stale_mac_failures():
+    """macOS 升级后一次性重排旧版「解析失败 / 旧格式读不了」的 meta 记录。"""
+    if sys.platform != 'darwin':
+        return 0
+    try:
+        con = init_db()
+        row = con.execute("SELECT val FROM kv WHERE key='mac_retry_extract_m037'").fetchone()
+        if row:
+            return 0
+        cur = con.execute("DELETE FROM meta WHERE reason='解析失败' OR reason LIKE '这种旧格式%'")
+        n = cur.rowcount if cur.rowcount and cur.rowcount > 0 else 0
+        con.execute("INSERT OR REPLACE INTO kv(key,val) VALUES('mac_retry_extract_m037',?)",
+                    (str(int(time.time())),))
+        con.commit()
+        if n:
+            print(f'[i] 抽取链路修复：重新排队 {n} 篇旧版解析失败/旧格式文档', flush=True)
+        return n
+    except Exception as e:
+        print('[!] 重排旧解析失败记录出错：', e, flush=True)
+        return 0
+
+
 def update(targets=None, scope_path=None):
 
     """增量维护一条龙：重扫清单 → 索引新文件 → 清理已删除条目。
@@ -23232,6 +23254,12 @@ def update(targets=None, scope_path=None):
             _prog(state='error', err=msg, k='e_no_scan')
 
             return
+
+        # macOS 旧版打包版有个已经修掉的病：_extract 子命令没路由，PDF 全记成
+        #「解析失败」；旧 Office/RTF 也在 meta 里记成旧格式读不了。修复后这些
+        # meta 行还带着旧 size/mtime，_needs() 会认为「已索引过」永远不再重试。
+        # 首次升级到这里时清一次失败标记，让新抽取器重新排队（成败只重试这一轮）。
+        _retry_stale_mac_failures()
 
         index(str(scope))
 
