@@ -40,6 +40,69 @@ IDLE_SLEEP = 3600
 _MENU_INSTALLED = False
 _MENU_TARGETS = []
 
+# M-015：pywebview 自带的叶子菜单项是英文（About Python / Services / Cut…），
+# 顶层改成中文后混排更扎眼。按 action 统一改中文——不按标题匹配，因为 objc 桥
+# 读回来的顶层 title 是 "NSMenuItem"，但叶子项的 action 稳定可认。
+_MENU_ZH_BY_ACTION = {
+    'orderFrontStandardAboutPanel:': '关于 Memex',
+    'hide:': '隐藏 Memex',
+    'hideOtherApplications:': '隐藏其他',
+    'unhideAllApplications:': '全部显示',
+    'terminate:': '退出 Memex',
+    'cut:': '剪切',
+    'copy:': '拷贝',
+    'paste:': '粘贴',
+    'selectAll:': '全选',
+    'startDictation:': '开始听写…',
+    'orderFrontCharacterPalette:': '表情与符号',
+    'toggleFullScreen:': '进入全屏幕',
+    'performMiniaturize:': '最小化',
+    'performZoom:': '缩放',
+    'arrangeInFront:': '前置全部窗口',
+}
+
+
+def _set_menu_item_title(item, title) -> None:
+    """改菜单项标题：AppKit 显示走 attributedTitle，光 setTitle_ 可能不生效。"""
+    try:
+        item.setTitle_(title)
+    except Exception:
+        pass
+    try:
+        from AppKit import NSAttributedString
+        item.setAttributedTitle_(NSAttributedString.alloc().initWithString_(title))
+    except Exception:
+        pass
+
+
+def _localize_menu_tree(menu) -> int:
+    """递归把菜单树里已知的英文项改成中文，返回改动条数。"""
+    changed = 0
+    try:
+        n = int(menu.numberOfItems())
+    except Exception:
+        return 0
+    for i in range(n):
+        it = menu.itemAtIndex_(i)
+        if it is None:
+            continue
+        try:
+            act = str(it.action() or '')
+            cur = str(it.title() or '')
+        except Exception:
+            act, cur = '', ''
+        new = _MENU_ZH_BY_ACTION.get(act)
+        # Services 是带子菜单的动态项，action 是 submenuAction:，只能按标题认。
+        if new is None and act == 'submenuAction:' and cur == 'Services':
+            new = '服务'
+        if new and cur != new:
+            _set_menu_item_title(it, new)
+            changed += 1
+        sub = it.submenu()
+        if sub is not None:
+            changed += _localize_menu_tree(sub)
+    return changed
+
 
 def _install_menu(api=None) -> None:
     """在 pywebview 默认菜单上补齐 Mac 用户期待的原生项。
@@ -95,6 +158,14 @@ def _install_menu(api=None) -> None:
         # 应用菜单（第一项）已经由 pywebview 建好 About/Services/Hide/Quit。
         app_item = main_menu.itemAtIndex_(0)
         app_menu = app_item.submenu() if app_item is not None else None
+        if app_item is not None:
+            # 菜单栏左上角显示的是进程名（源码版是 Python），统一成产品名。
+            _set_menu_item_title(app_item, 'Memex')
+        if app_menu is not None:
+            try:
+                app_menu.setTitle_('Memex')
+            except Exception:
+                pass
         if app_menu is not None and not has_title(app_menu, '设置…'):
             item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
                 '设置…', 'openSettings:', ',')
@@ -191,13 +262,11 @@ def _install_menu(api=None) -> None:
                         if sub.itemAtIndex_(j) is not None]
                 if any(p in acts for p in probes):
                     if str(it.title()) in ('', 'NSMenuItem', 'Edit', 'View'):
-                        it.setTitle_(title)
-                        # 光 setTitle_ 屏幕不变（AppKit 显示走 attributedTitle），
-                        # 必须把 attributedTitle 一起换掉才能真正改观感。
+                        _set_menu_item_title(it, title)
+                        # 顶层菜单栏实际可能读子菜单标题（pywebview 建的是
+                        # NSMenu(title='Edit'/'View')），两处一起改才看得出来。
                         try:
-                            from AppKit import NSAttributedString
-                            it.setAttributedTitle_(
-                                NSAttributedString.alloc().initWithString_(title))
+                            sub.setTitle_(title)
                         except Exception:
                             pass
                     return True
@@ -206,6 +275,10 @@ def _install_menu(api=None) -> None:
         # pywebview 的 Edit 菜单没有 undo/redo，只有剪切复制粘贴全选，所以按这组 action 认。
         _retitle(('cut:', 'copy:', 'paste:', 'selectAll:'), '编辑')
         _retitle(('toggleFullScreen:',), '显示')
+
+        # M-015：叶子菜单项也中文化（About / Services / Hide / Cut / 全屏…）。
+        changed = _localize_menu_tree(main_menu)
+        _log('native menu localized: %d items' % changed)
 
         NSApp.setMainMenu_(main_menu)
         _MENU_INSTALLED = True
