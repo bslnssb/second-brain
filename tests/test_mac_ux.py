@@ -201,6 +201,18 @@ class MacSpotlightBridgeTest(unittest.TestCase):
         self.assertEqual([x['p'] for x in items], [str(a), str(b)])
 
 
+class MacDialogJumpFallbackTest(unittest.TestCase):
+    def test_non_windows_probe_and_jump_degrade_cleanly(self):
+        import quick_switch
+        with mock.patch.object(quick_switch, 'IS_WIN', False):
+            pr = quick_switch.probe()
+            self.assertFalse(pr['ok'])
+            self.assertFalse(pr['supported'])
+            self.assertEqual(quick_switch.find_dialog(), (0, 0, 0))
+            self.assertEqual(quick_switch.jump('/tmp')['reason'], 'unsupported')
+        self.assertNotIn('win32', str(pr))
+
+
 class MacHotkeyDefaultsTest(unittest.TestCase):
     def test_default_is_double_ctrl_without_accessibility(self):
         hk = mac_hotkey.MacHotkey(lambda: None, lambda: None)

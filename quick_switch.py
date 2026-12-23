@@ -20,8 +20,12 @@
 from __future__ import annotations
 
 import os
+import sys
 from urllib.parse import unquote, urlparse
 from urllib.request import url2pathname
+
+# 只支持 Windows：macOS 上 Win32 对话框枚举不可用，入口统一优雅降级到 Finder。
+IS_WIN = os.name == 'nt' and sys.platform != 'darwin'
 
 # Win32 常量独立写一份：brain.py 跑的是 HTTP 线程，别为了几个常量去 import
 # win32con 之类的大包（打包体积和启动时间都敏感）。
@@ -300,6 +304,8 @@ def find_dialog():
     - **选择文件夹**：没有文件名框，只有地址栏，只能把路径填进地址栏；
     - 老式 SHBrowseForFolder（树形）：两者都没有，返回 no_edit。
     """
+    if not IS_WIN:
+        return 0, 0, 0
     for dlg in _top_dialogs():
         # 第 200 项：必须还嵌着 Shell 命名空间视图，否则就是业务对话框（下载器、
         # 播放器那种），碰都不该碰。
@@ -332,6 +338,9 @@ def probe():
     播放器的自定义对话框都会落在这里（第 200 项）。QA BUG-05：旧版把其它
     真文件对话框也算进 skipped，和 docstring / 排障语义都不符。
     """
+    if not IS_WIN:
+        return {'ok': False, 'dialog': False, 'supported': False,
+                'err': 'unsupported_platform'}
     try:
         dlg, file_edit, addr_edit = find_dialog()
         skipped = []
@@ -587,6 +596,8 @@ def jump(path):
     - mode=addr：文件名框有用户字（另存为防误覆盖）或没有文件名框（老式地址栏）——
       只填不按，确认动作留给用户。
     """
+    if not IS_WIN:
+        return {'ok': False, 'reason': 'unsupported'}
     raw = os.path.normpath(str(path or '').strip().strip('"'))
     is_file = os.path.isfile(raw)
     target = jump_target(path)
