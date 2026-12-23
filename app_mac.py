@@ -2686,6 +2686,134 @@ def _open_window(url: str) -> None:
     webview.start(debug=False)
 
 
+def _bundle_root_from_executable(exe=None):
+    """从 Contents/MacOS/Memex 反推 Memex.app 路径；源码运行返回空串。"""
+    try:
+        import posixpath
+        raw = str(exe or sys.executable)
+        p = posixpath.normpath(raw) if raw.startswith('/') else os.path.abspath(raw)
+        i = p.find('/Contents/MacOS/')
+        if i > 0 and p[:i].endswith('.app'):
+            return p[:i]
+    except Exception:
+        pass
+    return ''
+
+
+def _needs_install_bundle(bundle):
+    """从只读安装盘（DMG）或 App Translocation 临时目录启动时需要先安装。"""
+    if not bundle:
+        return False
+    import posixpath
+    raw = str(bundle)
+    p = posixpath.normpath(raw) if raw.startswith('/') else os.path.abspath(raw)
+    r = os.path.realpath(p) if os.path.exists(p) else p
+    for x in (p, r):
+        if x.startswith('/Volumes/'):
+            return True
+        if '/AppTranslocation/' in x:
+            return True
+    return False
+
+
+def _bundle_version(path):
+    try:
+        import plistlib
+        with open(os.path.join(path, 'Contents', 'Info.plist'), 'rb') as f:
+            return str(plistlib.load(f).get('CFBundleShortVersionString') or '')
+    except Exception:
+        return ''
+
+
+def _install_bundle_to(target, source):
+    """用 ditto 原子安装（先复制到临时目录，再替换），不覆盖用户数据目录。"""
+    import shutil
+    import subprocess
+    parent = os.path.dirname(target) or '/Applications'
+    os.makedirs(parent, exist_ok=True)
+    staging = os.path.join(parent, '.Memex.app.installing-%d' % os.getpid())
+    old = os.path.join(parent, '.Memex.app.old-%d' % os.getpid())
+    try:
+        for p in (staging, old):
+            if os.path.exists(p):
+                shutil.rmtree(p, ignore_errors=True)
+        subprocess.run(['/usr/bin/ditto', source, staging], check=True)
+        subprocess.run(['/usr/bin/xattr', '-dr', 'com.apple.quarantine', staging],
+                       stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        if os.path.exists(target):
+            os.replace(target, old)
+        os.replace(staging, target)
+        if os.path.exists(old):
+            shutil.rmtree(old, ignore_errors=True)
+    except Exception:
+        try:
+            if not os.path.exists(target) and os.path.exists(old):
+                os.replace(old, target)
+        except Exception:
+            pass
+        shutil.rmtree(staging, ignore_errors=True)
+        raise
+
+
+def _maybe_install_from_dmg(bundle):
+    """mac 用户双击 DMG 里的 app 时直接引导安装到 /Applications，避免弹出 DMG 后断链。
+
+    返回 True 表示已安装并拉起新实例，当前进程应退出；False 表示继续本次运行。
+    """
+    target = os.environ.get('MEMEX_INSTALL_TARGET') or '/Applications/Memex.app'
+    try:
+        src_ver, dst_ver = _bundle_version(bundle), _bundle_version(target)
+        # 新版本才覆盖，旧包重复点开直接拉起已安装版
+        if os.path.isdir(target) and src_ver and dst_ver and dst_ver >= src_ver:
+            import subprocess
+            subprocess.Popen(['/usr/bin/open', target])
+            _log('检测到已安装 %s，直接打开 %s' % (dst_ver, target))
+            return True
+    except Exception:
+        pass
+    choice = 1000
+    if os.environ.get('MEMEX_AUTOINSTALL') != '1':
+        try:
+            from AppKit import NSAlert, NSApplication
+            app = NSApplication.sharedApplication()
+            try:
+                app.setActivationPolicy_(0)
+            except Exception:
+                pass
+            alert = NSAlert.alloc().init()
+            alert.setMessageText_('把 Memex 安装到“应用程序”？')
+            alert.setInformativeText_(
+                '你正在从安装盘打开 Memex。安装后即使弹出安装盘，'
+                '也能从“应用程序”或“启动台”正常打开。')
+            alert.addButtonWithTitle_('安装并打开')
+            alert.addButtonWithTitle_('仅本次运行')
+            choice = alert.runModal()
+        except Exception as e:
+            _log('安装提示弹窗失败，改为直接安装：%r' % (e,))
+    if choice != 1000:
+        _log('用户选择仅本次运行（不安装到 /Applications）')
+        return False
+    try:
+        import subprocess
+        _install_bundle_to(target, bundle)
+        subprocess.Popen(['/usr/bin/open', target])
+        _log('已安装到 %s 并打开' % target)
+        return True
+    except Exception as e:
+        _log('自动安装到 %s 失败：%r' % (target, e))
+        try:
+            from AppKit import NSAlert
+            alert = NSAlert.alloc().init()
+            alert.setMessageText_('无法自动安装到“应用程序”')
+            alert.setInformativeText_(
+                '请手动把 Memex.app 拖进“应用程序”文件夹后再打开。\n%s' % e)
+            alert.addButtonWithTitle_('好')
+            alert.runModal()
+        except Exception:
+            pass
+        return False
+
+
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
     if not argv or ('--pdf-worker' not in argv and argv[0] != '_extract'):
@@ -2733,6 +2861,12 @@ def main(argv=None) -> int:
 
     if args.data_dir:
         os.environ['SB_DATA_DIR'] = str(Path(args.data_dir).expanduser().resolve())
+
+    if not args.serve:
+        _bundle = _bundle_root_from_executable()
+        if _needs_install_bundle(_bundle) and not _no_display():
+            if _maybe_install_from_dmg(_bundle):
+                return 0
 
     port = _pick_port(args.port)
     url = 'http://127.0.0.1:%d/web/' % port

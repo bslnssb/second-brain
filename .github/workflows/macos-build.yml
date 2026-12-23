@@ -344,8 +344,8 @@ jobs:
           BUILT_ID="$(/usr/libexec/PlistBuddy -c 'Print :MemexBuild' dist/Memex.app/Contents/Info.plist)"
           echo "MemexBuild=${BUILT_ID}"
           test "${BUILT_ID}" = "${MEMEX_BUILD:0:40}"
-          # DMG 里给 /Applications 快捷方式，Mac 用户打开后直接拖进去；
-          # 这不是 Windows 式安装向导（macOS 正常应用都没有）。
+          # DMG 里给 /Applications 快捷方式；从 DMG 直接双击启动时，
+          # app 首次运行也会提示并自动安装到 /Applications（见 app_mac.py）。
           rm -rf dist/dmg-root
           mkdir -p dist/dmg-root
           cp -R dist/Memex.app dist/dmg-root/
@@ -355,11 +355,10 @@ jobs:
 
           构建：${MEMEX_BUILD:0:40}
 
-          macOS 应用没有 Windows 那种“选择安装路径”的安装向导。
-          把 Memex.app 拖到右侧 Applications 文件夹即可完成安装，然后从
-          “应用程序”里启动 Memex。不要直接在打开的 DMG 里双击运行，
-          也不要长期从下载目录运行：弹出 DMG 或移动文件后，Dock 上留下的
-          旧图标会变成问号且无法打开（重新从“应用程序”启动一次即可）。
+          安装方式二选一：
+          1. 把 Memex.app 拖到右侧 Applications 文件夹，再从“应用程序”启动；
+          2. 直接双击打开 Memex.app，按提示点“安装并打开”，会自动装到
+             “应用程序”，之后弹出安装盘也能正常从启动台/应用程序打开。
 
           首次打开若被 Gatekeeper 拦截，请右键 Memex.app → 打开。
 
