@@ -3337,7 +3337,7 @@ export default function App() {
 
       {/* 首启引导：装完第一次打开自动建库（老用户 need=false，完全无感） */}
       <Onboarding replay={tourReplay} onOpenSettings={() => setPanel('settings')}
-        onIndexed={onFirstIndexed} />
+        onIndexed={onFirstIndexed} isMac={isMac} />
 
       {/* 页脚 */}
       <footer className="sb-readable flex items-center gap-3 border-t border-line px-3 py-1.5 text-[11px] text-sub">

@@ -1,15 +1,16 @@
 # -*- coding: utf-8 -*-
-"""macOS 全局双击修饰键（P6g）。
+"""macOS 全局热键（系统键态轮询，不需要辅助功能权限）。
 
 Windows 的 hotkey.py 依赖低级键盘钩子和 RegisterHotKey，macOS 没有对应实现。
-这里用「系统键态轮询」实现，不需要辅助功能权限：
+这里统一轮询系统键态（CGEventSourceKeyState），修饰键和 Space 都能读：
 
-    double_ctrl  双击 Control  → 唤出主窗并聚焦搜索
-    double_alt   双击 Option   → 唤出主窗（详细搜索）
+    alt_space     ⌥Space       → 唤出快搜（Mac 默认，符合 Mac 习惯）
+    double_ctrl   双击 Control → 唤出快搜
+    double_alt    双击 Option  → 唤出详细搜索
+    ctrl_space    ⌃Space       → 可选（注意可能与系统切换输入法冲突）
 
-CGEventSourceKeyState 只读取当前修饰键是否按下，不监听具体按键，
-所以不会被 TCC/辅助功能权限卡住。Ctrl+Space / Alt+Space 这种组合键
-仍需全局事件监视器，那条路径才要求辅助功能授权。
+不安装 NSEvent 全局事件监视器，因此不依赖 TCC/辅助功能授权；轮询由后台线程
+完成，回调仍切回主线程执行。
 """
 from __future__ import annotations
 
@@ -40,8 +41,9 @@ class MacHotkey:
         self.on_summon = on_summon
         self.on_detail = on_detail
         self.log = log or (lambda _m: None)
-        self.summon_mode = 'double_ctrl'
+        self.summon_mode = 'alt_space'
         self.detail_mode = 'double_alt'
+        self._space_down = False
         self._monitor = None
         self._poll_thread = None
         self._poll_stop = threading.Event()
@@ -52,40 +54,17 @@ class MacHotkey:
         self._trusted = False
 
     # ------------------------------------------------ 生命周期
-    def start(self, summon_mode='double_ctrl', detail_mode='double_alt'):
-        self.summon_mode = str(summon_mode or 'double_ctrl')
+    def start(self, summon_mode='alt_space', detail_mode='double_alt'):
+        self.summon_mode = str(summon_mode or 'alt_space')
         self.detail_mode = str(detail_mode or 'double_alt')
-        # 双击 Control / Option 不需要辅助功能权限：直接轮询系统键态。
-        # 只有 Ctrl+Space / Alt+Space 这种「组合键」才必须走全局事件监视器。
-        need_ax = any(m in ('ctrl_space', 'alt_space')
-                      for m in (self.summon_mode, self.detail_mode))
+        # 所有模式（包括 ⌥Space / ⌃Space）都由轮询完成：CGEventSourceKeyState
+        # 既能读修饰键也能读 Space，不需要辅助功能权限，也就不会出现「没授权
+        # 所以热键完全没反应」的坑。monitor 字段保留为 False 兼容旧前端。
         self._start_polling()
-        if need_ax:
-            self._request_permission()
-        if not need_ax:
-            # 双击修饰键只走轮询。不要再装全局 NSEvent monitor：
-            # 一是没授权时它收不到事件，二是授权后它会和轮询同时更新
-            # _modifier 状态机，造成双击偶尔只算一次/完全不触发。
-            self.log('hotkey poll-only mode (double modifier, no Accessibility)')
-            return {'ok': self._polling(), 'trusted': self._trusted,
-                    'polling': self._polling(), 'monitor': False}
-        try:
-            from AppKit import (
-                NSEvent,
-                NSEventMaskFlagsChanged,
-                NSEventMaskKeyDown,
-            )
-            mask = int(NSEventMaskFlagsChanged) | int(NSEventMaskKeyDown)
-            self._monitor = NSEvent.addGlobalMonitorForEventsMatchingMask_handler_(
-                mask, self._on_event)
-            self.log('hotkey monitor installed: %r trusted=%r polling=%r' % (
-                self._monitor, self._trusted, self._polling()))
-            return {'ok': True, 'trusted': self._trusted, 'polling': self._polling()}
-        except Exception as e:
-            self.log('hotkey monitor 安装失败：%r' % (e,))
-            self.log(traceback.format_exc())
-            return {'ok': self._polling(), 'trusted': self._trusted,
-                    'polling': self._polling(), 'err': str(e)}
+        self.log('hotkey poll-only mode (summon=%s detail=%s, no Accessibility)' % (
+            self.summon_mode, self.detail_mode))
+        return {'ok': self._polling(), 'trusted': self._trusted,
+                'polling': self._polling(), 'monitor': False, 'need_ax': False}
 
     def _polling(self) -> bool:
         return bool(self._poll_thread is not None and self._poll_thread.is_alive())
@@ -124,7 +103,7 @@ class MacHotkey:
             states = {}
             kcount = None
             try:
-                for code in codes:
+                for code in codes + (SPACE_CODE,):
                     # kCGEventSourceStateHIDSystemState(=1) 读的是硬件层键态，
                     # 在前台/后台、窗口不是 key window 时都比 CombinedSession(=0)
                     # 更可靠；两者 OR 一下，任意一个说按下就算按下。
@@ -154,6 +133,15 @@ class MacHotkey:
                 time.sleep(0.5)
                 continue
             now = time.monotonic()
+            # 组合键（⌥Space / ⌃Space）与双击修饰键共用同一套轮询：检测 Space
+            # 从抬起到按下的边沿，同时看当前修饰键状态。不依赖事件监视器。
+            space_down = bool(states.get(SPACE_CODE, False))
+            if space_down and not self._space_down:
+                try:
+                    self._check_space_combo(states)
+                except Exception as e:
+                    self.log('组合热键处理异常（线程继续）：%r' % (e,))
+            self._space_down = space_down
             for code in CONTROL_CODES + OPTION_CODES:
                 down = states.get(code, False)
                 if down:
@@ -177,7 +165,20 @@ class MacHotkey:
             time.sleep(POLL_INTERVAL)
         self.log('hotkey polling 线程退出')
 
+    def _check_space_combo(self, states):
+        ctrl = any(states.get(c) for c in CONTROL_CODES)
+        alt = any(states.get(c) for c in OPTION_CODES)
+        if alt and self.summon_mode == 'alt_space':
+            self._fire('summon')
+        elif ctrl and self.summon_mode == 'ctrl_space':
+            self._fire('summon')
+        elif alt and self.detail_mode == 'alt_space':
+            self._fire('detail')
+        elif ctrl and self.detail_mode == 'ctrl_space':
+            self._fire('detail')
+
     def stop(self):
+        self._space_down = False
         self._poll_stop.set()
         if self._poll_thread is not None:
             try:
@@ -196,7 +197,7 @@ class MacHotkey:
 
     def set_modes(self, summon=None, detail=None):
         if summon is not None:
-            self.summon_mode = str(summon or 'double_ctrl')
+            self.summon_mode = str(summon or 'alt_space')
         if detail is not None:
             self.detail_mode = str(detail or 'double_alt')
         self.log('hotkey modes: summon=%s detail=%s' % (self.summon_mode, self.detail_mode))
@@ -222,12 +223,10 @@ class MacHotkey:
         # 用户可能刚在系统设置里把 Memex 勾上；每次查询都重新读一次，
         # 不要拿启动时那一次 False 一直骗界面。
         self._trusted = self._ax_trusted()
-        need_ax = any(m in ('ctrl_space', 'alt_space')
-                      for m in (self.summon_mode, self.detail_mode))
         return {
             'ok': True,
             'trusted': bool(self._trusted),
-            'need_ax': bool(need_ax),
+            'need_ax': False,
             'monitor': self._monitor is not None,
             'polling': self._polling(),
             'summon': self.summon_mode,
@@ -346,7 +345,11 @@ class MacHotkey:
         cb = self.on_summon if which == 'summon' else self.on_detail
         try:
             # 轮询线程不是主线程；窗口 show/activate 必须回主线程，
-            # 否则 macOS 会卡住或直接忽略。
+            # 否则 macOS 会卡住或直接忽略。本来就在主线程（测试、旧事件路径）
+            # 时直接调用，避免 AppHelper 在测试里排进无人消费的 runloop 队列。
+            if threading.current_thread() is threading.main_thread():
+                cb()
+                return
             from PyObjCTools import AppHelper
             AppHelper.callAfter(cb)
         except Exception:

@@ -40,26 +40,106 @@ IDLE_SLEEP = 3600
 _MENU_INSTALLED = False
 _MENU_TARGETS = []
 
-# M-015：pywebview 自带的叶子菜单项是英文（About Python / Services / Cut…），
-# 顶层改成中文后混排更扎眼。按 action 统一改中文——不按标题匹配，因为 objc 桥
-# 读回来的顶层 title 是 "NSMenuItem"，但叶子项的 action 稳定可认。
-_MENU_ZH_BY_ACTION = {
-    'orderFrontStandardAboutPanel:': '关于 Memex',
-    'hide:': '隐藏 Memex',
-    'hideOtherApplications:': '隐藏其他',
-    'unhideAllApplications:': '全部显示',
-    'terminate:': '退出 Memex',
-    'cut:': '剪切',
-    'copy:': '拷贝',
-    'paste:': '粘贴',
-    'selectAll:': '全选',
-    'startDictation:': '开始听写…',
-    'orderFrontCharacterPalette:': '表情与符号',
-    'toggleFullScreen:': '进入全屏幕',
-    'performMiniaturize:': '最小化',
-    'performZoom:': '缩放',
-    'arrangeInFront:': '前置全部窗口',
+# M-015：pywebview 默认的菜单项是英文；这里按界面语言本地化，不再写死中文。
+_MENU_TEXT = {
+    'zh': {
+        'about': '关于 Memex', 'hide': '隐藏 Memex', 'hide_others': '隐藏其他',
+        'show_all': '全部显示', 'quit': '退出 Memex', 'cut': '剪切', 'copy': '拷贝',
+        'paste': '粘贴', 'select_all': '全选', 'dictation': '开始听写…',
+        'emoji': '表情与符号', 'fullscreen': '进入全屏幕', 'minimize': '最小化',
+        'zoom': '缩放', 'arrange': '前置全部窗口', 'settings': '设置…',
+        'show_main': '显示主窗口', 'edit': '编辑', 'view': '显示', 'window': '窗口',
+        'help': '帮助', 'manual': 'Memex 使用手册', 'quick_search': '快速搜索',
+        'show': '显示 Memex', 'services': '服务', 'zoom_in': '放大',
+        'zoom_out': '缩小', 'actual_size': '实际大小',
+    },
+    'en': {
+        'about': 'About Memex', 'hide': 'Hide Memex', 'hide_others': 'Hide Others',
+        'show_all': 'Show All', 'quit': 'Quit Memex', 'cut': 'Cut', 'copy': 'Copy',
+        'paste': 'Paste', 'select_all': 'Select All', 'dictation': 'Start Dictation…',
+        'emoji': 'Emoji & Symbols', 'fullscreen': 'Enter Full Screen', 'minimize': 'Minimize',
+        'zoom': 'Zoom', 'arrange': 'Bring All to Front', 'settings': 'Settings…',
+        'show_main': 'Show Main Window', 'edit': 'Edit', 'view': 'View', 'window': 'Window',
+        'help': 'Help', 'manual': 'Memex Manual', 'quick_search': 'Quick Search',
+        'show': 'Show Memex', 'services': 'Services', 'zoom_in': 'Zoom In',
+        'zoom_out': 'Zoom Out', 'actual_size': 'Actual Size',
+    },
+    'es': {
+        'about': 'Acerca de Memex', 'hide': 'Ocultar Memex', 'hide_others': 'Ocultar otros',
+        'show_all': 'Mostrar todo', 'quit': 'Salir de Memex', 'cut': 'Cortar', 'copy': 'Copiar',
+        'paste': 'Pegar', 'select_all': 'Seleccionar todo', 'dictation': 'Iniciar dictado…',
+        'emoji': 'Emoji y símbolos', 'fullscreen': 'Pantalla completa', 'minimize': 'Minimizar',
+        'zoom': 'Zoom', 'arrange': 'Traer todo al frente', 'settings': 'Ajustes…',
+        'show_main': 'Mostrar ventana principal', 'edit': 'Edición', 'view': 'Visualización',
+        'window': 'Ventana', 'help': 'Ayuda', 'manual': 'Manual de Memex',
+        'quick_search': 'Búsqueda rápida', 'show': 'Mostrar Memex', 'services': 'Servicios',
+        'zoom_in': 'Ampliar', 'zoom_out': 'Reducir', 'actual_size': 'Tamaño real',
+    },
+    'pt': {
+        'about': 'Sobre o Memex', 'hide': 'Ocultar Memex', 'hide_others': 'Ocultar outros',
+        'show_all': 'Mostrar tudo', 'quit': 'Sair do Memex', 'cut': 'Recortar', 'copy': 'Copiar',
+        'paste': 'Colar', 'select_all': 'Selecionar tudo', 'dictation': 'Iniciar ditado…',
+        'emoji': 'Emojis e símbolos', 'fullscreen': 'Tela cheia', 'minimize': 'Minimizar',
+        'zoom': 'Zoom', 'arrange': 'Trazer tudo para frente', 'settings': 'Ajustes…',
+        'show_main': 'Mostrar janela principal', 'edit': 'Editar', 'view': 'Visualizar',
+        'window': 'Janela', 'help': 'Ajuda', 'manual': 'Manual do Memex',
+        'quick_search': 'Pesquisa rápida', 'show': 'Mostrar Memex', 'services': 'Serviços',
+        'zoom_in': 'Ampliar', 'zoom_out': 'Reduzir', 'actual_size': 'Tamanho real',
+    },
+    'hi': {
+        'about': 'Memex के बारे में', 'hide': 'Memex छिपाएं', 'hide_others': 'अन्य छिपाएं',
+        'show_all': 'सभी दिखाएं', 'quit': 'Memex बंद करें', 'cut': 'कट करें', 'copy': 'कॉपी करें',
+        'paste': 'पेस्ट करें', 'select_all': 'सभी चुनें', 'dictation': 'डिक्टेशन शुरू करें…',
+        'emoji': 'इमोजी और प्रतीक', 'fullscreen': 'पूर्ण स्क्रीन', 'minimize': 'मिनिमाइज़ करें',
+        'zoom': 'ज़ूम', 'arrange': 'सभी को सामने लाएं', 'settings': 'सेटिंग्स…',
+        'show_main': 'मुख्य विंडो दिखाएं', 'edit': 'संपादन', 'view': 'देखें',
+        'window': 'विंडो', 'help': 'सहायता', 'manual': 'Memex मैनुअल',
+        'quick_search': 'त्वरित खोज', 'show': 'Memex दिखाएं', 'services': 'सेवाएं',
+        'zoom_in': 'ज़ूम इन', 'zoom_out': 'ज़ूम आउट', 'actual_size': 'वास्तविक आकार',
+    },
 }
+
+
+def _ui_lang() -> str:
+    """读取 Memex 当前界面语言（与前端 i18n 保持一致），失败时回退系统语言。"""
+    lang = ''
+    try:
+        import brain
+        st = brain._settings_read() or {}
+        lang = str(st.get('lang') or '').strip().lower()
+        if not lang:
+            lang = str(brain.system_ui_lang() or '').lower()
+    except Exception:
+        lang = ''
+    lang = lang.replace('_', '-').split('-')[0]
+    if lang not in _MENU_TEXT:
+        lang = 'en'
+    return lang
+
+
+def _mt(key: str) -> str:
+    d = _MENU_TEXT.get(_ui_lang()) or _MENU_TEXT['en']
+    return d.get(key, _MENU_TEXT['en'].get(key, key))
+
+
+def _menu_action_text() -> dict:
+    return {
+        'orderFrontStandardAboutPanel:': _mt('about'),
+        'hide:': _mt('hide'),
+        'hideOtherApplications:': _mt('hide_others'),
+        'unhideAllApplications:': _mt('show_all'),
+        'terminate:': _mt('quit'),
+        'cut:': _mt('cut'),
+        'copy:': _mt('copy'),
+        'paste:': _mt('paste'),
+        'selectAll:': _mt('select_all'),
+        'startDictation:': _mt('dictation'),
+        'orderFrontCharacterPalette:': _mt('emoji'),
+        'toggleFullScreen:': _mt('fullscreen'),
+        'performMiniaturize:': _mt('minimize'),
+        'performZoom:': _mt('zoom'),
+        'arrangeInFront:': _mt('arrange'),
+    }
 
 
 def _set_menu_item_title(item, title) -> None:
@@ -91,10 +171,10 @@ def _localize_menu_tree(menu) -> int:
             cur = str(it.title() or '')
         except Exception:
             act, cur = '', ''
-        new = _MENU_ZH_BY_ACTION.get(act)
+        new = _menu_action_text().get(act)
         # Services 是带子菜单的动态项，action 是 submenuAction:，只能按标题认。
-        if new is None and act == 'submenuAction:' and cur == 'Services':
-            new = '服务'
+        if new is None and act == 'submenuAction:' and cur in ('Services', '服务'):
+            new = _mt('services')
         if new and cur != new:
             _set_menu_item_title(it, new)
             changed += 1
@@ -166,34 +246,34 @@ def _install_menu(api=None) -> None:
                 app_menu.setTitle_('Memex')
             except Exception:
                 pass
-        if app_menu is not None and not has_title(app_menu, '设置…'):
+        if app_menu is not None and not has_title(app_menu, _mt('settings')):
             item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                '设置…', 'openSettings:', ',')
+                _mt('settings'), 'openSettings:', ',')
             if target is not None:
                 item.setTarget_(target)
             app_menu.insertItem_atIndex_(item, 1)
             app_menu.insertItem_atIndex_(NSMenuItem.separatorItem(), 2)
-            if target is not None and not has_title(app_menu, '显示主窗口'):
+            if target is not None and not has_title(app_menu, _mt('show_main')):
                 show = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                    '显示主窗口', 'showMain:', '')
+                    _mt('show_main'), 'showMain:', '')
                 show.setTarget_(target)
                 app_menu.addItem_(show)
 
         # 窗口菜单：默认菜单里没有，补最小化 / 缩放 / 前置全部窗口。
-        if not any(str(main_menu.itemAtIndex_(i).title()) == '窗口'
+        if not any(str(main_menu.itemAtIndex_(i).title()) in ('窗口', 'Window', 'Ventana', 'Janela', 'विंडो')
                    for i in range(main_menu.numberOfItems())
                    if main_menu.itemAtIndex_(i) is not None):
-            win_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('窗口', None, '')
+            win_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(_mt('window'), None, '')
             main_menu.addItem_(win_item)
-            win_menu = NSMenu.alloc().initWithTitle_('窗口')
+            win_menu = NSMenu.alloc().initWithTitle_(_mt('window'))
             win_item.setSubmenu_(win_menu)
             win_menu.addItem_(NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                '最小化', 'performMiniaturize:', 'm'))
+                _mt('minimize'), 'performMiniaturize:', 'm'))
             win_menu.addItem_(NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                '缩放', 'performZoom:', ''))
+                _mt('zoom'), 'performZoom:', ''))
             win_menu.addItem_(NSMenuItem.separatorItem())
             win_menu.addItem_(NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                '前置全部窗口', 'arrangeInFront:', ''))
+                _mt('arrange'), 'arrangeInFront:', ''))
 
         # 显示菜单：补 Mac 用户习惯的 Cmd+= / Cmd+- / Cmd+0。
         # pywebview 自带的「View」菜单里只有刷新/开发者工具，没有缩放。
@@ -218,32 +298,32 @@ def _install_menu(api=None) -> None:
                 view_menu = sub
                 break
         if view_menu is not None and target is not None:
-            if not has_title(view_menu, '放大'):
+            if not has_title(view_menu, _mt('zoom_in')):
                 view_menu.insertItem_atIndex_(
                     NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                        '放大', 'zoomIn:', '='), 0)
+                        _mt('zoom_in'), 'zoomIn:', '='), 0)
                 view_menu.insertItem_atIndex_(
                     NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                        '缩小', 'zoomOut:', '-'), 1)
+                        _mt('zoom_out'), 'zoomOut:', '-'), 1)
                 view_menu.insertItem_atIndex_(
                     NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                        '实际大小', 'zoomReset:', '0'), 2)
+                        _mt('actual_size'), 'zoomReset:', '0'), 2)
                 view_menu.insertItem_atIndex_(NSMenuItem.separatorItem(), 3)
                 for j in range(4):
                     item = view_menu.itemAtIndex_(j)
-                    if item is not None and str(item.title()) in ('放大', '缩小', '实际大小'):
+                    if item is not None and str(item.title()) in (_mt('zoom_in'), _mt('zoom_out'), _mt('actual_size')):
                         item.setTarget_(target)
 
         # 帮助菜单
-        if not any(str(main_menu.itemAtIndex_(i).title()) == '帮助'
+        if not any(str(main_menu.itemAtIndex_(i).title()) in ('帮助', 'Help', 'Ayuda', 'Ajuda', 'सहायता')
                    for i in range(main_menu.numberOfItems())
                    if main_menu.itemAtIndex_(i) is not None):
-            help_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_('帮助', None, '')
+            help_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(_mt('help'), None, '')
             main_menu.addItem_(help_item)
-            help_menu = NSMenu.alloc().initWithTitle_('帮助')
+            help_menu = NSMenu.alloc().initWithTitle_(_mt('help'))
             help_item.setSubmenu_(help_menu)
             manual = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                'Memex 使用手册', 'openManual:', '')
+                _mt('manual'), 'openManual:', '')
             if target is not None:
                 manual.setTarget_(target)
             help_menu.addItem_(manual)
@@ -261,7 +341,7 @@ def _install_menu(api=None) -> None:
                         for j in range(int(sub.numberOfItems()))
                         if sub.itemAtIndex_(j) is not None]
                 if any(p in acts for p in probes):
-                    if str(it.title()) in ('', 'NSMenuItem', 'Edit', 'View'):
+                    if str(it.title()) in ('', 'NSMenuItem', 'Edit', 'View', '编辑', '显示'):
                         _set_menu_item_title(it, title)
                         # 顶层菜单栏实际可能读子菜单标题（pywebview 建的是
                         # NSMenu(title='Edit'/'View')），两处一起改才看得出来。
@@ -273,8 +353,8 @@ def _install_menu(api=None) -> None:
             return False
 
         # pywebview 的 Edit 菜单没有 undo/redo，只有剪切复制粘贴全选，所以按这组 action 认。
-        _retitle(('cut:', 'copy:', 'paste:', 'selectAll:'), '编辑')
-        _retitle(('toggleFullScreen:',), '显示')
+        _retitle(('cut:', 'copy:', 'paste:', 'selectAll:'), _mt('edit'))
+        _retitle(('toggleFullScreen:',), _mt('view'))
 
         # M-015：叶子菜单项也中文化（About / Services / Hide / Cut / 全屏…）。
         changed = _localize_menu_tree(main_menu)
@@ -767,7 +847,7 @@ class MacApi:
                 return self.hotkey.status()
             mine, owner = hotkey_arbitration()
             if not mine:
-                # 双击走键态轮询，两个进程都会「听到」，所以只能靠仲裁让出。
+                # 轮询会听到所有进程的键态，两个实例会同时触发，只能靠仲裁让出。
                 self.hotkey_foreign = owner or {}
                 _log('hotkey yield -> pid %s (%s)'
                      % ((owner or {}).get('pid'), (owner or {}).get('kind')))
@@ -779,7 +859,7 @@ class MacApi:
                 on_detail=lambda: self._show_main(focus_search=False),
                 log=_log,
             )
-            r = self.hotkey.start(st.get('hotkey_mode') or 'double_ctrl',
+            r = self.hotkey.start(st.get('hotkey_mode') or brain._default_hotkey_mode(),
                                   st.get('detail_hotkey_mode') or 'double_alt')
             brain.HOTKEY_APPLIER = self.set_summon_mode
             brain.DETAIL_HOTKEY_APPLIER = self.set_detail_mode
@@ -1628,7 +1708,73 @@ class MacApi:
                 blocked.append(p)
             except OSError:
                 pass
-        return {'needed': bool(blocked), 'paths': blocked}
+        return {'needed': bool(blocked), 'paths': blocked, 'granted': not bool(blocked)}
+
+    def _cg_preflight_screen(self):
+        try:
+            fw = ctypes.CDLL(
+                '/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices')
+            fw.CGPreflightScreenCaptureAccess.restype = ctypes.c_bool
+            return bool(fw.CGPreflightScreenCaptureAccess())
+        except Exception:
+            return False
+
+    def screen_recording_status(self):
+        granted = self._cg_preflight_screen()
+        return {'granted': granted, 'needed': not granted}
+
+    def request_screen_recording(self):
+        """触发系统屏幕录制授权框，然后打开系统设置对应页。"""
+        granted = self._cg_preflight_screen()
+        if not granted:
+            try:
+                fw = ctypes.CDLL(
+                    '/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices')
+                fw.CGRequestScreenCaptureAccess.restype = ctypes.c_bool
+                granted = bool(fw.CGRequestScreenCaptureAccess())
+            except Exception as e:
+                _log('请求屏幕录制权限失败：%r' % (e,))
+        self.open_screen_recording()
+        return {'granted': bool(granted), 'needed': not bool(granted)}
+
+    def open_screen_recording(self):
+        try:
+            import subprocess
+            subprocess.Popen([
+                'open',
+                'x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture',
+            ])
+            return True
+        except Exception as e:
+            _log('打开屏幕录制设置失败：%r' % (e,))
+            return False
+
+    def accessibility_status(self):
+        try:
+            fw = ctypes.CDLL(
+                '/System/Library/Frameworks/ApplicationServices.framework/ApplicationServices')
+            fw.AXIsProcessTrusted.restype = ctypes.c_bool
+            granted = bool(fw.AXIsProcessTrusted())
+        except Exception:
+            granted = False
+        return {'granted': granted, 'needed': not granted, 'optional': True}
+
+    def permission_status(self):
+        """一次返回 Mac 首次引导/设置页需要的权限状态。"""
+        try:
+            fda = self.full_disk_access_status()
+        except Exception as e:
+            fda = {'needed': True, 'paths': [], 'granted': False, 'err': str(e)}
+        try:
+            sr = self.screen_recording_status()
+        except Exception:
+            sr = {'granted': False, 'needed': True}
+        try:
+            ax = self.accessibility_status()
+        except Exception:
+            ax = {'granted': False, 'needed': True, 'optional': True}
+        return {'ok': True, 'full_disk_access': fda,
+                'screen_recording': sr, 'accessibility': ax}
 
     def open_full_disk_access(self):
         try:
@@ -1651,9 +1797,39 @@ class MacApi:
         except Exception:
             return '/Applications/Memex.app'
 
+    def _launch_agent_plist(self, app: str) -> str:
+        # --autostart：登录后在后台静默启动，不弹主窗口，菜单栏/热键待命。
+        return (
+            '<?xml version="1.0" encoding="UTF-8"?>\n'
+            '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
+            '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
+            '<plist version="1.0"><dict>'
+            '<key>Label</key><string>com.memex.app</string>'
+            '<key>ProgramArguments</key><array>'
+            '<string>/usr/bin/open</string><string>-a</string>'
+            '<string>%s</string><string>--args</string>'
+            '<string>--autostart</string></array>'
+            '<key>RunAtLoad</key><true/>'
+            '</dict></plist>\n' % app.replace('&', '&amp;'))
+
+    def _sync_autostart_path(self, p: Path) -> None:
+        """登录项存在但 App 被移动/还是旧版不静默启动时，自动重写为当前路径。"""
+        try:
+            if not p.is_file():
+                return
+            app = self._app_bundle_path()
+            want = self._launch_agent_plist(app)
+            if p.read_text(encoding='utf-8') != want:
+                p.write_text(want, encoding='utf-8')
+                _log('已同步登录启动项路径：%s' % app)
+        except Exception as e:
+            _log('同步登录启动项失败：%r' % (e,))
+
     def get_autostart(self):
         """登录时启动：用 LaunchAgent 而不是私有 API，免签名也能工作。"""
         p = Path(os.path.expanduser('~/Library/LaunchAgents/com.memex.app.plist'))
+        if p.is_file():
+            self._sync_autostart_path(p)
         return {'on': p.is_file(), 'source': 'launchagent' if p.is_file() else ''}
 
     def set_autostart(self, enabled: bool):
@@ -1665,17 +1841,7 @@ class MacApi:
             if enabled:
                 p.parent.mkdir(parents=True, exist_ok=True)
                 app = self._app_bundle_path()
-                p.write_text(
-                    '<?xml version="1.0" encoding="UTF-8"?>\n'
-                    '<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" '
-                    '"http://www.apple.com/DTDs/PropertyList-1.0.dtd">\n'
-                    '<plist version="1.0"><dict>'
-                    '<key>Label</key><string>com.memex.app</string>'
-                    '<key>ProgramArguments</key><array>'
-                    '<string>/usr/bin/open</string><string>-a</string>'
-                    '<string>%s</string></array>'
-                    '<key>RunAtLoad</key><true/>'
-                    '</dict></plist>\n' % app.replace('&', '&amp;'))
+                p.write_text(self._launch_agent_plist(app), encoding='utf-8')
                 # 只写 plist 不会让 launchd 立刻接管；bootstrap 一次才算真的
                 # 「登录时启动」。已在运行时重复 bootstrap 会报 EIO，属正常。
                 r = subprocess.run(
@@ -1915,6 +2081,9 @@ class MacApi:
                 def showMain_(self, _sender):
                     self.api._show_main(focus_search=False)
 
+                def quickSearch_(self, _sender):
+                    self.api.show_quick()
+
                 def openSettings_(self, _sender):
                     self.api.open_settings()
 
@@ -1943,32 +2112,31 @@ class MacApi:
                 from AppKit import NSImage, NSSize
                 img = None
                 kind = ''
-                # 1) 打包版：用 app 自带彩色 icns
-                icon_path = ''
+                # 1) 优先用 SF Symbol + 模板化：macOS 菜单栏的标准做法，
+                #    会自动适配深浅色菜单栏，比彩色 App 图标更原生。
                 try:
-                    from Foundation import NSBundle
-                    icon_path = NSBundle.mainBundle().pathForResource_ofType_(
-                        'icon', 'icns') or ''
+                    img = NSImage.imageWithSystemSymbolName_accessibilityDescription_(
+                        'text.magnifyingglass', 'Memex')
+                    if img is not None:
+                        img.setTemplate_(True)
+                        kind = 'symbol-template'
                 except Exception:
-                    icon_path = ''
-                if icon_path and os.path.exists(icon_path):
-                    try:
-                        img = NSImage.alloc().initWithContentsOfFile_(icon_path)
-                        kind = 'icns'
-                    except Exception:
-                        img = None
-                # 2) 源码直跑或包里没图：用系统符号 + 模板化。
-                #    模板图由系统按菜单栏明暗自动反色；之前 setTemplate_(False)
-                #    的黑色 symbol 压在深色菜单栏上就是“图标不见了”。
+                    img = None
+                # 2) 旧系统没有该 SF Symbol 时回退到 app 自带 icns。
                 if img is None:
+                    icon_path = ''
                     try:
-                        img = NSImage.imageWithSystemSymbolName_accessibilityDescription_(
-                            'text.magnifyingglass', 'Memex')
-                        if img is not None:
-                            img.setTemplate_(True)
-                            kind = 'symbol-template'
+                        from Foundation import NSBundle
+                        icon_path = NSBundle.mainBundle().pathForResource_ofType_(
+                            'icon', 'icns') or ''
                     except Exception:
-                        img = None
+                        icon_path = ''
+                    if icon_path and os.path.exists(icon_path):
+                        try:
+                            img = NSImage.alloc().initWithContentsOfFile_(icon_path)
+                            kind = 'icns'
+                        except Exception:
+                            img = None
                 if img is not None:
                     img.setSize_(NSSize(18, 18))
                     item.button().setImage_(img)
@@ -1988,17 +2156,21 @@ class MacApi:
                 except Exception:
                     pass
             menu = NSMenu.alloc().initWithTitle_('Memex')
+            quick = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
+                _mt('quick_search'), 'quickSearch:', 'f')
+            quick.setTarget_(target)
+            menu.addItem_(quick)
             show = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                '显示 Memex', 'showMain:', '')
+                _mt('show'), 'showMain:', '')
             show.setTarget_(target)
             menu.addItem_(show)
             settings = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                '设置…', 'openSettings:', ',')
+                _mt('settings'), 'openSettings:', ',')
             settings.setTarget_(target)
             menu.addItem_(settings)
             menu.addItem_(NSMenuItem.separatorItem())
             quit_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(
-                '退出 Memex', 'quitApp:', 'q')
+                _mt('quit'), 'quitApp:', 'q')
             quit_item.setTarget_(target)
             menu.addItem_(quit_item)
             item.setMenu_(menu)
@@ -2353,20 +2525,28 @@ def _tcc_probe() -> dict:
     return tcc
 
 
-def _open_window(url: str) -> None:
+def _open_window(url: str, hidden: bool = False) -> None:
     import webview
     api = MacApi()
-    window = webview.create_window(
-        APP_NAME,
-        url,
-        width=1280,
-        height=850,
-        min_size=(900, 600),
-        resizable=True,
-        text_select=True,
-        focus=True,
-        js_api=api,
-    )
+    api._start_hidden = bool(hidden)
+    try:
+        window = webview.create_window(
+            APP_NAME,
+            url,
+            width=1280,
+            height=850,
+            min_size=(900, 600),
+            resizable=True,
+            text_select=True,
+            focus=not bool(hidden),
+            hidden=bool(hidden),
+            js_api=api,
+        )
+    except TypeError:
+        # 兼容不支持 hidden 的旧 pywebview；随后在 _activate_on_main 隐藏。
+        window = webview.create_window(
+            APP_NAME, url, width=1280, height=850, min_size=(900, 600),
+            resizable=True, text_select=True, focus=not bool(hidden), js_api=api)
     api.window = window
     # 快搜窗（/mini）要用同一个 base url；在此之前创建会拿到空串直接放弃。
     api.base_url = url
@@ -2635,7 +2815,16 @@ def _open_window(url: str) -> None:
                         api.apply_floating_ball(bool(brain._settings_read().get('floating_ball')))
                     except Exception as e:
                         _log('启动恢复悬浮球失败：%r' % (e,))
-                    api._force_front()
+                    if not getattr(api, '_start_hidden', False):
+                        api._force_front()
+                    else:
+                        try:
+                            nv = getattr(api.window, 'native', None)
+                            if nv is not None:
+                                nv.orderOut_(None)
+                        except Exception:
+                            pass
+                        _log('后台启动：主窗口保持隐藏，仅菜单栏/热键待命')
                     _patch_app_delegate(api)
                     api._install_scroll_bridge()
                     api._install_zoom_bridge()
@@ -2857,6 +3046,8 @@ def main(argv=None) -> int:
     ap.add_argument('--port', type=int, default=BASE_PORT)
     ap.add_argument('--data-dir', default='')
     ap.add_argument('--no-browser', action='store_true')
+    ap.add_argument('--autostart', action='store_true',
+                    help='登录时后台静默启动（不弹主窗口）')
     args = ap.parse_args(argv)
 
     if args.data_dir:
@@ -2909,7 +3100,7 @@ def main(argv=None) -> int:
             # 只有要开窗的实例才参与热键仲裁：--serve / 无显示器只起后端，
             # 注册进去会让真正开窗的实例向一个从不注册热键的进程让出。
             register_instance(port)
-            _open_window(url)
+            _open_window(url, hidden=bool(args.autostart))
         except Exception as e:
             GUI_STATE.update(ok=False, why=_gui_reason(e), at=time.time())
             _log('pywebview 启动失败，降级浏览器：%r' % (e,))

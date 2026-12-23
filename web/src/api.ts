@@ -622,7 +622,8 @@ export type UpdateInfo = {
   latest?: string
   newer?: boolean
   page?: string
-  asset?: string
+  asset?: { name?: string; url?: string; size?: number } | null
+  arch?: string
   size?: number
   note?: string
   norelease?: boolean

@@ -780,7 +780,7 @@ class MenuLocalizationPropertyTest(unittest.TestCase):
     """M-015：菜单树递归本地化，幂等、不碰未知项。"""
 
     @PBT
-    @given(actions=st.lists(st.sampled_from(list(app_mac._MENU_ZH_BY_ACTION) + ['', 'custom:']),
+    @given(actions=st.lists(st.sampled_from(list(app_mac._menu_action_text()) + ['', 'custom:']),
                             max_size=6),
            nested=st.booleans())
     def test_menu_tree_localizes_known_actions_idempotently(self, actions, nested):
@@ -836,8 +836,8 @@ class MenuLocalizationPropertyTest(unittest.TestCase):
 
         for it in all_items(items):
             act = str(it.action() or '')
-            if act in app_mac._MENU_ZH_BY_ACTION:
-                self.assertEqual(it.title(), app_mac._MENU_ZH_BY_ACTION[act])
+            if act in app_mac._menu_action_text():
+                self.assertEqual(it.title(), app_mac._menu_action_text()[act])
             elif it._sub is not None and act not in ('submenuAction:',):
                 self.assertEqual(it.title(), initial.get(id(it), it.title()))
             elif act not in ('submenuAction:',):

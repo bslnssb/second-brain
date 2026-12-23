@@ -741,6 +741,45 @@ def ver_tuple(s):
 
 
 
+def _mac_update_arch():
+    """当前 Mac 架构对应的安装包标记（与 CI 产物命名 arm64 / x64 一致）。"""
+    try:
+        import platform
+        m = platform.machine().lower()
+        return 'arm64' if m in ('arm64', 'aarch64') else 'x64'
+    except Exception:
+        return 'x64'
+
+
+def _pick_update_asset(assets):
+    """从 Release assets 选当前平台安装包；macOS 只选 dmg 并优先匹配架构。"""
+    is_mac = sys.platform == 'darwin'
+    arch = _mac_update_arch() if is_mac else ''
+    fallback = None
+    for a in assets or []:
+        name = str(a.get('name') or '')
+        low = name.lower()
+        url = str(a.get('browser_download_url') or a.get('url') or '').strip()
+        if is_mac:
+            if not low.endswith('.dmg') or not url:
+                continue
+            item = {'name': name, 'url': url, 'size': a.get('size') or 0,
+                    'sha256': str(a.get('sha256') or '').strip().lower(),
+                    'sig': str(a.get('sig') or '').strip().lower()}
+            if arch in low:
+                return item, arch
+            if fallback is None:
+                fallback = item
+        else:
+            if not low.endswith('.zip') or 'core' in low or not url:
+                continue
+            item = {'name': name, 'url': url, 'size': a.get('size') or 0,
+                    'sha256': str(a.get('sha256') or '').strip().lower(),
+                    'sig': str(a.get('sig') or '').strip().lower()}
+            return item, arch
+    return (fallback, arch) if is_mac else (None, arch)
+
+
 def check_update(timeout=8):
 
     """查最新 Release。
@@ -855,18 +894,11 @@ def check_update(timeout=8):
         return out
 
     out['newer'] = latest > cur
-
-    for a in info.get('assets') or []:
-
-        name = str(a.get('name') or '')
-
-        if name.lower().endswith('.zip') and 'core' not in name.lower():
-
-            out['asset'] = {'name': name, 'url': a.get('browser_download_url'),
-
-                            'size': a.get('size') or 0, 'sha256': '', 'sig': ''}
-
-            break
+    out['arch'] = _mac_update_arch() if sys.platform == 'darwin' else ''
+    out['asset'] = None
+    picked, _arch = _pick_update_asset(info.get('assets') or [])
+    if picked is not None:
+        out['asset'] = dict(picked)
 
     # 这条分支直接走 api.github.com（TLS 直达官方），不经过镜像，所以不要求签名；
     # version.json 分支则是镜像/CDN，见 _ver_from_json 的 need_sig。
@@ -985,6 +1017,7 @@ def _ver_from_json(info):
            'manual_page': str(info.get('manual_page') or '')[:300],
 
            'asset_urls': [],
+           'arch': _mac_update_arch() if sys.platform == 'darwin' else '',
 
            # version.json 走的是镜像/CDN，**必须带签名**（第 286 项）：
            # 少一个字段就等于把「投毒 → 覆盖程序」的口子留着。
@@ -997,25 +1030,21 @@ def _ver_from_json(info):
         return out
 
     out['newer'] = latest > cur
-
+    if sys.platform == 'darwin':
+        picked, _arch = _pick_update_asset(info.get('assets') or [])
+        if picked is not None:
+            out['asset'] = picked
+            out['asset_urls'].append(picked.get('url') or '')
+        return out
     for a in info.get('assets') or []:
-
         name = str(a.get('name') or '')
-
         u = str(a.get('url') or '').strip()
-
         if not name.lower().endswith('.zip') or not u:
-
             continue
-
         if not out['asset']:
-
             out['asset'] = {'name': name, 'url': u, 'size': a.get('size') or 0,
-
                             'sha256': str(a.get('sha256') or '').strip().lower(),
-
                             'sig': str(a.get('sig') or '').strip().lower()}
-
         out['asset_urls'].append(u)
 
     return out
@@ -17597,6 +17626,11 @@ def _settings_restore_backup(sp):
         return None
 
 
+def _default_hotkey_mode():
+    """默认快搜热键：macOS 用符合平台习惯的 ⌥Space，其它平台仍是双击 Ctrl。"""
+    return 'alt_space' if sys.platform == 'darwin' else 'double_ctrl'
+
+
 def _settings_read():
 
     """带锁读配置。文件损坏 / 不是对象时先备份成 .bad-*，再尝试回滚上一份有效配置；
@@ -18141,7 +18175,7 @@ def _settings_reapply():
     except Exception:
         d = {}
     try:
-        if not _notify_hotkey_mode(d.get('hotkey_mode') or 'double_ctrl').get('ok'):
+        if not _notify_hotkey_mode(d.get('hotkey_mode') or _default_hotkey_mode()).get('ok'):
             warn.append('hotkey_mode')
     except Exception:
         warn.append('hotkey_mode')
@@ -18180,7 +18214,7 @@ def _settings_reset():
 
     defaults = {
         'hotkey': True,
-        'hotkey_mode': 'double_ctrl',
+        'hotkey_mode': _default_hotkey_mode(),
         'detail_hotkey_mode': 'double_alt',
         'hotkey_actions': {},
         'floating_ball': False,
@@ -32055,7 +32089,7 @@ def make_server(port=8765):
                 d = _settings_read()
 
                 d.setdefault('hotkey', True)
-                d.setdefault('hotkey_mode', 'double_ctrl')
+                d.setdefault('hotkey_mode', _default_hotkey_mode())
                 d.setdefault('detail_hotkey_mode', 'double_alt')
                 # 第 459 项：数据来源配置里的 Token 不下发明文，只给 token_set。
                 try:
@@ -36034,13 +36068,13 @@ def make_server(port=8765):
                     except Exception:
                         pass
 
-                _hk_old = str(_settings_read().get('hotkey_mode') or 'double_ctrl') if 'hotkey_mode' in patch else ''
+                _hk_old = str(_settings_read().get('hotkey_mode') or _default_hotkey_mode()) if 'hotkey_mode' in patch else ''
                 _dh_old = str(_settings_read().get('detail_hotkey_mode') or 'double_alt') if 'detail_hotkey_mode' in patch else ''
                 _ha_old = _settings_read().get('hotkey_actions') if 'hotkey_actions' in patch else None
                 # 两个唤出键必须是两套：同一个组合同时开两扇窗，用户只会觉得「按一下乱跳」。
                 if ('hotkey_mode' in patch) or ('detail_hotkey_mode' in patch):
                     _cur = _settings_read()
-                    _new_hk = patch.get('hotkey_mode', str(_cur.get('hotkey_mode') or 'double_ctrl'))
+                    _new_hk = patch.get('hotkey_mode', str(_cur.get('hotkey_mode') or _default_hotkey_mode()))
                     _new_dh = patch.get('detail_hotkey_mode', str(_cur.get('detail_hotkey_mode') or 'double_alt'))
                     if _new_hk == _new_dh and _new_hk != 'off':
                         body = json.dumps({'ok': False, 'k': 'hotkey_same',

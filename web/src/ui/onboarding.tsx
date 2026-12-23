@@ -23,6 +23,7 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { t } from '../lib/i18n'
 import { fill } from './maintenance'
+import { MacPermissionChecklist } from './macPermissions'
 
 type FirstRun = {
   ok?: boolean
@@ -48,6 +49,7 @@ type Props = {
   onIndexed: (files: number) => void
   /** 非 0 即「从使用帮助重看教程」：绕过 welcome_seen，直接放欢迎页（第 171 项） */
   replay?: number
+  isMac?: boolean
 }
 
 // Sec-Fetch-* 是 Fetch 规范的 forbidden header：JS 手动设置会被浏览器忽略。
@@ -102,7 +104,7 @@ const markSeen = async (): Promise<boolean> => {
  *  这样中/英/西/葡/印地五种语言看到的文案都是自己的语言。
  */
 
-export function Onboarding({ onOpenSettings, onIndexed, replay = 0 }: Props) {
+export function Onboarding({ onOpenSettings, onIndexed, replay = 0, isMac }: Props) {
   const [phase, setPhase] = useState<'boot' | 'hidden' | 'welcome' | 'run' | 'done' | 'error'>('boot')
   const [st, setSt] = useState<FirstRun>({})
   const [paused, setPaused] = useState(false)
@@ -342,6 +344,12 @@ export function Onboarding({ onOpenSettings, onIndexed, replay = 0 }: Props) {
           {t(`ob_tour_d${tour + 1}`)}
         </div>
 
+        {isMac && tour === 0 && (
+          <div className="mt-3">
+            <MacPermissionChecklist />
+          </div>
+        )}
+
         {/* Listary 式分页动图：每页一张自制 GIF，循环播放 */}
         <div className="mt-4 overflow-hidden rounded-xl border border-line bg-card">
           <img src={`./assets/tour-${tour + 1}.gif`} alt="" className="block w-full" />
@@ -419,7 +427,7 @@ export function Onboarding({ onOpenSettings, onIndexed, replay = 0 }: Props) {
         </div>
 
         {errBar}
-        <div className="mt-2 text-right text-[11px] text-sub">{t('ob_ctrl_hint')}</div>
+        <div className="mt-2 text-right text-[11px] text-sub">{isMac ? t('ob_mac_hint') : t('ob_ctrl_hint')}</div>
         {phase === 'done' && <div className="mt-3 text-[11.5px] leading-relaxed text-sub">{t('ob_done_bg')}</div>}
       </div>
     </div>,

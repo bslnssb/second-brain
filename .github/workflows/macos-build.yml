@@ -331,25 +331,98 @@ jobs:
           PY
           kill $pid 2>/dev/null || true
 
-      - name: ad-hoc 签名 + dmg
+      - name: 签名 + 公证 + dmg
+        env:
+          MACOS_CERT_P12: ${{ secrets.MACOS_CERT_P12 }}
+          MACOS_CERT_PASSWORD: ${{ secrets.MACOS_CERT_PASSWORD }}
+          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+          MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+          MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
+          MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
         run: |
-          # 由内向外签：先把包内所有 .so / .dylib 逐个签好，最后再签 .app 本体。
-          # 不 --deep（Apple 已弃用，公证阶段会被拒）。
-          find dist/Memex.app \( -name '*.so' -o -name '*.dylib' \) -type f -print0 \
-            | xargs -0 codesign --force --sign -
-          codesign --force --sign - dist/Memex.app
-          # 不再 || true：签名验证失败必须红灯，不能「打了包但其实是旧档」也绿。
+          set -euo pipefail
+          # 有 Developer ID 证书和公证凭据时走正式签名 + 公证；否则保持 ad-hoc
+          # 签名（本地/无凭据构建仍可产出可运行的包，但 Gatekeeper 会提示）。
+          SIGN_ID=""
+          KEYCHAIN=""
+          NOTARY_READY=0
+          if [ -n "${MACOS_CERT_P12:-}" ] && [ -n "${MACOS_CERT_PASSWORD:-}" ]; then
+            KEYCHAIN_PASSWORD="${MACOS_KEYCHAIN_PASSWORD:-memex-ci-keychain}"
+            KEYCHAIN="build-signing.keychain-db"
+            echo "$MACOS_CERT_P12" | base64 -D > build-cert.p12
+            security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+            security set-keychain-settings -lut 21600 "$KEYCHAIN"
+            security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+            security import build-cert.p12 -k "$KEYCHAIN" -P "$MACOS_CERT_PASSWORD" -A
+            security set-key-partition-list -S apple-tool:,apple: -s -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" >/dev/null
+            rm -f build-cert.p12
+            SIGN_ID="$(security find-identity -v -p codesigning "$KEYCHAIN" | awk -F'"' '/Developer ID Application/ {print $2; exit}')"
+            if [ -z "$SIGN_ID" ]; then
+              echo "::error title=macOS 签名失败::MACOS_CERT_P12 里没有 Developer ID Application 证书"
+              exit 1
+            fi
+            echo "使用 Developer ID 签名：$SIGN_ID"
+          else
+            echo "::warning title=macOS 构建未正式签名::未配置 MACOS_CERT_P12，使用 ad-hoc 签名；用户双击时会被 Gatekeeper 拦截"
+          fi
+          if [ -n "$SIGN_ID" ] && [ -n "${MACOS_NOTARY_APPLE_ID:-}" ] && [ -n "${MACOS_NOTARY_TEAM_ID:-}" ] && [ -n "${MACOS_NOTARY_PASSWORD:-}" ]; then
+            NOTARY_READY=1
+          fi
+          notarize_submit() {
+            xcrun notarytool submit "$1" --apple-id "$MACOS_NOTARY_APPLE_ID" \
+              --team-id "$MACOS_NOTARY_TEAM_ID" --password "$MACOS_NOTARY_PASSWORD" --wait
+          }
+
+          sign_one() {
+            local f="$1"
+            if [ -n "$SIGN_ID" ]; then
+              codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$SIGN_ID" "$f"
+            else
+              codesign --force --sign - "$f"
+            fi
+          }
+          # 由内向外签：先签所有内嵌 Mach-O（.so/.dylib/可执行文件），再签 .app 本体。
+          # 不 --deep（Apple 已弃用，公证阶段会被拒）。macOS 自带 sort 没有 -z，
+          # 用普通按行倒序枚举（打包文件名不含换行，空格由 IFS= + read -r 保留）。
+          while IFS= read -r f; do
+            if file "$f" | grep -q 'Mach-O'; then
+              sign_one "$f"
+            fi
+          done < <(find dist/Memex.app -type f | LC_ALL=C sort -r)
+          sign_one dist/Memex.app
           codesign --verify --deep --strict --verbose=2 dist/Memex.app
+          if [ -n "$SIGN_ID" ]; then
+            codesign -dv --verbose=2 dist/Memex.app 2>&1 | grep -E 'Authority=|Runtime Version|TeamIdentifier='
+          fi
+
           # 构建身份必须真的进包：spec 从 MEMEX_BUILD 写进 Info.plist 的 MemexBuild。
           BUILT_ID="$(/usr/libexec/PlistBuddy -c 'Print :MemexBuild' dist/Memex.app/Contents/Info.plist)"
           echo "MemexBuild=${BUILT_ID}"
           test "${BUILT_ID}" = "${MEMEX_BUILD:0:40}"
+
+          # 先单独公证 .app（zip 上传），staple 后再装进 DMG：这样 DMG 里的 app
+          # 自带票据，拖到 /Applications 后也可离线通过 Gatekeeper。
+          if [ "$NOTARY_READY" = "1" ]; then
+            ditto -c -k --keepParent dist/Memex.app dist/Memex-notarize.zip
+            notarize_submit dist/Memex-notarize.zip
+            rm -f dist/Memex-notarize.zip
+            xcrun stapler staple dist/Memex.app
+            xcrun stapler validate dist/Memex.app
+            spctl --assess --type execute --verbose=4 dist/Memex.app
+            echo "app 已公证并 staple"
+          fi
+
           # DMG 里给 /Applications 快捷方式；从 DMG 直接双击启动时，
           # app 首次运行也会提示并自动安装到 /Applications（见 app_mac.py）。
           rm -rf dist/dmg-root
           mkdir -p dist/dmg-root
           cp -R dist/Memex.app dist/dmg-root/
           ln -s /Applications dist/dmg-root/Applications
+          if [ -n "$SIGN_ID" ]; then
+            GATEKEEPER_NOTE="本安装包已使用 Developer ID 签名并提交 Apple 公证。"
+          else
+            GATEKEEPER_NOTE="首次打开若被 Gatekeeper 拦截，请右键 Memex.app → 打开。"
+          fi
           cat > "dist/dmg-root/安装说明.txt" <<EOF
           Memex ${MAC_VERSION} (${{ matrix.arch }})
 
@@ -360,12 +433,29 @@ jobs:
           2. 直接双击打开 Memex.app，按提示点“安装并打开”，会自动装到
              “应用程序”，之后弹出安装盘也能正常从启动台/应用程序打开。
 
-          首次打开若被 Gatekeeper 拦截，请右键 Memex.app → 打开。
+          ${GATEKEEPER_NOTE}
 
           首次启动请允许“桌面 / 文档 / 下载”访问；
           要索引整个磁盘，请在“系统设置 → 隐私与安全性 → 完全磁盘访问”里勾选 Memex。
           EOF
-          hdiutil create -volname "Memex ${MAC_VERSION}" -srcfolder dist/dmg-root -ov -format UDZO "dist/Memex-v${MAC_VERSION}-macOS-${{ matrix.arch }}-${{ steps.buildid.outputs.sha7 }}.dmg"
+          DMG="dist/Memex-v${MAC_VERSION}-macOS-${{ matrix.arch }}-${{ steps.buildid.outputs.sha7 }}.dmg"
+          hdiutil create -volname "Memex ${MAC_VERSION}" -srcfolder dist/dmg-root -ov -format UDZO "$DMG"
+          if [ -n "$SIGN_ID" ]; then
+            codesign --force --options runtime --timestamp --keychain "$KEYCHAIN" --sign "$SIGN_ID" "$DMG"
+          fi
+          if [ "$NOTARY_READY" = "1" ]; then
+            notarize_submit "$DMG"
+            xcrun stapler staple "$DMG"
+            xcrun stapler validate "$DMG"
+            spctl --assess --type open --context context:primary-signature --verbose=4 "$DMG"
+            echo "DMG 已公证并 staple"
+          elif [ -n "$SIGN_ID" ]; then
+            echo "::warning title=macOS 构建未公证::已签名但缺少 MACOS_NOTARY_*，用户首次打开仍可能被 Gatekeeper 拦"
+          fi
+          # 清理临时钥匙串，避免证书 p12 残留在 runner 上。
+          if [ -n "$KEYCHAIN" ] && [ -f "$KEYCHAIN" ]; then
+            security delete-keychain "$KEYCHAIN" || true
+          fi
           ls -lh dist/*.dmg
 
       - name: 上传 dmg

@@ -81,6 +81,7 @@ import { AppearanceSection, Wallpaper } from './appearance'
 import { useTitlebarDrag } from './titlebar'
 import type { WallState } from '../api'
 import { t, LANGS, setLang, getLang } from '../lib/i18n'
+import { MacPermissionChecklist } from './macPermissions'
 import { transLangLabel } from '../lib/transLangNames'
 // 第 270 项：删掉的内置搜索引警要能一键补回（普通用户不会手填三栏加回来）
 import { missingDefaultEngines, restoreDefaultEngines } from '../lib/websearch'
@@ -2537,6 +2538,8 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
               </Row>
               {!isMac && careBlock}
               {isMac && (
+                <>
+
                 <Row title={t('boot_start_mac')} desc={t('boot_start_mac_tip')}>
                   <Toggle
                     label={t('boot_start_mac')}
@@ -2560,6 +2563,11 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                     }}
                   />
                 </Row>
+              
+                  <div className="mt-3">
+                    <MacPermissionChecklist />
+                  </div>
+                </>
               )}
               <Row title={t('reset_settings')} desc={t('reset_settings_tip')}>
                 <button
@@ -2585,18 +2593,25 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                   <div className="text-[14px] font-semibold text-ink">{t('hotkey_mac_title')}</div>
                   <div className="mt-0.5 text-[12px] leading-5 text-sub">{t('hotkey_mac_tip')}</div>
                   <div className="mt-3 grid gap-2 sm:grid-cols-2">
-                    <button
-                      type="button"
-                      onClick={() => { void setSummonMode('double_ctrl') }}
-                      className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
-                        String(s.hotkey_mode || 'double_ctrl') === 'double_ctrl'
-                          ? 'border-accent bg-accent/10 text-accent'
-                          : 'border-line bg-bg/40 text-ink hover:border-accent'
-                      }`}
-                    >
-                      <div className="text-[12px] text-sub">{t('hotkey_mac_quick')}</div>
-                      <div className="mt-0.5 text-[14px] font-medium">{hkLabel('double_ctrl')}</div>
-                    </button>
+                    {[
+                      { mode: 'alt_space', title: t('hotkey_mac_quick'), label: '⌥ Space' },
+                      { mode: 'double_ctrl', title: t('hotkey_mac_quick'), label: hkLabel('double_ctrl') },
+                      { mode: 'ctrl_space', title: t('hotkey_mac_quick'), label: '⌃ Space' },
+                    ].map((opt) => (
+                      <button
+                        key={opt.mode}
+                        type="button"
+                        onClick={() => { void setSummonMode(opt.mode) }}
+                        className={`rounded-lg border px-3 py-2.5 text-left transition-colors ${
+                          String(s.hotkey_mode || 'alt_space') === opt.mode
+                            ? 'border-accent bg-accent/10 text-accent'
+                            : 'border-line bg-bg/40 text-ink hover:border-accent'
+                        }`}
+                      >
+                        <div className="text-[12px] text-sub">{opt.title}</div>
+                        <div className="mt-0.5 text-[14px] font-medium">{opt.label}</div>
+                      </button>
+                    ))}
                     <button
                       type="button"
                       onClick={() => { void setDetailMode('double_alt') }}
@@ -2626,6 +2641,11 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                       <div className="mt-0.5 text-[14px] font-medium">{t('hotkey_opt_off')}</div>
                     </button>
                   </div>
+                  {String(s.hotkey_mode || 'alt_space') === 'ctrl_space' && (
+                    <div className="mt-2 rounded-lg border border-amber-300/50 bg-amber-50/60 px-2.5 py-1.5 text-[11.5px] leading-snug text-amber-800">
+                      {t('hotkey_mac_ctrl_conflict')}
+                    </div>
+                  )}
                   <div className="mt-3 text-[11.5px] leading-5 text-sub">{t('hotkey_mac_alt_note')}</div>
                 </section>
 
@@ -5906,6 +5926,13 @@ export function AboutSection({
     dlTimer.current = id
   }
 
+  const openMacDownload = async () => {
+    const u = (up.info?.asset && typeof up.info.asset === 'object' ? up.info.asset.url : '')
+      || up.info?.page || up.info?.manual_page || ''
+    if (!u) return
+    await openUrl(u)
+  }
+
   const copyDir = () => {
     if (!ping.dir) return
     copyText(ping.dir)
@@ -6000,41 +6027,51 @@ export function AboutSection({
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-[12px] font-medium text-sub">{t('about_ver2')}</span>
           <span className="font-mono text-[11px] tabular-nums text-sub">{ping.ver}</span>
-          {isMac ? (
-            <span className="text-[12px] text-sub">{t('about_mac_manual')}</span>
-          ) : (
-            <>
-              <button
-                onClick={doCheck}
-                disabled={up.state === 'busy' || installing}
-                className="rounded-md border border-line px-2.5 py-1 text-[12px] hover:bg-card disabled:opacity-60"
-              >
-                {up.state === 'busy' ? t('about_checking') : t('about_check')}
-              </button>
-              <span
-                className={`text-[12px] ${
-                  up.state === 'err' ? 'text-red-500' : up.info?.newer ? 'text-accent' : 'text-sub'
-                }`}
-              >
-                {up.text || ''}
-              </span>
-              {up.info?.newer && (
-                <button
-                  onClick={doInstall}
-                  disabled={installing}
-                  className="ml-auto rounded-md bg-accent px-2.5 py-1 text-[12px] text-white hover:opacity-90 disabled:opacity-60"
-                >
-                  {installing
-                    ? dlPct >= 0
-                      ? `${t('about_downloading')} ${dlPct}%`
-                      : t('about_downloading')
-                    : t('about_download')}
-                </button>
-              )}
-            </>
+          <button
+            onClick={doCheck}
+            disabled={up.state === 'busy' || installing}
+            className="rounded-md border border-line px-2.5 py-1 text-[12px] hover:bg-card disabled:opacity-60"
+          >
+            {up.state === 'busy' ? t('about_checking') : t('about_check')}
+          </button>
+          <span
+            className={`text-[12px] ${
+              up.state === 'err' ? 'text-red-500' : up.info?.newer ? 'text-accent' : 'text-sub'
+            }`}
+          >
+            {up.text || ''}
+          </span>
+          {isMac && up.info?.newer && (
+            <button
+              onClick={() => void openMacDownload()}
+              className="ml-auto rounded-md bg-accent px-2.5 py-1 text-[12px] text-white hover:opacity-90"
+            >
+              {t('about_download')}
+            </button>
+          )}
+          {isMac && up.info?.arch && (
+            <span className="text-[11px] text-sub">
+              {t('about_mac_arch').replace('{a}', up.info.arch === 'arm64' ? 'Apple silicon' : 'Intel')}
+            </span>
+          )}
+          {!isMac && up.info?.newer && (
+            <button
+              onClick={doInstall}
+              disabled={installing}
+              className="ml-auto rounded-md bg-accent px-2.5 py-1 text-[12px] text-white hover:opacity-90 disabled:opacity-60"
+            >
+              {installing
+                ? dlPct >= 0
+                  ? `${t('about_downloading')} ${dlPct}%`
+                  : t('about_downloading')
+                : t('about_download')}
+            </button>
           )}
           <LicenseBox open pushedRight={isMac ? true : !up.info?.newer} />
         </div>
+        {isMac && (
+          <div className="pt-2 text-[11px] leading-5 text-sub">{t('about_mac_manual')}</div>
+        )}
         {installing && (
           <div className="pt-2">
             <div className="h-1.5 overflow-hidden rounded-full bg-line">
