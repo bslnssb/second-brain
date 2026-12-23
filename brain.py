@@ -27000,9 +27000,9 @@ var CMDS = [
   {k:'mkdir',  label:'cmd_mkdir', needArg:1},
   {k:'touch',  label:'cmd_touch', needArg:1},
   {k:'cmd',    label:'cmd_cmd',  args:'path'},
-  {k:'cmda',   label:'cmd_cmda', args:'path', admin:1},
-  {k:'psh',    label:'cmd_psh',  args:'path'},
-  {k:'psha',   label:'cmd_psha', args:'path', admin:1},
+  {k:'cmda',   label:'cmd_cmda', args:'path', admin:1, winOnly:1},
+  {k:'psh',    label:'cmd_psh',  args:'path', winOnly:1},
+  {k:'psha',   label:'cmd_psha', args:'path', admin:1, winOnly:1},
   {k:'shutdown',   label:'cmd_shutdown', confirm:1},
   {k:'reboot',     label:'cmd_reboot', confirm:1},
   {k:'uninstall',  label:'cmd_uninstall', confirm:1},
@@ -27030,6 +27030,7 @@ function matchCmd(v){
   var s = String(v||''), i, e, off = cmdOffSet();
   for(i=0;i<CMDS.length;i++){
     e = CMDS[i];
+    if(IS_MAC && e.winOnly) continue;
     if(off[e.k]) continue;
     if(s === e.k) return {cmd:e, arg:''};
     if(s.length > e.k.length && s.slice(0, e.k.length) === e.k
@@ -27225,7 +27226,7 @@ function runCmd(){
     cmdPost(k, cmdTarget(''), k === 'touch' ? CMD_NEW_FILE : CMD_NEW_DIR, true);
     return;
   }
-  if(m.cmd.admin) toast(MT('cmd_uac_wait'));
+  if(m.cmd.admin && !IS_MAC) toast(MT('cmd_uac_wait'));
   if(k === 'mkdir' || k === 'touch') cmdPost(k, cmdTarget(''), m.arg);
   else cmdPost(k, cmdTarget(m.arg), '');
 }
@@ -29905,12 +29906,71 @@ def fs_new(kind, d=None, name='', unique=False):
     return {'ok': True, 'path': p}
 
 
+def _mac_sys_cmd(kind, hosts='/etc/hosts'):
+    """macOS 上 sys_cmd 的落地（与 Windows 分开，测试可单独验计划）。
+
+    没有 Windows 的 ms-settings: / ncpa.cpl / notepad+UAC：
+      - shutdown/reboot 走 System Events 的标准 AppleScript（无需 sudo）；
+      - uninstall 打开 /Applications（macOS 拖废纸篓即卸载）；
+      - connections 打开系统设置「网络」面板（Ventura 起的新扩展 id）；
+      - hosts 把「sudo nano /etc/hosts」写进临时 .command 交给 Terminal，
+        由用户在终端里输密码，避免为了改 hosts 去申请 Apple Events 权限。
+    """
+    if kind == 'shutdown':
+        return ['osascript', '-e', 'tell application "System Events" to shut down']
+    if kind == 'reboot':
+        return ['osascript', '-e', 'tell application "System Events" to restart']
+    if kind == 'uninstall':
+        return ['open', '/Applications']
+    if kind == 'connections':
+        return ['open', 'x-apple.systempreferences:com.apple.Network-Settings.extension']
+    if kind == 'hosts':
+        if not os.path.isfile(hosts):
+            return None
+        editor = '/usr/bin/nano' if os.path.isfile('/usr/bin/nano') else '/usr/bin/vi'
+        import shlex
+        return ['__term_script__', 'sudo %s %s' % (editor, shlex.quote(str(hosts)))]
+    return None
+
+
+def _mac_run_sys(kind, hosts='/etc/hosts'):
+    plan = _mac_sys_cmd(kind, hosts)
+    if not plan:
+        return {'ok': False, 'err': 'hosts' if kind == 'hosts' else 'kind'}
+    if plan[0] == '__term_script__':
+        # 用临时 .command 让 Terminal 执行：不经过 osascript，不触发自动化授权。
+        try:
+            import tempfile
+            p = os.path.join(tempfile.gettempdir(), 'memex_edit_hosts.command')
+            with open(p, 'w', encoding='utf-8') as f:
+                f.write('#!/bin/bash\n' + plan[1] + '\n')
+            os.chmod(p, 0o700)
+            subprocess.Popen(['open', p])
+        except Exception as e:
+            return {'ok': False, 'err': repr(e)[:120]}
+        return {'ok': True, 'path': hosts}
+    try:
+        r = subprocess.run(plan, capture_output=True, text=True, timeout=15)
+    except Exception as e:
+        return {'ok': False, 'err': repr(e)[:120]}
+    if r.returncode != 0:
+        err = str(r.stderr or r.stdout or 'osascript').strip().splitlines()
+        return {'ok': False, 'err': (err[0] if err else 'osascript')[:120]}
+    if kind == 'uninstall':
+        return {'ok': True, 'path': '/Applications'}
+    if kind == 'connections':
+        return {'ok': True}
+    return {'ok': True}
+
+
 def sys_cmd(kind):
     """命令关键字 shutdown / reboot / uninstall / connections / hosts 的落地。
 
     关机、重启、卸载、改 Hosts 都会改变系统状态，界面上必须先确认；
     这里只负责真正执行，不做二次确认（方便脚本/测试调用）。
     """
+    if sys.platform == 'darwin':
+        return _mac_run_sys(kind)
     if kind in ('shutdown', 'reboot'):
         arg = '/s' if kind == 'shutdown' else '/r'
         try:
@@ -29946,6 +30006,17 @@ def sys_cmd(kind):
     return {'ok': False, 'err': 'kind'}
 
 
+def _mac_shell_open(kind, d):
+    """macOS 终端命令：只有 cmd，用 Terminal 在目标目录开新窗口。"""
+    if kind != 'cmd':
+        return {'ok': False, 'err': 'kind'}
+    try:
+        subprocess.Popen(['open', '-a', 'Terminal', d], close_fds=True)
+    except Exception as e:
+        return {'ok': False, 'err': repr(e)[:120]}
+    return {'ok': True, 'dir': d}
+
+
 def shell_open(kind, d=None):
     """第 355 项：命令关键字 cmd / psh 的落地；第 493 项加 cmda / psha。
 
@@ -29957,6 +30028,10 @@ def shell_open(kind, d=None):
     if kind not in ('cmd', 'psh', 'cmda', 'psha'):
         return {'ok': False, 'err': 'kind'}
     d = _cmd_dir(d)
+    if sys.platform == 'darwin':
+        # macOS 只有一条终端路：cmda/psh/psha 是 Windows 专属，前端在 Mac 上
+        # 不展示；cmd 用 `open -a Terminal <dir>` 在目标目录开新窗口。
+        return _mac_shell_open(kind, d)
     if kind in ('cmda', 'psha'):
         if kind == 'cmda':
             args = '/k cd /d "%s"' % d

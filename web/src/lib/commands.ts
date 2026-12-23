@@ -12,6 +12,10 @@ export type CmdDef = {
   group: CmdGroup
   /** 说明文案的 i18n 键 */
   desc: string
+  /** macOS 上覆盖说明文案（Windows 专属措辞换成 Mac 对应的动作） */
+  descMac?: string
+  /** 仅 Windows 有对应物（cmd 管理员版 / PowerShell），Mac 上不展示也不解析 */
+  winOnly?: boolean
   /** 用法示例；参数名走 i18n 时用 `{arg}` */
   usage: string
   /** 需要用户在关键字后面再给一个名字/路径 */
@@ -26,15 +30,15 @@ export const COMMANDS: CmdDef[] = [
   { id: '..', group: 'file', desc: 'cmd_desc_up', usage: '..' },
   { id: 'mkdir', group: 'file', desc: 'cmd_desc_mkdir', usage: 'mkdir <name>', arg: 'name' },
   { id: 'touch', group: 'file', desc: 'cmd_desc_touch', usage: 'touch <file>', arg: 'name' },
-  { id: 'cmd', group: 'shell', desc: 'cmd_desc_cmd', usage: 'cmd <folder>', arg: 'dir' },
-  { id: 'cmda', group: 'shell', desc: 'cmd_desc_cmda', usage: 'cmda <folder>', arg: 'dir' },
-  { id: 'psh', group: 'shell', desc: 'cmd_desc_psh', usage: 'psh <folder>', arg: 'dir' },
-  { id: 'psha', group: 'shell', desc: 'cmd_desc_psha', usage: 'psha <folder>', arg: 'dir' },
+  { id: 'cmd', group: 'shell', desc: 'cmd_desc_cmd', descMac: 'cmd_desc_mac_cmd', usage: 'cmd <folder>', arg: 'dir' },
+  { id: 'cmda', group: 'shell', desc: 'cmd_desc_cmda', usage: 'cmda <folder>', arg: 'dir', winOnly: true },
+  { id: 'psh', group: 'shell', desc: 'cmd_desc_psh', usage: 'psh <folder>', arg: 'dir', winOnly: true },
+  { id: 'psha', group: 'shell', desc: 'cmd_desc_psha', usage: 'psha <folder>', arg: 'dir', winOnly: true },
   { id: 'shutdown', group: 'system', desc: 'cmd_desc_shutdown', usage: 'shutdown', confirm: 'shutdown' },
   { id: 'reboot', group: 'system', desc: 'cmd_desc_reboot', usage: 'reboot', confirm: 'reboot' },
-  { id: 'uninstall', group: 'system', desc: 'cmd_desc_uninstall', usage: 'uninstall', confirm: 'uninstall' },
-  { id: 'connections', group: 'system', desc: 'cmd_desc_connections', usage: 'connections' },
-  { id: 'hosts', group: 'system', desc: 'cmd_desc_hosts', usage: 'hosts', confirm: 'hosts' },
+  { id: 'uninstall', group: 'system', desc: 'cmd_desc_uninstall', descMac: 'cmd_desc_mac_uninstall', usage: 'uninstall', confirm: 'uninstall' },
+  { id: 'connections', group: 'system', desc: 'cmd_desc_connections', descMac: 'cmd_desc_mac_connections', usage: 'connections' },
+  { id: 'hosts', group: 'system', desc: 'cmd_desc_hosts', descMac: 'cmd_desc_mac_hosts', usage: 'hosts', confirm: 'hosts' },
 ]
 
 export const CMD_GROUP_LABEL: Record<CmdGroup, string> = {
@@ -88,9 +92,14 @@ export function setCommandEnabled(id: string, on: boolean): void {
   }
 }
 
+/** 当前平台能用的命令表：设置页展示、搜索框解析都走这一份。 */
+export function visibleCommands(isMac: boolean): CmdDef[] {
+  return isMac ? COMMANDS.filter((c) => !c.winOnly) : COMMANDS
+}
+
 /** 主窗用这个：停用的关键字不弹命令条，按普通搜索词处理。 */
-export function parseEnabledCommand(q: string): ParsedCmd | null {
-  const p = parseCommand(q)
+export function parseEnabledCommand(q: string, isMac = false): ParsedCmd | null {
+  const p = parseCommand(q, isMac)
   return p && isCommandEnabled(p.def.id) ? p : null
 }
 
@@ -98,10 +107,10 @@ export function parseEnabledCommand(q: string): ParsedCmd | null {
  * 只认「完整关键字」或「完整关键字 + 空格 + 参数」。
  * 不做前缀补全：输入 `s` 时列表里不会突然冒出 shutdown，避免误按回车关机。
  */
-export function parseCommand(q: string): ParsedCmd | null {
+export function parseCommand(q: string, isMac = false): ParsedCmd | null {
   const s = String(q || '').trim()
   if (!s) return null
-  for (const def of COMMANDS) {
+  for (const def of visibleCommands(isMac)) {
     if (s === def.id) return { def, arg: '' }
     if (s.startsWith(def.id + ' ') || s.startsWith(def.id + '\t')) {
       return { def, arg: s.slice(def.id.length).trim() }

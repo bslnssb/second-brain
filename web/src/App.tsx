@@ -1117,7 +1117,7 @@ export default function App() {
      不做前缀匹配 —— 输入 s 不会突然冒出 shutdown。
      第 506 项：设置里停用的关键字不再命中命令，按普通搜索词处理。 */
   const [cmdRev, setCmdRev] = useState(0)
-  const cmdNow = useMemo(() => parseEnabledCommand(q), [q, cmdRev])
+  const cmdNow = useMemo(() => parseEnabledCommand(q, isMac), [q, cmdRev, isMac])
   useEffect(() => {
     const bump = () => setCmdRev((x) => x + 1)
     window.addEventListener(CMD_CHANGED_EVENT, bump)
@@ -1151,7 +1151,7 @@ export default function App() {
       }
       /* 第 506 项：cmda / psha 会弹 UAC。先把话说明白，避免用户以为
          「点了没反应」——系统授权窗可能在另一个桌面层。 */
-      if (def.id === 'cmda' || def.id === 'psha' || def.id === 'hosts') {
+      if (def.id === 'cmda' || def.id === 'psha' || (def.id === 'hosts' && !isMac)) {
         setToast(t('cmd_uac_wait'))
       }
       try {
@@ -1221,7 +1221,7 @@ export default function App() {
         setToast(t('cmd_err_generic'))
       }
     },
-    [folder, pickP, cmdErr],
+    [folder, pickP, cmdErr, isMac],
   )
 
   /** 导出当前结果（Pro，第 140 项）。后端自己写文件并定位，这里只提示。 */
@@ -1563,7 +1563,7 @@ export default function App() {
     const my = ++seq.current
     /* 第 493 项：整串就是一条关键字命令时不查文件 —— 输入 cmd 不是为了找
        名叫 cmd 的文件；结果区只留一条「按 Enter 执行」的提示。 */
-    if (parseEnabledCommand(q)) {
+    if (parseEnabledCommand(q, isMac)) {
       setBusy(false)
       setRows([])
       setPicked(0)
@@ -1684,7 +1684,7 @@ export default function App() {
       }
     }, 120)
     return () => clearTimeout(timer)
-  }, [q, cmdRev, sort, reload, scope, kind, subType, folder, sortCol, sizeB])
+  }, [q, cmdRev, sort, reload, scope, kind, subType, folder, sortCol, sizeB, isMac])
 
   /* 第 324 项：左栏计数。跟着关键词走（用户改词后 PDF 25 变成 3，点进去才对得上），
      但要防抖 + 只在停手后才发 —— 每敲一个字都跑一次全库 GROUP BY 是浪费。

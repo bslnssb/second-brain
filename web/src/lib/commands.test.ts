@@ -6,6 +6,7 @@ import {
   parseCommand,
   parseEnabledCommand,
   setCommandEnabled,
+  visibleCommands,
 } from './commands'
 
 beforeEach(() => {
@@ -62,5 +63,20 @@ describe('Listary 关键字命令（第 493 项）', () => {
     window.localStorage.setItem('sb_cmd_disabled', '{bad json')
     expect(disabledCommands().size).toBe(0)
     expect(parseEnabledCommand('hosts')?.def.id).toBe('hosts')
+  })
+
+  it('macOS 上隐藏 Windows 专属命令，其余命令照常解析', () => {
+    const macIds = visibleCommands(true).map((c) => c.id)
+    expect(macIds).toEqual([
+      'opt', 'rebuild', '..', 'mkdir', 'touch',
+      'cmd',
+      'shutdown', 'reboot', 'uninstall', 'connections', 'hosts',
+    ])
+    expect(parseCommand('cmda', true)).toBeNull()
+    expect(parseCommand('psh', true)).toBeNull()
+    expect(parseCommand('psha', true)).toBeNull()
+    expect(parseCommand('cmd /tmp', true)).toMatchObject({ def: { id: 'cmd' }, arg: '/tmp' })
+    expect(parseCommand('cmda')).toMatchObject({ def: { id: 'cmda' } })
+    expect(visibleCommands(false)).toHaveLength(14)
   })
 })

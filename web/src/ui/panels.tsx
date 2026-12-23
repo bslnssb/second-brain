@@ -68,7 +68,7 @@ import { baseName, dayLabel, dirName, fmtSize, fmtTime, midName, shortPath } fro
 // 第 332 项：详情灯箱 ← → 先翻页、翻到头才换文件
 import { resolveStep } from '../lib/paging'
 import { IconCheck, IconClose, IconCoffee, IconDoc, IconFile, IconFolder, IconFolderSearch, IconGear, IconGlobe, IconHelp, IconImage, IconInfo, IconKeyboard, IconList, IconMini, IconPlug, IconRobot, IconTerminal, IconTranslate, IconZip } from './icons'
-import { CMD_GROUP_LABEL, COMMANDS, disabledCommands, setCommandEnabled, type CmdGroup } from '../lib/commands'
+import { CMD_GROUP_LABEL, disabledCommands, setCommandEnabled, visibleCommands, type CmdGroup } from '../lib/commands'
 import { AiSection } from './AiSection'
 import { ThemeOrn } from './themeOrn'
 import { DataSources } from './DataSources'
@@ -1722,10 +1722,10 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     setSec(startSec || 'general')
   }, [open, startSec])
 
-  // macOS 没有快搜窗/全局热键/Listary 命令；深链落到这些分区时回常规页，
-  // 不能留一个导航里根本不存在的空白页。
+  // macOS 的「命令」页已开放（平台专属命令在页内过滤）；快搜窗设置仍只在
+  // Windows 提供，深链落到不存在的分区时回常规页，不能留空白页。
   useEffect(() => {
-    if (isMac && ['commands', 'mini'].includes(sec)) setSec('general')
+    if (isMac && sec === 'mini') setSec('general')
   }, [isMac, sec])
 
   /* 第 454 项：录制组合键。纯修饰键先显示「Ctrl + …」，按到主键才提交；
@@ -2123,7 +2123,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
     /* 第 358 项：原「使用帮助」弹窗并进设置 —— 弹窗里的语法/命令/其它操作全搬过来，
        只把和「热键」页重复的快捷键列删掉，一处维护一份。 */
     { id: 'help', label: t('help_title'), icon: <IconHelp size={22} /> },
-  ] as { id: SecId; label: string; icon: React.ReactNode }[]).filter((n) => !isMac || !['commands', 'mini'].includes(n.id))
+  ] as { id: SecId; label: string; icon: React.ReactNode }[]).filter((n) => !isMac || n.id !== 'mini')
 
   /* 第 522 项：搜索命中。分区名或分区里任一文案（标题、说明都算）包含关键词即算命中；
      命中项最多列 4 条，剩下的折成「还有 n 项」。 */
@@ -3006,7 +3006,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
               两边不再各写一份（用户看截图后说「看起来有很多重复」）。 */}
           {/* 第 493 项：Listary「命令」页的全部关键字集中在这里。
               之前只有帮助页 4 条，用户根本不知道还有 mkdir / shutdown 这些。 */}
-          {sec === 'commands' && !isMac && (
+          {sec === 'commands' && (
             <>
               <div className="pb-1">
                 {/* 页面标题原来跟别的分区不一样，是 accent 蓝；这一页用户点名要「像
@@ -3036,7 +3036,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                     >
                       {t(CMD_GROUP_LABEL[g])}
                     </div>
-                    {COMMANDS.filter((c) => c.group === g).map((c) => (
+                    {visibleCommands(isMac).filter((c) => c.group === g).map((c) => (
                       <div
                         key={c.id}
                         data-cmd-row={c.id}
@@ -3056,7 +3056,7 @@ export function SettingsDrawer({ open, onClose, palette, onPalette, wall, onWall
                               bg-card/60 半透明，底下浅蓝透上来 + ClearType 彩边，
                               16px 下就显成藏蓝。这里直接换成中性黑，底色再蓝也读作黑；
                               深色主题仍走 text-ink，不然黑字压不住深底。 */}
-                          <span className="shrink-0 text-[12.5px] leading-4 text-[#0b0d12] dark:text-ink">{t(c.desc)}</span>
+                          <span className="shrink-0 text-[12.5px] leading-4 text-[#0b0d12] dark:text-ink">{t(isMac && c.descMac ? c.descMac : c.desc)}</span>
                           {c.arg && (
                             <span className="truncate font-mono text-[10.5px] text-sub/65">{c.usage}</span>
                           )}
