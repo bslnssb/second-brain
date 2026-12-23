@@ -1141,25 +1141,25 @@ html.js .rev.in{opacity:1;transform:none}
 .nav a:hover{color:#14171C}
 /* 四格式：左说明 + 右详情面板 */
 .dvtab{display:flex;gap:8px;flex-wrap:wrap;margin:30px 0 24px}
-.dvtab button{appearance:none;font-family:inherit;text-align:left;cursor:pointer;border:1px solid #E7E8E2;background:#FBFBF8;border-radius:9px;padding:9px 16px 10px;transition:border-color .18s,background .18s,box-shadow .18s}
+.dvtab button{appearance:none;font-family:inherit;text-align:left;cursor:pointer;border:1px solid #E1E8F5;background:#F7FAFF;border-radius:9px;padding:9px 16px 10px;transition:border-color .18s,background .18s,box-shadow .18s}
 .dvtab button span{display:block;font-family:var(--mono);font-size:9.5px;letter-spacing:.07em;color:#9AA0A8;margin-bottom:2px}
 .dvtab button b{font-size:13.5px;font-weight:600;color:#4A5058}
-.dvtab button:hover{border-color:#CFD3CC;background:#fff}
+.dvtab button:hover{border-color:#C9D6EE;background:#fff}
 .dvtab button.on{background:#fff;border-color:#0D44E8;box-shadow:0 3px 12px -6px rgba(13,68,232,.45)}
 .dvtab button.on span{color:#0A34B8}
 .dvtab button.on b{color:#14171C}
-.dvwin{position:relative;background:#fff;border:1px solid #E6E7E2;border-radius:16px;box-shadow:0 1px 2px rgba(17,20,24,.04),0 30px 70px -40px rgba(17,20,24,.36);overflow:hidden}
+.dvwin{position:relative;background:#fff;border:1px solid #E1E8F5;border-radius:16px;box-shadow:0 1px 2px rgba(17,20,24,.04),0 30px 70px -40px rgba(17,20,24,.36);overflow:hidden}
 
-.dvlist{position:absolute;left:0;top:0;bottom:0;width:326px;padding:14px 12px 16px;background:#FAFBF8;border-right:1px solid #EDEEE9;overflow-y:auto}
+.dvlist{position:absolute;left:0;top:0;bottom:0;width:326px;padding:14px 12px 16px;background:#F5F8FE;border-right:1px solid #E8EEF9;overflow-y:auto}
 .dlh{display:flex;justify-content:space-between;font-family:var(--mono);font-size:9.5px;letter-spacing:.06em;color:#9AA0A8;padding:2px 8px 10px}
 .dli{padding:9px 10px 10px;border-radius:8px;border:1px solid transparent;transition:background .18s,border-color .18s,box-shadow .18s}
-.dli.on{background:#fff;border-color:#D7E4E1;box-shadow:0 2px 10px -6px rgba(17,20,24,.28)}
+.dli.on{background:#fff;border-color:#C9DAF7;box-shadow:0 2px 10px -6px rgba(17,20,24,.28)}
 .dli b{display:block;font-size:12px;font-weight:600;color:#22262C;line-height:1.45;overflow-wrap:anywhere}
 .dli em{display:block;font-style:normal;font-family:var(--mono);font-size:8.5px;color:#A3A9B2;margin-top:2px;overflow-wrap:anywhere}
 .dli i{display:block;font-style:normal;font-size:10.5px;color:#7A808A;line-height:1.55;margin-top:4px}
 .dli.on i{color:#5C626C}
 .dvpanes{margin-left:326px;min-height:640px}
-@media (max-width:900px){.dvlist{position:static;width:auto;max-height:304px;border-right:0;border-bottom:1px solid #EDEEE9}.dvpanes{margin-left:0;min-height:0}}
+@media (max-width:900px){.dvlist{position:static;width:auto;max-height:304px;border-right:0;border-bottom:1px solid #E8EEF9}.dvpanes{margin-left:0;min-height:0}}
 .dvpane{display:none}
 .dvpane.on{display:block;animation:dvIn .22s ease both}
 @keyframes dvIn{from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:none}}
@@ -1170,16 +1170,16 @@ html.js .rev.in{opacity:1;transform:none}
 @media (max-width:860px){.dvpts{flex-direction:column;gap:9px}.dvpts li{min-width:0;flex:0 0 auto}.dvpanes{min-height:0}}
 
 /* 详情面板外壳 */
-.dvw{background:#fff;border:1px solid #E6E7E2;border-radius:16px;padding:24px 26px 20px;box-shadow:0 1px 2px rgba(17,20,24,.04),0 24px 60px -34px rgba(17,20,24,.34)}
+.dvw{background:#fff;border:1px solid #E1E8F5;border-radius:16px;padding:24px 26px 20px;box-shadow:0 1px 2px rgba(17,20,24,.04),0 24px 60px -34px rgba(17,20,24,.34)}
 .dvw-h{display:flex;align-items:flex-start;gap:10px;margin-bottom:12px}
 .dvw-ico{flex:none;width:26px;height:26px;border-radius:6px;display:flex;align-items:center;justify-content:center;font-family:var(--mono);font-size:8px;margin-top:2px}
 .dvw-ico.doc{background:#EAF1FA;color:#0D44E8;border:1px solid #D8E6F5}
 .dvw-ico.xls{background:#E9F4EC;color:#1F7A45;border:1px solid #D4E9DB}
-.dvw-ico.ppt{background:#FBEDE6;color:#B4501F;border:1px solid #F2DCCF}
+.dvw-ico.ppt{background:#FBEDE6;color:#0D44E8;border:1px solid #F2DCCF}
 .dvw-ico.pdf{background:#FBEAEA;color:#B33B33;border:1px solid #F2D6D4}
 .dvw-name{font-size:16px;font-weight:600;color:#14171C;letter-spacing:-.01em;line-height:1.4}
-.dvw-path{margin:0 0 13px;padding:7px 11px;background:#F5F6F3;border-radius:6px;font-family:var(--mono);font-size:11px;color:#5C626C;overflow-wrap:anywhere}
-.dvw-meta{display:flex;gap:38px;padding-bottom:14px;border-bottom:1px solid #EDEEE9;margin-bottom:16px}
+.dvw-path{margin:0 0 13px;padding:7px 11px;background:#F5F8FE;border-radius:6px;font-family:var(--mono);font-size:11px;color:#5C626C;overflow-wrap:anywhere}
+.dvw-meta{display:flex;gap:38px;padding-bottom:14px;border-bottom:1px solid #E8EEF9;margin-bottom:16px}
 .dvw-meta div{display:flex;flex-direction:column;gap:3px}
 .dvw-meta .k{font-size:10.5px;color:#9096A0}
 .dvw-meta .v{font-size:12.5px;color:#22262C}
@@ -1190,18 +1190,18 @@ html.js .rev.in{opacity:1;transform:none}
 .dvw-doc .t2{font-size:11.5px;color:#6B717B;margin:0 0 2px}
 .dvw-doc h5{font-size:13px;font-weight:700;margin:16px 0 5px;color:#1B1F25}
 .dvw-doc p{margin:0 0 8px}
-.dvw-doc mark{background:#FFF1B8;color:inherit;padding:0 1px;border-radius:2px}
+.dvw-doc mark,.dvw-slide mark,.dvw-pdf mark{background:#DCE8FF;color:inherit;padding:0 1px;border-radius:2px}
 
 /* 文档内表格 */
 .dvw-tb{width:100%;border-collapse:collapse;margin:8px 0 4px;font-size:12px}
-.dvw-tb th{text-align:left;font-weight:600;color:#5C626C;font-size:11.5px;padding:8px 10px;border-bottom:1px solid #E4E5DF;background:#FAFBF8}
-.dvw-tb td{padding:7px 10px;border-bottom:1px solid #F0F1EC;color:#2C3038;line-height:1.5}
+.dvw-tb th{text-align:left;font-weight:600;color:#5C626C;font-size:11.5px;padding:8px 10px;border-bottom:1px solid #DCE5F4;background:#F5F8FE}
+.dvw-tb td{padding:7px 10px;border-bottom:1px solid #E8EEF9;color:#2C3038;line-height:1.5}
 .dvw-tb td.n{font-family:var(--mono);font-variant-numeric:tabular-nums}
-.dvw-tb tr.sum td{font-weight:600;background:#FAFBF8}
-.dvw-tb .hit{background:#FFF8E1;box-shadow:inset 0 -1px 0 #F2DE9E;color:#1B1F25;font-weight:600}
+.dvw-tb tr.sum td{font-weight:600;background:#F5F8FE}
+.dvw-tb .hit{background:#E3EDFF;box-shadow:inset 0 -1px 0 #B9D0FF;color:#1B1F25;font-weight:600}
 
 /* 幻灯片 */
-.dvw-slide{border:1px solid #E8E9E4;border-radius:10px;padding:30px 32px 26px;background:linear-gradient(180deg,#FFFFFF,#FCFCFA)}
+.dvw-slide{border:1px solid #E1E8F5;border-radius:10px;padding:30px 32px 26px;background:linear-gradient(180deg,#FFFFFF,#F7FAFF)}
 .dvw-slide .st{font-size:24px;font-weight:700;letter-spacing:-.01em;margin-bottom:8px}
 .dvw-slide .ss{font-size:12.2px;color:#7A808A;margin-bottom:18px}
 .dvw-slide .srule{width:52px;height:3px;background:#0D44E8;border-radius:2px;margin-bottom:18px}
@@ -1209,30 +1209,30 @@ html.js .rev.in{opacity:1;transform:none}
 @media (max-width:700px){.dvw-slide .sgrid{grid-template-columns:minmax(0,1fr)}}
 .dvw-slide ul{list-style:none;margin:0;padding:0;font-size:13.5px;line-height:1.8}
 .dvw-slide li{position:relative;padding-left:13px;margin-bottom:8px;color:#2C3038}
-.dvw-slide li::before{content:"";position:absolute;left:0;top:8px;width:4px;height:4px;border-radius:50%;background:#B4501F;opacity:.7}.dvw-slide .dvw-tb th,.dvw-slide .dvw-tb td{white-space:nowrap}
+.dvw-slide li::before{content:"";position:absolute;left:0;top:8px;width:4px;height:4px;border-radius:50%;background:#0D44E8;opacity:.7}.dvw-slide .dvw-tb th,.dvw-slide .dvw-tb td{white-space:nowrap}
 .dvw-pg{font-family:var(--mono);font-size:10px;color:#9AA0A8;text-align:right;margin-top:12px}
 
 /* PDF 页 */
-.dvw-pdf{border:1px solid #E8E9E4;border-radius:10px;padding:24px 28px;background:#FEFEFC}
-.dvw-pdf .ph{display:flex;justify-content:space-between;align-items:baseline;padding-bottom:9px;margin-bottom:12px;border-bottom:1px solid #E6E7E2}
+.dvw-pdf{border:1px solid #E1E8F5;border-radius:10px;padding:24px 28px;background:#FBFDFF}
+.dvw-pdf .ph{display:flex;justify-content:space-between;align-items:baseline;padding-bottom:9px;margin-bottom:12px;border-bottom:1px solid #E1E8F5}
 .dvw-pdf .ph b{font-size:14.5px;letter-spacing:.03em}
 .dvw-pdf .ph span{font-family:var(--mono);font-size:9.5px;color:#8A9099}
 .dvw-pdf h6{font-size:12px;font-weight:700;margin:13px 0 4px}
 .dvw-pdf p{margin:0 0 6px;font-size:12.2px;line-height:1.9;text-align:justify;color:#2C3038}
-.dvw-pdf .fine{margin-top:12px;padding:7px 10px;background:#FAF8F1;border-radius:5px;font-size:10px;color:#8A7A5E}
+.dvw-pdf .fine{margin-top:12px;padding:7px 10px;background:#F3F7FF;border-radius:5px;font-size:10px;color:#5C6E8F}
 
 /* 面板底部操作 */
-.dvw-act{display:flex;gap:8px;margin-top:15px;padding-top:13px;border-top:1px solid #EDEEE9;flex-wrap:wrap}
-.dvw-act .b{font-size:12px;border-radius:7px;padding:7px 14px;border:1px solid #E1E3DC;color:#3F454E;background:#fff}
+.dvw-act{display:flex;gap:8px;margin-top:15px;padding-top:13px;border-top:1px solid #E8EEF9;flex-wrap:wrap}
+.dvw-act .b{font-size:12px;border-radius:7px;padding:7px 14px;border:1px solid #DCE5F4;color:#3F454E;background:#fff}
 .dvw-act .b.pri{background:#0D44E8;border-color:#0D44E8;color:#fff}
 .dvw-pgs{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-top:14px}
 @media (max-width:760px){.dvw-pgs{grid-template-columns:repeat(2,minmax(0,1fr))}}
-.dvw-pgs .pg{border:1px solid #ECEDE8;border-radius:8px;padding:9px 11px 10px;background:#FCFCFB}
-.dvw-pgs .pg.on{border-color:#D5E4F4;background:#F6FAFE}
+.dvw-pgs .pg{border:1px solid #E6EDF8;border-radius:8px;padding:9px 11px 10px;background:#FAFCFF}
+.dvw-pgs .pg.on{border-color:#C5D9FA;background:#EEF4FF}
 .dvw-pgs .pn{display:block;font-family:var(--mono);font-size:9.5px;color:#9AA0A8;margin-bottom:4px}
 .dvw-pgs b{display:block;font-size:11.5px;color:#1F2329;font-weight:600;margin-bottom:3px}
 .dvw-pgs i{display:block;font-style:normal;font-size:10.5px;color:#7A808A;line-height:1.55}
-.dvw-more{margin-top:9px;text-align:center;font-size:11.5px;color:#7A808A;background:#F7F8F5;border-radius:7px;padding:8px}
+.dvw-more{margin-top:9px;text-align:center;font-size:11.5px;color:#7A808A;background:#F5F8FE;border-radius:7px;padding:8px}
 
 /* 播放器原位覆盖，不撑开页面 */
 .hero2 .annot .pane{position:relative}

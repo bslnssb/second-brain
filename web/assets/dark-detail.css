@@ -432,7 +432,7 @@ p.body{color:#D3D9E3}
 .dvw{background:#12171F;border:1px solid #2A313B;box-shadow:0 1px 2px rgba(17,20,20,0.04),0 24px 60px -34px rgba(17,20,20,0.34)}
 .dvw-ico.doc{background:#12171F;color:#8FB0FF;border:1px solid #2A313B}
 .dvw-ico.xls{background:#12171F;color:#D3D9E3;border:1px solid #2A313B}
-.dvw-ico.ppt{background:#12171F;color:#D3D9E3;border:1px solid #2A313B}
+.dvw-ico.ppt{background:#12171F;color:#8FB0FF;border:1px solid #2A313B}
 .dvw-ico.pdf{background:#171D26;color:#D3D9E3;border:1px solid #2A313B}
 .dvw-name{color:#E9ECF2}
 .dvw-path{background:#12171F;color:#D3D9E3}
@@ -443,23 +443,24 @@ p.body{color:#D3D9E3}
 .dvw-doc{color:#E9ECF2}
 .dvw-doc .t2{color:#A7AFBD}
 .dvw-doc h5{color:#E9ECF2}
-.dvw-doc mark{background:#4A3F12}
+.dvw-doc mark,.dvw-slide mark,.dvw-pdf mark{background:#171D26}
 .dvw-tb th{color:#D3D9E3;border-bottom:1px solid #2A313B;background:#12171F}
 .dvw-tb td{border-bottom:1px solid #2A313B;color:#E9ECF2}
 .dvw-tb tr.sum td{background:#12171F}
-.dvw-tb .hit{background:#12171F;box-shadow:inset 0 -1px 0 #141414;color:#E9ECF2}
+.dvw-tb .hit{background:#171D26;box-shadow:inset 0 -1px 0 #141414;color:#E9ECF2}
 /* 幻灯片 */
 .dvw-slide{border:1px solid #2A313B;background:linear-gradient(180deg,#12171F,#12171F)}
 .dvw-slide .ss{color:#A7AFBD}
 .dvw-slide .srule{background:#2A62E8}
 .dvw-slide li{color:#E9ECF2}
+.dvw-slide li::before{background:#2A62E8}
 .dvw-pg{color:#A7AFBD}
 /* PDF 页 */
 .dvw-pdf{border:1px solid #2A313B;background:#12171F}
 .dvw-pdf .ph{border-bottom:1px solid #2A313B}
 .dvw-pdf .ph span{color:#A7AFBD}
 .dvw-pdf p{color:#E9ECF2}
-.dvw-pdf .fine{background:#12171F;color:#A7AFBD}
+.dvw-pdf .fine{background:#12171F;color:#D3D9E3}
 /* 面板底部操作 */
 .dvw-act{border-top:1px solid #2A313B}
 .dvw-act .b{border:1px solid #2A313B;color:#D3D9E3;background:#12171F}
