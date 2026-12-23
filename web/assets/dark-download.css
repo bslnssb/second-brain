@@ -17,7 +17,7 @@ body{background:#0E131A;color:#E9ECF2}
 a.btn-primary{background:#2A62E8;box-shadow:0 2px 6px -1px rgba(4,20,20,0.28),0 8px 18px -8px rgba(13,20,20,0.5)}
 .btn-primary:hover{background:#2A62E8}
 .btn-outline{background:#12171F}
-.note.box{border:1px solid #2A313B}
+.note.box{background:#12171F;border:1px solid #2A313B}
 .note.box h3{color:#D3D9E3}
 .topbar{background:rgba(18,23,31,0.86)}
 .brand-txt span{color:#A7AFBD}
@@ -26,4 +26,41 @@ a.btn-primary{background:#2A62E8;box-shadow:0 2px 6px -1px rgba(4,20,20,0.28),0 
 .nav a.on{color:#8FB0FF}
 .top-dl{background:#2A62E8;box-shadow:0 2px 6px -1px rgba(4,20,20,0.28),0 8px 18px -8px rgba(13,20,20,0.55)}
 .top-dl:hover{background:#2A62E8;box-shadow:0 3px 8px -1px rgba(4,20,20,0.3),0 12px 24px -8px rgba(13,20,20,0.6)}
+/* ===== 页面内容扩充组件（统一蓝白风格） ===== */
+.fill-sec{border-top:1px solid #2A313B;background:#12171F}
+.fill-sec.alt{background:linear-gradient(180deg,#12171F 0%,#12171F 100%)}
+.fill-eyebrow{color:#8FB0FF;background:#12171F;border:1px solid #2A313B}
+.fill-h2{color:#E9ECF2}
+.fill-lead{color:#D3D9E3}
+.fill-card{background:#12171F;border:1px solid #2A313B;box-shadow:0 14px 34px -26px rgba(16,20,20,0.28)}
+.fill-card:hover{border-color:#2A313B;box-shadow:0 20px 42px -24px rgba(13,20,20,0.32)}
+.fill-ico{background:#12171F;color:#8FB0FF}
+.fill-card h3{color:#E9ECF2}
+.fill-card p{color:#D3D9E3}
+.fill-tag{color:#8FB0FF;background:#12171F}
+.fill-stat{color:#8FB0FF}
+.fill-cta{background:linear-gradient(120deg,#0B2F8F,#2A62E8 55%,#2A62E8);box-shadow:0 24px 50px -28px rgba(13,20,20,0.6)}
+.fill-btn{background:#12171F;color:#8FB0FF!important;border:1px solid #2A313B}
+.fill-btn:hover{box-shadow:0 10px 22px -12px rgba(0,0,0,0.35)}
+.fill-btn.fill-ghost{background:rgba(18,23,31,0.12);border:1px solid rgba(255,255,255,0.4)}
+.fill-step{background:#12171F;border:1px solid #2A313B}
+.fill-step i{background:#2A62E8}
+.fill-step b{color:#E9ECF2}
+.fill-step span{color:#D3D9E3}
+.fill-faq details{background:#12171F;border:1px solid #2A313B}
+.fill-faq summary{color:#E9ECF2}
+.fill-faq summary:after{color:#8FB0FF}
+.fill-faq p{color:#D3D9E3;border-top:1px solid #2A313B}
+.fill-shotbox{background:#12171F;border:1px solid #2A313B;box-shadow:0 18px 40px -28px rgba(16,20,20,0.35)}
+.fill-shotbox figcaption{color:#A7AFBD}
+.fill-bars{background:#12171F;border:1px solid #2A313B;box-shadow:0 14px 34px -26px rgba(16,20,20,0.28)}
+.fill-bar{color:#E9ECF2}
+.fill-bar .track{background:#12171F}
+.fill-bar .track i{background:linear-gradient(90deg,#2A62E8,#5B8CFF)}
+.fill-bar b{color:#8FB0FF}
+.fill-key{background:#12171F;border:1px solid #2A313B;color:#E9ECF2}
+.fill-key kbd{color:#8FB0FF;background:#12171F;border:1px solid #2A313B}
+/* CTA 按钮在深色下保持白底蓝字，避免被深色映射压暗 */
+.fill-cta .fill-btn{background:#12171F!important;color:#8FB0FF!important;border-color:#2A313B!important}
+.fill-cta .fill-btn.fill-ghost{background:rgba(18,23,31,0.12)!important;border-color:rgba(255,255,255,0.4)!important}
 }

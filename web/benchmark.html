@@ -86,8 +86,65 @@ footer{border-top:1px solid var(--line-soft);padding:26px 0 40px;margin-top:44px
 .top-dl:hover{background:#0A37C9;transform:translateY(-1px);box-shadow:0 3px 8px -1px rgba(4,24,85,.3),0 12px 24px -8px rgba(13,68,232,.6)}
 .bt-short{display:none}
 @media (max-width:820px){.nav{display:none}.top-dl{margin-left:auto;padding:8px 14px;font-size:13px}}
+
+/* ===== 页面内容扩充组件（统一蓝白风格） ===== */
+.fill-sec{position:relative;padding:84px 0;border-top:1px solid #E7ECF5;background:#FFFFFF}
+.fill-sec.alt{background:linear-gradient(180deg,#F5F9FF 0%,#FFFFFF 100%)}
+.fill-wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+.fill-eyebrow{display:inline-flex;align-items:center;gap:7px;font-family:var(--sans);font-size:12px;font-weight:600;letter-spacing:.06em;color:#1550C8;background:#EEF4FF;border:1px solid #DEE6FA;padding:6px 12px;border-radius:999px;margin-bottom:16px}
+.fill-h2{font-family:var(--sans);font-weight:800;font-size:clamp(26px,3.2vw,40px);letter-spacing:-.03em;line-height:1.18;color:#111318;margin:0 0 12px}
+.fill-lead{font-size:15px;line-height:1.8;color:#5B6270;max-width:680px;margin:0 0 32px}
+.fill-grid{display:grid;gap:18px}
+.fill-grid.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.fill-grid.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.fill-grid.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.fill-card{background:#FFFFFF;border:1px solid #E3E8F2;border-radius:16px;padding:24px 24px 22px;box-shadow:0 14px 34px -26px rgba(16,24,40,.28);transition:transform .2s,box-shadow .25s,border-color .2s}
+.fill-card:hover{transform:translateY(-2px);border-color:#C9D8F8;box-shadow:0 20px 42px -24px rgba(13,68,232,.32)}
+a.fill-card.link{display:block;color:inherit;text-decoration:none}
+.fill-ico{width:40px;height:40px;border-radius:11px;display:flex;align-items:center;justify-content:center;background:#EEF4FF;color:#0D44E8;font-size:17px;font-weight:800;margin-bottom:16px}
+.fill-card h3{font-family:var(--sans);font-size:17px;font-weight:700;color:#14161A;margin:0 0 8px;letter-spacing:-.01em}
+.fill-card p{font-size:13.5px;line-height:1.75;color:#5B6270;margin:0}
+.fill-tag{display:inline-block;font-size:11.5px;font-weight:600;color:#1550C8;background:#F0F5FF;border-radius:6px;padding:3px 8px;margin-bottom:12px}
+.fill-stat{font-family:var(--sans);font-size:34px;font-weight:800;letter-spacing:-.03em;color:#0D44E8;line-height:1;font-variant-numeric:tabular-nums;margin-bottom:10px}
+.fill-cta{background:linear-gradient(120deg,#0B2F8F,#0D44E8 55%,#2F6BFF);border-radius:22px;padding:40px 40px;color:#FFFFFF;display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;box-shadow:0 24px 50px -28px rgba(13,68,232,.6)}
+.fill-cta h3{font-family:var(--sans);font-size:clamp(22px,2.4vw,30px);font-weight:800;letter-spacing:-.02em;margin:0 0 8px;color:#FFFFFF}
+.fill-cta p{margin:0;font-size:14px;line-height:1.75;color:rgba(255,255,255,.84);max-width:560px}
+.fill-cta-btns{display:flex;gap:10px;flex-wrap:wrap}
+.fill-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 22px;border-radius:12px;background:#FFFFFF;color:#0D44E8!important;font-family:var(--sans);font-size:14px;font-weight:700;text-decoration:none;white-space:nowrap;border:1px solid #FFFFFF;transition:transform .18s,box-shadow .2s}
+.fill-btn:hover{transform:translateY(-1px);box-shadow:0 10px 22px -12px rgba(0,0,0,.35)}
+.fill-btn.fill-ghost{background:rgba(255,255,255,.12);color:#FFFFFF!important;border:1px solid rgba(255,255,255,.4)}
+.fill-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.fill-step{background:#F7FAFF;border:1px solid #E1E8F5;border-radius:14px;padding:22px 18px 18px}
+.fill-step i{display:flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:#0D44E8;color:#FFFFFF;font-style:normal;font-size:12px;font-weight:700;margin-bottom:12px}
+.fill-step b{display:block;font-size:14.5px;color:#14161A;margin-bottom:5px}
+.fill-step span{display:block;font-size:12.5px;line-height:1.65;color:#5B6270}
+.fill-faq{display:grid;gap:10px;max-width:900px}
+.fill-faq details{background:#FFFFFF;border:1px solid #E3E8F2;border-radius:12px;padding:0 18px}
+.fill-faq summary{cursor:pointer;padding:16px 0;font-size:14.5px;font-weight:600;color:#14161A;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.fill-faq summary::-webkit-details-marker{display:none}
+.fill-faq summary:after{content:"+";color:#0D44E8;font-size:18px;font-weight:500;flex:none}
+.fill-faq details[open] summary:after{content:"–"}
+.fill-faq p{font-size:13.5px;line-height:1.8;color:#5B6270;margin:0;padding:14px 0 16px;border-top:1px solid #EEF1F6}
+.fill-shotbox{margin:0;background:#FFFFFF;border:1px solid #E3E8F2;border-radius:16px;padding:10px;box-shadow:0 18px 40px -28px rgba(16,24,40,.35)}
+.fill-shotbox img{display:block;width:100%;height:auto;border-radius:10px}
+.fill-shotbox figcaption{font-size:12.5px;line-height:1.6;color:#6B7280;padding:10px 4px 2px;text-align:center}
+.fill-bars{display:grid;gap:16px;background:#FFFFFF;border:1px solid #E3E8F2;border-radius:16px;padding:24px;box-shadow:0 14px 34px -26px rgba(16,24,40,.28)}
+.fill-bar{display:grid;grid-template-columns:180px 1fr 76px;align-items:center;gap:14px;font-size:13px;color:#3B4250}
+.fill-bar .track{height:10px;border-radius:99px;background:#EAF0FB;overflow:hidden}
+.fill-bar .track i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#0D44E8,#5B8CFF)}
+.fill-bar b{font-family:var(--sans);font-size:12.5px;color:#1550C8;text-align:right;font-variant-numeric:tabular-nums}
+.fill-keys{display:flex;flex-wrap:wrap;gap:10px}
+.fill-key{display:flex;align-items:center;gap:9px;background:#FFFFFF;border:1px solid #E3E8F2;border-radius:10px;padding:10px 14px;font-size:13px;color:#3B4250}
+.fill-key kbd{font-family:var(--mono);font-size:11.5px;font-weight:600;color:#0D44E8;background:#EEF4FF;border:1px solid #D6E2FB;border-radius:5px;padding:2px 7px}
+@media (max-width:900px){.fill-grid.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.fill-grid.g3{grid-template-columns:1fr}.fill-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:600px){.fill-grid.g2,.fill-grid.g4,.fill-steps{grid-template-columns:1fr}.fill-sec{padding:56px 0}.fill-cta{padding:28px 22px}.fill-bar{grid-template-columns:120px 1fr 66px}}
 </style>
 <link rel="stylesheet" href="assets/dark-benchmark.css?v=1">
+<style>
+/* CTA 按钮在深色下保持白底蓝字，避免被深色映射压暗 */
+.fill-cta .fill-btn{background:#FFFFFF!important;color:#0D44E8!important;border-color:#FFFFFF!important}
+.fill-cta .fill-btn.fill-ghost{background:rgba(255,255,255,.12)!important;color:#FFFFFF!important;border-color:rgba(255,255,255,.4)!important}
+</style>
 </head>
 <body>
 
@@ -177,6 +234,32 @@ powershell -ExecutionPolicy Bypass -File .\bench.ps1 -Query "合同" -Runs 50</p
   </ul>
 </main>
 
+
+<section class="fill-sec alt">
+  <div class="fill-wrap">
+    <span class="fill-eyebrow">结果怎么看</span>
+    <h2 class="fill-h2">三个数字，先看中位数</h2>
+    <p class="fill-lead">下面这组数字来自同一台测试机、同一批 10.6 万个文件；不挑最好看的一次，中位数和 P95 一起给。</p>
+    <div class="fill-bars">
+      <div class="fill-bar"><span>文件名 · 中文词「报价单」</span><div class="track"><i style="width:100%"></i></div><b>44.7 ms</b></div>
+      <div class="fill-bar"><span>文件名 · 英文短词「pdf」</span><div class="track"><i style="width:31%"></i></div><b>13.7 ms</b></div>
+      <div class="fill-bar"><span>正文命中「报价单」</span><div class="track"><i style="width:47%"></i></div><b>21.2 ms</b></div>
+    </div>
+    <p style="font-size:12.5px;line-height:1.7;color:#8B909A;margin:14px 0 0">条形长度按中位数等比例绘制；冷启动首次查询会略慢，预热后 P95 为 50 ms。</p>
+  </div>
+</section>
+<section class="fill-sec">
+  <div class="fill-wrap">
+    <span class="fill-eyebrow">诚实边界</span>
+    <h2 class="fill-h2">这些数字能说明什么，不能说明什么</h2>
+    <div class="fill-grid g3">
+      <div class="fill-card"><div class="fill-ico">⚡</div><h3>搜索是本地同步返回</h3><p>从本机 HTTP 接口发起，包含 SQLite 查询和 JSON 序列化，不含界面渲染；不是从按键到看见结果的总耗时。</p></div>
+      <div class="fill-card"><div class="fill-ico">⏱</div><h3>冷启动会慢一点</h3><p>第一次查询要打开 SQLite、预热缓存，最长约 126.8 ms；热态下同一组查询 P95 为 50 ms。</p></div>
+      <div class="fill-card"><div class="fill-ico">◎</div><h3>没有和竞品对跑</h3><p>索引口径、内存占用和语义搜索策略不同，硬放在一张表里容易误导；有可复现的同语料数据再补。</p></div>
+    </div>
+  </div>
+</section>
+<section class="fill-sec"><div class="fill-wrap"><div class="fill-cta"><div><h3>自己跑一遍，数字才算数</h3><p>下载 bench.ps1，在 PowerShell 里对本机接口复现同一组测试。</p></div><div class="fill-cta-btns"><a class="fill-btn" href="download.html">下载 Windows 版</a><a class="fill-btn fill-ghost" href="changelog.html">查看更新日志</a></div></div></div></section>
 <footer>
   <div class="wrap foot">
     <span>Memex · 本地全文检索</span>

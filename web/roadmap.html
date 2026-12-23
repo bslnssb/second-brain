@@ -92,8 +92,65 @@ body{background:radial-gradient(95% 560px at 50% 40px,rgba(170,211,251,.42) 0%,r
 .hd p{font-size:17px;line-height:1.75;color:#5A606A;max-width:42em;margin:0 auto}
 .hd .legend{justify-content:center}
 @media (max-width:820px){.hd{padding-top:60px}}
+
+/* ===== 页面内容扩充组件（统一蓝白风格） ===== */
+.fill-sec{position:relative;padding:84px 0;border-top:1px solid #E7ECF5;background:#FFFFFF}
+.fill-sec.alt{background:linear-gradient(180deg,#F5F9FF 0%,#FFFFFF 100%)}
+.fill-wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+.fill-eyebrow{display:inline-flex;align-items:center;gap:7px;font-family:var(--sans);font-size:12px;font-weight:600;letter-spacing:.06em;color:#1550C8;background:#EEF4FF;border:1px solid #DEE6FA;padding:6px 12px;border-radius:999px;margin-bottom:16px}
+.fill-h2{font-family:var(--sans);font-weight:800;font-size:clamp(26px,3.2vw,40px);letter-spacing:-.03em;line-height:1.18;color:#111318;margin:0 0 12px}
+.fill-lead{font-size:15px;line-height:1.8;color:#5B6270;max-width:680px;margin:0 0 32px}
+.fill-grid{display:grid;gap:18px}
+.fill-grid.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.fill-grid.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.fill-grid.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.fill-card{background:#FFFFFF;border:1px solid #E3E8F2;border-radius:16px;padding:24px 24px 22px;box-shadow:0 14px 34px -26px rgba(16,24,40,.28);transition:transform .2s,box-shadow .25s,border-color .2s}
+.fill-card:hover{transform:translateY(-2px);border-color:#C9D8F8;box-shadow:0 20px 42px -24px rgba(13,68,232,.32)}
+a.fill-card.link{display:block;color:inherit;text-decoration:none}
+.fill-ico{width:40px;height:40px;border-radius:11px;display:flex;align-items:center;justify-content:center;background:#EEF4FF;color:#0D44E8;font-size:17px;font-weight:800;margin-bottom:16px}
+.fill-card h3{font-family:var(--sans);font-size:17px;font-weight:700;color:#14161A;margin:0 0 8px;letter-spacing:-.01em}
+.fill-card p{font-size:13.5px;line-height:1.75;color:#5B6270;margin:0}
+.fill-tag{display:inline-block;font-size:11.5px;font-weight:600;color:#1550C8;background:#F0F5FF;border-radius:6px;padding:3px 8px;margin-bottom:12px}
+.fill-stat{font-family:var(--sans);font-size:34px;font-weight:800;letter-spacing:-.03em;color:#0D44E8;line-height:1;font-variant-numeric:tabular-nums;margin-bottom:10px}
+.fill-cta{background:linear-gradient(120deg,#0B2F8F,#0D44E8 55%,#2F6BFF);border-radius:22px;padding:40px 40px;color:#FFFFFF;display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;box-shadow:0 24px 50px -28px rgba(13,68,232,.6)}
+.fill-cta h3{font-family:var(--sans);font-size:clamp(22px,2.4vw,30px);font-weight:800;letter-spacing:-.02em;margin:0 0 8px;color:#FFFFFF}
+.fill-cta p{margin:0;font-size:14px;line-height:1.75;color:rgba(255,255,255,.84);max-width:560px}
+.fill-cta-btns{display:flex;gap:10px;flex-wrap:wrap}
+.fill-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 22px;border-radius:12px;background:#FFFFFF;color:#0D44E8!important;font-family:var(--sans);font-size:14px;font-weight:700;text-decoration:none;white-space:nowrap;border:1px solid #FFFFFF;transition:transform .18s,box-shadow .2s}
+.fill-btn:hover{transform:translateY(-1px);box-shadow:0 10px 22px -12px rgba(0,0,0,.35)}
+.fill-btn.fill-ghost{background:rgba(255,255,255,.12);color:#FFFFFF!important;border:1px solid rgba(255,255,255,.4)}
+.fill-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.fill-step{background:#F7FAFF;border:1px solid #E1E8F5;border-radius:14px;padding:22px 18px 18px}
+.fill-step i{display:flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:#0D44E8;color:#FFFFFF;font-style:normal;font-size:12px;font-weight:700;margin-bottom:12px}
+.fill-step b{display:block;font-size:14.5px;color:#14161A;margin-bottom:5px}
+.fill-step span{display:block;font-size:12.5px;line-height:1.65;color:#5B6270}
+.fill-faq{display:grid;gap:10px;max-width:900px}
+.fill-faq details{background:#FFFFFF;border:1px solid #E3E8F2;border-radius:12px;padding:0 18px}
+.fill-faq summary{cursor:pointer;padding:16px 0;font-size:14.5px;font-weight:600;color:#14161A;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.fill-faq summary::-webkit-details-marker{display:none}
+.fill-faq summary:after{content:"+";color:#0D44E8;font-size:18px;font-weight:500;flex:none}
+.fill-faq details[open] summary:after{content:"–"}
+.fill-faq p{font-size:13.5px;line-height:1.8;color:#5B6270;margin:0;padding:14px 0 16px;border-top:1px solid #EEF1F6}
+.fill-shotbox{margin:0;background:#FFFFFF;border:1px solid #E3E8F2;border-radius:16px;padding:10px;box-shadow:0 18px 40px -28px rgba(16,24,40,.35)}
+.fill-shotbox img{display:block;width:100%;height:auto;border-radius:10px}
+.fill-shotbox figcaption{font-size:12.5px;line-height:1.6;color:#6B7280;padding:10px 4px 2px;text-align:center}
+.fill-bars{display:grid;gap:16px;background:#FFFFFF;border:1px solid #E3E8F2;border-radius:16px;padding:24px;box-shadow:0 14px 34px -26px rgba(16,24,40,.28)}
+.fill-bar{display:grid;grid-template-columns:180px 1fr 76px;align-items:center;gap:14px;font-size:13px;color:#3B4250}
+.fill-bar .track{height:10px;border-radius:99px;background:#EAF0FB;overflow:hidden}
+.fill-bar .track i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#0D44E8,#5B8CFF)}
+.fill-bar b{font-family:var(--sans);font-size:12.5px;color:#1550C8;text-align:right;font-variant-numeric:tabular-nums}
+.fill-keys{display:flex;flex-wrap:wrap;gap:10px}
+.fill-key{display:flex;align-items:center;gap:9px;background:#FFFFFF;border:1px solid #E3E8F2;border-radius:10px;padding:10px 14px;font-size:13px;color:#3B4250}
+.fill-key kbd{font-family:var(--mono);font-size:11.5px;font-weight:600;color:#0D44E8;background:#EEF4FF;border:1px solid #D6E2FB;border-radius:5px;padding:2px 7px}
+@media (max-width:900px){.fill-grid.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.fill-grid.g3{grid-template-columns:1fr}.fill-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:600px){.fill-grid.g2,.fill-grid.g4,.fill-steps{grid-template-columns:1fr}.fill-sec{padding:56px 0}.fill-cta{padding:28px 22px}.fill-bar{grid-template-columns:120px 1fr 66px}}
 </style>
 <link rel="stylesheet" href="assets/dark-roadmap.css?v=1">
+<style>
+/* CTA 按钮在深色下保持白底蓝字，避免被深色映射压暗 */
+.fill-cta .fill-btn{background:#FFFFFF!important;color:#0D44E8!important;border-color:#FFFFFF!important}
+.fill-cta .fill-btn.fill-ghost{background:rgba(255,255,255,.12)!important;color:#FFFFFF!important;border-color:rgba(255,255,255,.4)!important}
+</style>
 </head>
 <body>
 
@@ -230,6 +287,32 @@ body{background:radial-gradient(95% 560px at 50% 40px,rgba(170,211,251,.42) 0%,r
   </div>
 </main>
 
+
+<section class="fill-sec alt">
+  <div class="fill-wrap">
+    <span class="fill-eyebrow">进度速览</span>
+    <h2 class="fill-h2">路线图不是许愿池，是正在走的路</h2>
+    <p class="fill-lead">每一项都对应真实使用里的一个问题；能公开的进度都写在这里，不列内部重构。</p>
+    <div class="fill-grid g4">
+      <div class="fill-card"><div class="fill-stat">10</div><h3>已发布</h3><p>已经在稳定版里，更新日志有对应版本。</p></div>
+      <div class="fill-card"><div class="fill-stat">4</div><h3>进行中</h3><p>已经在写，但还没到能承诺日期的程度。</p></div>
+      <div class="fill-card"><div class="fill-stat">2</div><h3>计划中</h3><p>方向认可，投票会决定先后顺序。</p></div>
+      <div class="fill-card"><div class="fill-stat">100%</div><h3>公开可投票</h3><p>每项都能在 GitHub Discussions 里讨论和投票。</p></div>
+    </div>
+  </div>
+</section>
+<section class="fill-sec">
+  <div class="fill-wrap">
+    <span class="fill-eyebrow">排期原则</span>
+    <h2 class="fill-h2">我们按这三条来决定先做什么</h2>
+    <div class="fill-grid g3">
+      <div class="fill-card"><div class="fill-ico">1</div><h3>先用起来，再排期</h3><p>真实工作里反复卡住的地方优先；没有场景支撑的功能不急着做。</p></div>
+      <div class="fill-card"><div class="fill-ico">2</div><h3>本地与隐私是底线</h3><p>搜索、OCR、AI 接入都尽量留在本机；需要联网的能力默认关，说明白再开。</p></div>
+      <div class="fill-card"><div class="fill-ico">3</div><h3>小版本经常发</h3><p>能独立交付的改动就尽快发版，不等攒一个大版本；每个版本都写清用户能感知的变化。</p></div>
+    </div>
+  </div>
+</section>
+<section class="fill-sec"><div class="fill-wrap"><div class="fill-cta"><div><h3>有想要的功能？说说你的场景</h3><p>在 GitHub Discussions 发一条：你平时怎么找文件、现在卡在哪一步。票数不是唯一标准，但每条都会被看见。</p></div><div class="fill-cta-btns"><a class="fill-btn" href="https://github.com/bslnssb/second-brain/discussions" target="_blank" rel="noopener">去社区投票</a><a class="fill-btn fill-ghost" href="changelog.html">查看更新日志</a></div></div></div></section>
 <footer>
   <div class="wrap foot">
     <span>Memex · 本地全文检索</span>

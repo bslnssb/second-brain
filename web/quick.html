@@ -1202,9 +1202,66 @@ html.js .rev.in{opacity:1;transform:none}
 .hh-center .meta-row{justify-content:center;gap:16px;margin-top:18px;font-family:var(--sans);font-size:13px;letter-spacing:.02em;color:#8B909A}
 .hh-center .meta-row span::before{background:#B3B8C2}
 @media (max-width:700px){.hero .hh-center h1 .ln{white-space:normal}}
+
+/* ===== 页面内容扩充组件（统一蓝白风格） ===== */
+.fill-sec{position:relative;padding:84px 0;border-top:1px solid #E7ECF5;background:#FFFFFF}
+.fill-sec.alt{background:linear-gradient(180deg,#F5F9FF 0%,#FFFFFF 100%)}
+.fill-wrap{max-width:1120px;margin:0 auto;padding:0 24px}
+.fill-eyebrow{display:inline-flex;align-items:center;gap:7px;font-family:var(--sans);font-size:12px;font-weight:600;letter-spacing:.06em;color:#1550C8;background:#EEF4FF;border:1px solid #DEE6FA;padding:6px 12px;border-radius:999px;margin-bottom:16px}
+.fill-h2{font-family:var(--sans);font-weight:800;font-size:clamp(26px,3.2vw,40px);letter-spacing:-.03em;line-height:1.18;color:#111318;margin:0 0 12px}
+.fill-lead{font-size:15px;line-height:1.8;color:#5B6270;max-width:680px;margin:0 0 32px}
+.fill-grid{display:grid;gap:18px}
+.fill-grid.g2{grid-template-columns:repeat(2,minmax(0,1fr))}
+.fill-grid.g3{grid-template-columns:repeat(3,minmax(0,1fr))}
+.fill-grid.g4{grid-template-columns:repeat(4,minmax(0,1fr))}
+.fill-card{background:#FFFFFF;border:1px solid #E3E8F2;border-radius:16px;padding:24px 24px 22px;box-shadow:0 14px 34px -26px rgba(16,24,40,.28);transition:transform .2s,box-shadow .25s,border-color .2s}
+.fill-card:hover{transform:translateY(-2px);border-color:#C9D8F8;box-shadow:0 20px 42px -24px rgba(13,68,232,.32)}
+a.fill-card.link{display:block;color:inherit;text-decoration:none}
+.fill-ico{width:40px;height:40px;border-radius:11px;display:flex;align-items:center;justify-content:center;background:#EEF4FF;color:#0D44E8;font-size:17px;font-weight:800;margin-bottom:16px}
+.fill-card h3{font-family:var(--sans);font-size:17px;font-weight:700;color:#14161A;margin:0 0 8px;letter-spacing:-.01em}
+.fill-card p{font-size:13.5px;line-height:1.75;color:#5B6270;margin:0}
+.fill-tag{display:inline-block;font-size:11.5px;font-weight:600;color:#1550C8;background:#F0F5FF;border-radius:6px;padding:3px 8px;margin-bottom:12px}
+.fill-stat{font-family:var(--sans);font-size:34px;font-weight:800;letter-spacing:-.03em;color:#0D44E8;line-height:1;font-variant-numeric:tabular-nums;margin-bottom:10px}
+.fill-cta{background:linear-gradient(120deg,#0B2F8F,#0D44E8 55%,#2F6BFF);border-radius:22px;padding:40px 40px;color:#FFFFFF;display:flex;align-items:center;justify-content:space-between;gap:24px;flex-wrap:wrap;box-shadow:0 24px 50px -28px rgba(13,68,232,.6)}
+.fill-cta h3{font-family:var(--sans);font-size:clamp(22px,2.4vw,30px);font-weight:800;letter-spacing:-.02em;margin:0 0 8px;color:#FFFFFF}
+.fill-cta p{margin:0;font-size:14px;line-height:1.75;color:rgba(255,255,255,.84);max-width:560px}
+.fill-cta-btns{display:flex;gap:10px;flex-wrap:wrap}
+.fill-btn{display:inline-flex;align-items:center;justify-content:center;gap:8px;height:44px;padding:0 22px;border-radius:12px;background:#FFFFFF;color:#0D44E8!important;font-family:var(--sans);font-size:14px;font-weight:700;text-decoration:none;white-space:nowrap;border:1px solid #FFFFFF;transition:transform .18s,box-shadow .2s}
+.fill-btn:hover{transform:translateY(-1px);box-shadow:0 10px 22px -12px rgba(0,0,0,.35)}
+.fill-btn.fill-ghost{background:rgba(255,255,255,.12);color:#FFFFFF!important;border:1px solid rgba(255,255,255,.4)}
+.fill-steps{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:14px}
+.fill-step{background:#F7FAFF;border:1px solid #E1E8F5;border-radius:14px;padding:22px 18px 18px}
+.fill-step i{display:flex;align-items:center;justify-content:center;width:24px;height:24px;border-radius:50%;background:#0D44E8;color:#FFFFFF;font-style:normal;font-size:12px;font-weight:700;margin-bottom:12px}
+.fill-step b{display:block;font-size:14.5px;color:#14161A;margin-bottom:5px}
+.fill-step span{display:block;font-size:12.5px;line-height:1.65;color:#5B6270}
+.fill-faq{display:grid;gap:10px;max-width:900px}
+.fill-faq details{background:#FFFFFF;border:1px solid #E3E8F2;border-radius:12px;padding:0 18px}
+.fill-faq summary{cursor:pointer;padding:16px 0;font-size:14.5px;font-weight:600;color:#14161A;list-style:none;display:flex;align-items:center;justify-content:space-between;gap:16px}
+.fill-faq summary::-webkit-details-marker{display:none}
+.fill-faq summary:after{content:"+";color:#0D44E8;font-size:18px;font-weight:500;flex:none}
+.fill-faq details[open] summary:after{content:"–"}
+.fill-faq p{font-size:13.5px;line-height:1.8;color:#5B6270;margin:0;padding:14px 0 16px;border-top:1px solid #EEF1F6}
+.fill-shotbox{margin:0;background:#FFFFFF;border:1px solid #E3E8F2;border-radius:16px;padding:10px;box-shadow:0 18px 40px -28px rgba(16,24,40,.35)}
+.fill-shotbox img{display:block;width:100%;height:auto;border-radius:10px}
+.fill-shotbox figcaption{font-size:12.5px;line-height:1.6;color:#6B7280;padding:10px 4px 2px;text-align:center}
+.fill-bars{display:grid;gap:16px;background:#FFFFFF;border:1px solid #E3E8F2;border-radius:16px;padding:24px;box-shadow:0 14px 34px -26px rgba(16,24,40,.28)}
+.fill-bar{display:grid;grid-template-columns:180px 1fr 76px;align-items:center;gap:14px;font-size:13px;color:#3B4250}
+.fill-bar .track{height:10px;border-radius:99px;background:#EAF0FB;overflow:hidden}
+.fill-bar .track i{display:block;height:100%;border-radius:99px;background:linear-gradient(90deg,#0D44E8,#5B8CFF)}
+.fill-bar b{font-family:var(--sans);font-size:12.5px;color:#1550C8;text-align:right;font-variant-numeric:tabular-nums}
+.fill-keys{display:flex;flex-wrap:wrap;gap:10px}
+.fill-key{display:flex;align-items:center;gap:9px;background:#FFFFFF;border:1px solid #E3E8F2;border-radius:10px;padding:10px 14px;font-size:13px;color:#3B4250}
+.fill-key kbd{font-family:var(--mono);font-size:11.5px;font-weight:600;color:#0D44E8;background:#EEF4FF;border:1px solid #D6E2FB;border-radius:5px;padding:2px 7px}
+@media (max-width:900px){.fill-grid.g4{grid-template-columns:repeat(2,minmax(0,1fr))}.fill-grid.g3{grid-template-columns:1fr}.fill-steps{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (max-width:600px){.fill-grid.g2,.fill-grid.g4,.fill-steps{grid-template-columns:1fr}.fill-sec{padding:56px 0}.fill-cta{padding:28px 22px}.fill-bar{grid-template-columns:120px 1fr 66px}}
 </style>
 <script>document.documentElement.classList.add('js');</script>
 <link rel="stylesheet" href="assets/dark-quick.css?v=1">
+<style>
+/* CTA 按钮在深色下保持白底蓝字，避免被深色映射压暗 */
+.fill-cta .fill-btn{background:#FFFFFF!important;color:#0D44E8!important;border-color:#FFFFFF!important}
+.fill-cta .fill-btn.fill-ghost{background:rgba(255,255,255,.12)!important;color:#FFFFFF!important;border-color:rgba(255,255,255,.4)!important}
+</style>
 </head>
 <body>
 
@@ -1391,6 +1448,20 @@ html.js .rev.in{opacity:1;transform:none}
 
 </main>
 
+
+<section class="fill-sec alt">
+  <div class="fill-wrap">
+    <span class="fill-eyebrow">不止是搜到</span>
+    <h2 class="fill-h2">从找到，到打开，再到交给 AI</h2>
+    <p class="fill-lead">快搜窗负责第一步：几秒内把名字和正文都翻出来。选中之后，还有三种继续往下走的方式。</p>
+    <div class="fill-grid g3">
+      <a class="fill-card link" href="detail.html"><span class="fill-tag">详情窗</span><h3>右边直接看原版页面</h3><p>PDF、Word、Excel、PPT 保持原来的版式，命中的那句话高亮显示，不用打开 Office。</p></a>
+      <a class="fill-card link" href="ai.html"><span class="fill-tag">与 AI</span><h3>把原文递给 AI</h3><p>复制路径或「读一段原文」，粘到任意 AI 工具里，它立刻知道你说的是哪份文件、哪一条。</p></a>
+      <a class="fill-card link" href="download.html"><span class="fill-tag">本地运行</span><h3>数据不离开这台电脑</h3><p>索引、OCR 和搜索全部在本机完成，不用注册账号，也不把文件内容传到网上。</p></a>
+    </div>
+  </div>
+</section>
+<section class="fill-sec"><div class="fill-wrap"><div class="fill-cta"><div><h3>装一个试试，免费且不用注册</h3><p>Windows 10 / 11 64 位，装好之后双击 Ctrl 随时唤出快搜窗。</p></div><div class="fill-cta-btns"><a class="fill-btn" href="download.html">下载 Windows 版</a><a class="fill-btn fill-ghost" href="benchmark.html">看看性能基准</a></div></div></div></section>
 <footer>
   <div class="wrap">
     <div class="foot">

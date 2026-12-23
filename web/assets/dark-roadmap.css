@@ -26,4 +26,41 @@ body{background:radial-gradient(95% 560px at 50% 40px,rgba(23,35,60,0.42) 0%,rgb
 .hd h1{color:#E9ECF2}
 .hd h1 .blue{color:#8FB0FF}
 .hd p{color:#D3D9E3}
+/* ===== 页面内容扩充组件（统一蓝白风格） ===== */
+.fill-sec{border-top:1px solid #2A313B;background:#12171F}
+.fill-sec.alt{background:linear-gradient(180deg,#12171F 0%,#12171F 100%)}
+.fill-eyebrow{color:#8FB0FF;background:#12171F;border:1px solid #2A313B}
+.fill-h2{color:#E9ECF2}
+.fill-lead{color:#D3D9E3}
+.fill-card{background:#12171F;border:1px solid #2A313B;box-shadow:0 14px 34px -26px rgba(16,20,20,0.28)}
+.fill-card:hover{border-color:#2A313B;box-shadow:0 20px 42px -24px rgba(13,20,20,0.32)}
+.fill-ico{background:#12171F;color:#8FB0FF}
+.fill-card h3{color:#E9ECF2}
+.fill-card p{color:#D3D9E3}
+.fill-tag{color:#8FB0FF;background:#12171F}
+.fill-stat{color:#8FB0FF}
+.fill-cta{background:linear-gradient(120deg,#0B2F8F,#2A62E8 55%,#2A62E8);box-shadow:0 24px 50px -28px rgba(13,20,20,0.6)}
+.fill-btn{background:#12171F;color:#8FB0FF!important;border:1px solid #2A313B}
+.fill-btn:hover{box-shadow:0 10px 22px -12px rgba(0,0,0,0.35)}
+.fill-btn.fill-ghost{background:rgba(18,23,31,0.12);border:1px solid rgba(255,255,255,0.4)}
+.fill-step{background:#12171F;border:1px solid #2A313B}
+.fill-step i{background:#2A62E8}
+.fill-step b{color:#E9ECF2}
+.fill-step span{color:#D3D9E3}
+.fill-faq details{background:#12171F;border:1px solid #2A313B}
+.fill-faq summary{color:#E9ECF2}
+.fill-faq summary:after{color:#8FB0FF}
+.fill-faq p{color:#D3D9E3;border-top:1px solid #2A313B}
+.fill-shotbox{background:#12171F;border:1px solid #2A313B;box-shadow:0 18px 40px -28px rgba(16,20,20,0.35)}
+.fill-shotbox figcaption{color:#A7AFBD}
+.fill-bars{background:#12171F;border:1px solid #2A313B;box-shadow:0 14px 34px -26px rgba(16,20,20,0.28)}
+.fill-bar{color:#E9ECF2}
+.fill-bar .track{background:#12171F}
+.fill-bar .track i{background:linear-gradient(90deg,#2A62E8,#5B8CFF)}
+.fill-bar b{color:#8FB0FF}
+.fill-key{background:#12171F;border:1px solid #2A313B;color:#E9ECF2}
+.fill-key kbd{color:#8FB0FF;background:#12171F;border:1px solid #2A313B}
+/* CTA 按钮在深色下保持白底蓝字，避免被深色映射压暗 */
+.fill-cta .fill-btn{background:#12171F!important;color:#8FB0FF!important;border-color:#2A313B!important}
+.fill-cta .fill-btn.fill-ghost{background:rgba(18,23,31,0.12)!important;border-color:rgba(255,255,255,0.4)!important}
 }
