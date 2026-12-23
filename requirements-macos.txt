@@ -8,6 +8,7 @@ onnxruntime>=1.19.2,<1.32
 pywebview==6.2.1
 pypdfium2==5.15.2
 pypdf==6.21.1
+xlrd==2.0.1
 zstandard==0.25.0
 numpy==2.4.4
 opencv-python-headless==5.0.0.93

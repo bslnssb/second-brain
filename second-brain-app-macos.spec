@@ -61,7 +61,7 @@ hiddenimports += [
     'selftest',
     # 这些是 brain 在函数里延迟 import 的，静态分析收不到
     'semantic', 'tts', 'zstandard', 'zstandard.backend_c',
-    'PIL.Image', 'PIL.ImageGrab', 'cv2', 'numpy',
+    'PIL.Image', 'PIL.ImageGrab', 'cv2', 'numpy', 'xlrd',
 ]
 
 # 前端产物。CI 会先 npm run build；本地没构建时也不至于让 spec 直接失败，

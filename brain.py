@@ -7571,6 +7571,17 @@ def _extract_text_impl(path: Path):
 
             return None
 
+    # .xls 旧版二进制表格：有 xlrd（macOS 打包自带）就直接解析，不依赖 Office。
+    if ext == '.xls':
+        _x = _xls_text(path)
+        if _x:
+            return _x
+
+    # macOS 没有 COM，但自带 /usr/bin/textutil，可直接读 .doc（也支持 .rtf/.docx/.odt）。
+    if sys.platform == 'darwin' and ext in ('.doc', '.rtf'):
+        _t = _mac_textutil(path)
+        if _t:
+            return _t
     # 旧版二进制 Office（.doc/.xls/.ppt）与 WPS 自有格式（.wps/.et/.dps）：
 
     # 没有纯 Python 的可靠解法，借本机装着的 Word / Excel / WPS 走一次 COM。
@@ -7583,9 +7594,56 @@ def _extract_text_impl(path: Path):
 
 
 
+def _xls_text(path: Path):
+    """xlrd 读 .xls（BIFF），按「工作表 → 行 → 单元格」拼文本。缺 xlrd/损坏返回 None。"""
+    try:
+        import xlrd
+        book = xlrd.open_workbook(str(path), on_demand=True)
+        lines = []
+        total = 0
+        for name in book.sheet_names():
+            s = book.sheet_by_name(name)
+            for r in range(s.nrows):
+                vals = [str(v).strip() for v in s.row_values(r) if str(v).strip()]
+                if not vals:
+                    continue
+                line = ' | '.join(vals)
+                lines.append(line)
+                total += len(line) + 1
+                if total >= MAX_BODY:
+                    break
+            try:
+                book.unload_sheet(name)
+            except Exception:
+                pass
+            if total >= MAX_BODY:
+                break
+        try:
+            book.release_resources()
+        except Exception:
+            pass
+        return '\n'.join(lines)[:MAX_BODY] or None
+    except Exception:
+        return None
+
+
+
+def _mac_textutil(path: Path):
+    """macOS 自带 textutil 抽取旧格式正文，失败/超时返回 None。"""
+    try:
+        r = subprocess.run(['/usr/bin/textutil', '-convert', 'txt', '-stdout', '--', str(path)],
+                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=20)
+        if r.returncode != 0:
+            return None
+        return r.stdout.decode('utf-8', errors='replace')[:MAX_BODY] or None
+    except Exception:
+        return None
+
+
+
 EXTRACT_TIMEOUT = 30         # 单个 PDF 的解析上限（秒）；要给 OCR 预算留出余量
 
-OLE_EXTS = ('.doc', '.xls', '.ppt', '.wps', '.et', '.dps', '.rtf')   # 需要借 Office/WPS 的旧格式
+OLE_EXTS = ('.doc', '.xls', '.ppt', '.wps', '.et', '.dps')   # 需要借 Office/WPS 的旧格式（.rtf 有内置解析器，不走这里）
 
 OLE_TIMEOUT = 40             # 旧格式上限更宽：Word 冷启动就要 1 秒多
 
@@ -7701,9 +7759,25 @@ def extract_text_safe(path: Path):
 
     if ext in OLE_EXTS:
 
+        # macOS 没有 Office COM：.doc 走 textutil、.xls 走 xlrd，
+        # 都在子进程里跑，超时可 kill。
+        if sys.platform == 'darwin' and ext in ('.doc', '.xls'):
+            if ext == '.xls':
+                try:
+                    import xlrd  # noqa: F401
+                except Exception:
+                    return None, '这种旧格式暂不支持直接读取（macOS 可用 Excel/WPS 另存为 .xlsx）'
+            t, why = _extract_subprocess(path, OLE_TIMEOUT)
+            if t is None and why is None:
+                why = '这种旧格式暂不支持直接读取（macOS 可用 Office/WPS 另存为新格式）'
+            return t, why
+
         kind = _com_kind(ext)
 
         if kind and not _com_probe(kind):
+
+            if sys.platform == 'darwin':
+                return None, '这种旧格式暂不支持直接读取（macOS 可用 Office/WPS 另存为新格式）'
 
             return None, '这种旧格式要本机装 Office 或 WPS 才能读'
 

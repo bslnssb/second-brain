@@ -2682,7 +2682,7 @@ def _open_window(url: str) -> None:
 
 def main(argv=None) -> int:
     argv = list(sys.argv[1:] if argv is None else argv)
-    if not argv or '--pdf-worker' not in argv:
+    if not argv or ('--pdf-worker' not in argv and argv[0] != '_extract'):
         _log('ca bundle: %s' % (_CA_BUNDLE or '(system default)'))
     # 打包后 pdf_ipc 会用同一个 .app 二进制拉 PDF 子进程：
     #   Memex --pdf-worker 127.0.0.1:<port> <token>
@@ -2690,6 +2690,20 @@ def main(argv=None) -> int:
     if '--pdf-worker' in argv:
         import pdf_worker
         return pdf_worker.main(argv[argv.index('--pdf-worker') + 1:])
+
+    # 第 553 项：OCR 加速 worker（与 Windows 入口同契约）。
+    if '--ocr-worker' in argv:
+        import ocr_worker
+        return ocr_worker.main(argv[argv.index('--ocr-worker') + 1:])
+
+    # 正文队列对每个 PDF / 旧版 Office 文件都会拉起同一个二进制：
+    #   Memex _extract <path> <out.json>
+    # 不在这里截住的话 argparse 会拒绝 `_extract`，子进程秒退，
+    # 父进程只能读到旧/空临时文件，最终全部落成「解析失败」。
+    if argv and argv[0] in ('_extract', 'index', 'update', 'search', 'prune',
+                            'serve', 'repair', 'scan'):
+        import brain
+        return brain.cli(argv)
 
     # Claude Desktop / 任意 MCP 客户端会直接用同一个 .app 二进制拉 stdio 桥；
     # 不截住的话 argparse 会把它当未知参数，AI 接入在 Mac 上会是「启动了但立刻退出」。
