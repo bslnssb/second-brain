@@ -2348,8 +2348,10 @@ def body_progress():
 # 路径仍进打开白名单；它不是扫描替代品，只兜底「Memex 没有但 Spotlight 有」。
 _SPOTLIGHT_CACHE = {}
 _SPOTLIGHT_CACHE_MAX = 64
-_SPOTLIGHT_TTL = 20.0
-_SPOTLIGHT_TIMEOUT = 1.0
+# 热缓存与超时：实测 macOS 26 首次冷查 mdfind 约 1.1s，1.0s 超时会静默丢弃全部
+# 兜底结果（M-032 实机踩到）；2.5s 留足冷启动余量，只在本地 <3 条时才触发。
+_SPOTLIGHT_TTL = 60.0
+_SPOTLIGHT_TIMEOUT = 2.5
 
 
 def _spotlight_bin():

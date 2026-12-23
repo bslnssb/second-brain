@@ -142,6 +142,11 @@ class MacSpotlightBridgeTest(unittest.TestCase):
     def setUp(self):
         brain._SPOTLIGHT_CACHE.clear()
 
+    def test_timeout_and_ttl_allow_cold_mdfind(self):
+        # 实机冷查约 1.1s；超时低于这个值会让兜底永远返回空（M-032 回归）
+        self.assertGreaterEqual(brain._SPOTLIGHT_TIMEOUT, 2.0)
+        self.assertGreaterEqual(brain._SPOTLIGHT_TTL, 30.0)
+
     def test_non_mac_is_noop(self):
         with mock.patch.object(sys, 'platform', 'win32'), \
                 mock.patch.object(brain.subprocess, 'run') as run:
