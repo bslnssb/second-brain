@@ -9247,7 +9247,7 @@ def index(scope_path):
 
 
 
-    todo = sum(1 for p, _sz in rows if _needs(p, p.lower(), dry=True))
+    todo = sum(1 for p, _sz in rows if _needs(p, p, dry=True))
 
     # 预算阶段不写库，正式跑第一遍时这些旧条目会被补登记（返回 False、不算失败），
 
@@ -9298,7 +9298,7 @@ def index(scope_path):
 
             continue
 
-        if not _needs(p, p.lower()):
+        if not _needs(p, p):
 
             n_skip += 1
 

@@ -30,6 +30,13 @@ class MacExtractEntryTest(unittest.TestCase):
             self.assertIsNone(why)
             self.assertIn('Hello Memex', text or '')
 
+    def test_index_scope_check_keeps_original_path_case(self):
+        """macOS 是大小写敏感路径：/Users 不能被 p.lower() 变成 /users。"""
+        src = (ROOT / 'brain.py').read_text(encoding='utf-8')
+        self.assertNotIn('_needs(p, p.lower()', src)
+        self.assertIn('_needs(p, p, dry=True)', src)
+        self.assertIn('if not _needs(p, p):', src)
+
     @unittest.skipUnless(sys.platform == 'darwin', 'textutil 只在 macOS 上存在')
     def test_mac_textutil_reads_doc_rtf(self):
         import brain
