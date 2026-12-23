@@ -15,12 +15,14 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import socket
 import sys
 import threading
 import time
 import traceback
+import uuid
 import webbrowser
 from pathlib import Path
 
@@ -297,87 +299,240 @@ def _single_instance_lock():
         return None
 
 
-# ------------------------------------------------ 跨实例热键仲裁
+# ------------------------------------------------ 跨实例热键身份仲裁
 # 双击修饰键走的是 CGEventSourceKeyState 轮询，不占系统独占热键，所以
 # 每多一个 Memex 进程就多一个「听到」双击的人：用户双击 Ctrl 会同时把
 # 所有实例的窗口都弹出来。单实例锁是按数据目录加的（多索引集要允许并
-# 存），管不到这里。这里补一条进程级仲裁，保证全机只有一个实例注册全
-# 局双击：
-#   1. 打包版（/Applications/Memex.app）优先，源码调试实例让出；
-#   2. 同类之间先启动的（pid 小）优先。
-# 只读 ps，不写共享文件，进程退出自然失效，不会留下需要清理的锁。
+# 存），管不到这里。
+#
+# 挡路的是「身份」不是锁：每个 GUI 实例启动后往共享目录写
+#   ~/Library/Application Support/Memex/instances/<uuid>.json
+#   {pid, start_epoch, kind, port, uuid}
+# 存活 = kill(pid, 0) 还在 且 `ps -o lstart= -p <pid>` 解析出的启动时刻
+# 与记录里的 start_epoch 相等（±1.5s）。lstart 解决 pid 复用：旧记录里的
+# pid 被系统分给了别的进程，启动时刻对不上就当死记录清掉。dev（源码版）
+# 与 app（打包版）走同一条判定路，进程退出/崩溃后最多残留一个文件、下次
+# 启动自动清掉。
+# 优先级：打包版（app）> 源码实例（dev）；同类先启动者优先。
+# NSRunningApplication(bundle id com.memex.app) 只作 app 类的加权信号：
+# 旧版打包实例或还没写 instance.json 的打包实例只能靠它看见；它抓不到源码
+# 版，也不承担存活判定。dev 让出时前端显示「热键由打包版接管（pid X）」，
+# 可点「强制接管」（等价 MEMEX_HOTKEY_FORCE=1）。
+
+INSTANCE_KIND_APP = 'app'
+INSTANCE_KIND_DEV = 'dev'
+HOTKEY_APP_BUNDLE_ID = 'com.memex.app'
+_INSTANCE_UUID = uuid.uuid4().hex
+_instance_file_path = None
+_hotkey_force_inproc = False
+
+
+def _instances_dir() -> Path:
+    # 不跟数据目录走：打包版与 dev 的数据目录不同，但争的是同一个全局热键。
+    override = (os.environ.get('MEMEX_INSTANCES_DIR') or '').strip()
+    if override:
+        return Path(override)
+    return Path.home() / 'Library' / 'Application Support' / 'Memex' / 'instances'
+
 
 def _my_instance_kind():
     try:
         exe = os.path.realpath(sys.executable)
     except Exception:
-        return 'dev'
-    return 'app' if '/Contents/MacOS/Memex' in exe else 'dev'
+        return INSTANCE_KIND_DEV
+    return INSTANCE_KIND_APP if '/Contents/MacOS/Memex' in exe else INSTANCE_KIND_DEV
 
 
-def _memex_peers():
-    """列出同机其它 Memex 实例：[{'pid','kind','cmd'}]，kind 为 app / dev。"""
-    peers = []
-    me = os.getpid()
+def _pid_alive(pid: int) -> bool:
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _proc_start_epoch(pid: int):
+    """ps -o lstart= 拿进程启动时刻（epoch 秒）；拿不到返回 None。
+
+    lstart 是 1 秒分辨率、按系统时区输出；显式带 LC_ALL=C，否则 ps 会把
+    星期/月份输出成本地化文本导致 strptime 失败。
+    """
     try:
         import subprocess
-        out = subprocess.run(['ps', '-axo', 'pid=,command='],
-                             capture_output=True, text=True, timeout=5).stdout
-        # 只要 pid→可执行名。启动脚本的 shell（zsh -c "... nohup python
-        # app_mac.py ...") 命令行里同样含 'app_mac.py'，只按命令行匹配会把
-        # 它当成第二个实例，真正在跑的实例于是「让出热键」，双击 Ctrl 全无
-        # 反应。用可执行名区分：只有 python / Memex 本体才算实例。
-        comms = {}
-        for ln2 in subprocess.run(['ps', '-axo', 'pid=,comm='],
-                                  capture_output=True, text=True, timeout=5).stdout.splitlines():
-            p2 = ln2.strip().split(None, 1)
-            if len(p2) == 2:
-                try:
-                    comms[int(p2[0])] = p2[1]
-                except ValueError:
-                    pass
+        env = dict(os.environ)
+        env['LC_ALL'] = 'C'
+        out = subprocess.run(['ps', '-o', 'lstart=', '-p', str(int(pid))],
+                             capture_output=True, text=True, timeout=5,
+                             env=env).stdout
+        s = ' '.join(out.split())
+        if not s:
+            return None
+        # 形如 "Tue Dec 16 17:45:44 2026"
+        return int(time.mktime(time.strptime(s, '%a %b %d %H:%M:%S %Y')))
     except Exception:
-        return peers
-    for ln in out.splitlines():
-        parts = ln.strip().split(None, 1)
-        if len(parts) != 2:
-            continue
+        return None
+
+
+def _read_instance_file(path):
+    try:
+        with open(path, 'r', encoding='utf-8') as f:
+            rec = json.load(f)
+        if not isinstance(rec, dict):
+            return None
+        if not isinstance(rec.get('pid'), int):
+            return None
+        if not isinstance(rec.get('start_epoch'), (int, float)):
+            return None
+        return rec
+    except Exception:
+        return None
+
+
+def _instance_alive(rec) -> bool:
+    if not rec:
+        return False
+    pid = rec.get('pid')
+    if not isinstance(pid, int) or not _pid_alive(pid):
+        return False
+    cur = _proc_start_epoch(pid)
+    if cur is None:
+        # 拿不到 lstart 时当作不活：正常 GUI 进程一定查得到；误当活会让热键
+        # 永久让给一个查不到的 pid。
+        return False
+    try:
+        return abs(float(cur) - float(rec.get('start_epoch'))) <= 1.5
+    except Exception:
+        return False
+
+
+def register_instance(port: int = 0) -> dict:
+    """写/刷新本实例的 instance.json（原子替换），返回记录。"""
+    global _instance_file_path
+    rec = None
+    if _instance_file_path is not None:
+        rec = _read_instance_file(_instance_file_path)
+    if not rec or rec.get('pid') != os.getpid():
+        rec = None
+    d = _instances_dir()
+    d.mkdir(parents=True, exist_ok=True)
+    me = os.getpid()
+    if rec is None:
+        st = _proc_start_epoch(me)
+        if st is None:
+            st = int(time.time())
+        rec = {'pid': me, 'start_epoch': int(st), 'kind': _my_instance_kind(),
+               'port': int(port or 0), 'uuid': _INSTANCE_UUID}
+    elif port:
+        rec['port'] = int(port)
+    p = d / ('%s.json' % _INSTANCE_UUID)
+    tmp = d / ('.%s.json.tmp' % _INSTANCE_UUID)
+    try:
+        with open(tmp, 'w', encoding='utf-8') as f:
+            json.dump(rec, f)
+        os.replace(tmp, p)
+        _instance_file_path = p
+    except Exception as e:
+        _log('写 instance.json 失败：%r' % (e,))
+    return rec
+
+
+def unregister_instance() -> None:
+    global _instance_file_path
+    p = _instance_file_path
+    _instance_file_path = None
+    if p:
         try:
-            pid = int(parts[0])
-        except ValueError:
+            os.unlink(p)
+        except OSError:
+            pass
+
+
+def _live_instances():
+    """扫描 instances 目录，返回仍存活的记录，顺手清理死记录/坏文件。"""
+    live = []
+    d = _instances_dir()
+    try:
+        files = sorted(d.glob('*.json'))
+    except Exception:
+        files = []
+    for p in files:
+        rec = _read_instance_file(p)
+        if rec is None or not _instance_alive(rec):
+            try:
+                p.unlink()
+            except OSError:
+                pass
             continue
-        cmd = parts[1]
-        if pid == me or '--pdf-worker' in cmd or 'grep' in cmd:
-            continue
-        if '/Contents/MacOS/Memex' in cmd:
-            peers.append({'pid': pid, 'kind': 'app', 'cmd': cmd[:200]})
-        elif 'app_mac.py' in cmd:
-            base = os.path.basename(comms.get(pid, '') or '').lower()
-            if base.startswith('python') or base.startswith('memex'):
-                peers.append({'pid': pid, 'kind': 'dev', 'cmd': cmd[:200]})
-    return peers
+        live.append(rec)
+    return live
+
+
+def _running_app_pids():
+    """NSRunningApplication 加权信号：正在跑的 com.memex.app 进程 pid（不含自己）。
+
+    只用于 app 类的优先级加权，不参与存活判定；非 macOS / 没有 PyObjC 返回 []。
+    """
+    if sys.platform != 'darwin':
+        return []
+    try:
+        from AppKit import NSRunningApplication
+        apps = NSRunningApplication.runningApplicationsWithBundleIdentifier_(HOTKEY_APP_BUNDLE_ID) or []
+        me = os.getpid()
+        out = []
+        for a in apps:
+            try:
+                ap = int(a.processIdentifier())
+            except Exception:
+                continue
+            if ap > 0 and ap != me:
+                out.append(ap)
+        return out
+    except Exception:
+        return []
 
 
 def hotkey_arbitration():
     """本实例是否该注册全局热键；返回 (mine: bool, owner: dict|None)。
 
-    owner 用于告诉用户「热键现在由哪个实例响应」，pid 便于排查。
+    owner = {'pid','kind','port'}，界面用它写「热键由打包版接管（pid X）」。
     """
     me = os.getpid()
     kind = _my_instance_kind()
-    # 调试用：验证热键逻辑时强制本实例接管，不受同机其它实例影响。
-    if (os.environ.get('MEMEX_HOTKEY_FORCE') or '').strip() == '1':
+    # 调试用 / 界面「强制接管」按钮：强制本实例接管，不受同机其它实例影响。
+    if _hotkey_force_inproc or (os.environ.get('MEMEX_HOTKEY_FORCE') or '').strip() == '1':
         return True, None
-    peers = _memex_peers()
-    apps = sorted([p for p in peers if p['kind'] == 'app'], key=lambda p: p['pid'])
-    devs = sorted([p for p in peers if p['kind'] == 'dev'], key=lambda p: p['pid'])
-    if kind == 'dev' and apps:
+    rec_me = register_instance(0)
+    my_start = int(rec_me.get('start_epoch') or 0)
+    peers = []
+    for r in _live_instances():
+        if int(r.get('pid') or 0) == me:
+            continue
+        peers.append({'pid': int(r['pid']),
+                      'kind': INSTANCE_KIND_APP if r.get('kind') == INSTANCE_KIND_APP else INSTANCE_KIND_DEV,
+                      'port': r.get('port'),
+                      'start_epoch': int(r.get('start_epoch') or 0)})
+    known = {p['pid'] for p in peers}
+    for ap in _running_app_pids():
+        if ap in known or not _pid_alive(ap):
+            continue
+        peers.append({'pid': ap, 'kind': INSTANCE_KIND_APP, 'port': None,
+                      'start_epoch': _proc_start_epoch(ap) or 0})
+    key = lambda p: (int(p.get('start_epoch') or 0), int(p['pid']))
+    apps = sorted([p for p in peers if p['kind'] == INSTANCE_KIND_APP], key=key)
+    devs = sorted([p for p in peers if p['kind'] == INSTANCE_KIND_DEV], key=key)
+    if kind == INSTANCE_KIND_DEV and apps:
         # 用户日常用打包版，调试实例不要跟它抢双击。
-        return False, apps[0]
-    if kind == 'app' and apps and apps[0]['pid'] < me:
-        return False, apps[0]
-    if kind == 'dev' and devs and devs[0]['pid'] < me:
-        return False, devs[0]
+        return False, {'pid': apps[0]['pid'], 'kind': INSTANCE_KIND_APP, 'port': apps[0].get('port')}
+    if kind == INSTANCE_KIND_APP and apps and key(apps[0]) < (my_start, me):
+        return False, {'pid': apps[0]['pid'], 'kind': INSTANCE_KIND_APP, 'port': apps[0].get('port')}
+    if kind == INSTANCE_KIND_DEV and devs and key(devs[0]) < (my_start, me):
+        return False, {'pid': devs[0]['pid'], 'kind': INSTANCE_KIND_DEV, 'port': devs[0].get('port')}
     return True, None
 
 
@@ -1114,6 +1269,25 @@ class MacApi:
                         'foreign': True, 'owner': self.hotkey_foreign}
             return {'ok': False, 'trusted': False, 'monitor': False}
         return self.hotkey.status()
+
+    def hotkey_force_takeover(self):
+        """设置页「强制接管」按钮：无视其它实例，本进程立刻抢回全局热键。
+
+        等价于启动时带 MEMEX_HOTKEY_FORCE=1；只在本次运行内生效，不写盘。
+        """
+        global _hotkey_force_inproc
+        try:
+            if self.hotkey is not None:
+                return {'ok': True, 'status': self.hotkey_status()}
+            _hotkey_force_inproc = True
+            self.hotkey_foreign = None
+            r = self.start_hotkeys()
+            ok = self.hotkey is not None and bool((r or {}).get('ok', True))
+            _log('hotkey force takeover -> ok=%s' % ok)
+            return {'ok': ok, 'status': self.hotkey_status()}
+        except Exception as e:
+            _log('强制接管热键失败：%r' % (e,))
+            return {'ok': False, 'err': str(e), 'status': self.hotkey_status()}
 
     def open_accessibility(self):
         try:
@@ -2344,6 +2518,9 @@ def main(argv=None) -> int:
             while True:
                 time.sleep(IDLE_SLEEP)
         try:
+            # 只有要开窗的实例才参与热键仲裁：--serve / 无显示器只起后端，
+            # 注册进去会让真正开窗的实例向一个从不注册热键的进程让出。
+            register_instance(port)
             _open_window(url)
         except Exception as e:
             GUI_STATE.update(ok=False, why=_gui_reason(e), at=time.time())
@@ -2356,6 +2533,7 @@ def main(argv=None) -> int:
     except KeyboardInterrupt:
         return 0
     finally:
+        unregister_instance()
         if srv is not None:
             try:
                 srv.shutdown()
