@@ -48,6 +48,35 @@ class TestDataDir(unittest.TestCase):
                              os.path.join('/home/u', '.local', 'share', 'memex'))
 
 
+class TestScanRootsMac(unittest.TestCase):
+    def test_skips_root_volume_symlink_but_keeps_external_volumes(self):
+        """/Volumes/MacintoshHD -> / 是整机根卷，不能再当成外接盘扫一遍。"""
+        vols = {
+            '/Volumes/MacintoshHD': '/',
+            '/Volumes/RootAlias': '/',
+            '/Volumes/SystemData': '/System/Volumes/Data',
+            '/Volumes/External': '/Volumes/External',
+            '/Volumes/NAS': '/Volumes/NAS',
+        }
+        existing = {'/Users/u', '/Applications', *vols}
+        with mock.patch.object(paths.os.path, 'abspath', side_effect=lambda p: p), \
+                mock.patch.object(paths.os.path, 'normpath', side_effect=lambda p: p), \
+                mock.patch.object(paths.os.path, 'join',
+                                  side_effect=lambda *xs: '/'.join(
+                                      [str(xs[0]).rstrip('/')] + [str(x).strip('/') for x in xs[1:]])), \
+                mock.patch.object(paths.os.path, 'isdir', side_effect=lambda p: p in existing), \
+                mock.patch.object(paths.os.path, 'realpath',
+                                  side_effect=lambda p: vols.get(p, p)), \
+                mock.patch.object(paths.os, 'listdir',
+                                  return_value=['MacintoshHD', 'RootAlias', 'SystemData',
+                                                'External', 'NAS', '.hidden']):
+            roots = paths.scan_roots('darwin', home='/Users/u')
+        self.assertEqual(roots, ['/Users/u', '/Applications', '/Volumes/External', '/Volumes/NAS'])
+
+    def test_non_mac_scan_roots_stays_empty(self):
+        self.assertEqual(paths.scan_roots('win32', home='/Users/u'), [])
+
+
 class TestShellDispatch(unittest.TestCase):
     def test_open_win_is_startfile(self):
         self.assertIsNone(shell.open_argv(r'C:\a.txt', 'win32'))

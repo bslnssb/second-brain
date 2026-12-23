@@ -6680,7 +6680,9 @@ def ocr_pdf(path: Path, budget=OCR_BUDGET, pages=OCR_PAGES, on_page=None):
             doc.close()
 
     except Exception:
-
+        if os.environ.get('MEMEX_OCR_DEBUG'):
+            import traceback
+            traceback.print_exc()
         return None
 
 
@@ -6736,6 +6738,9 @@ def ocr_image(path: Path):
             return None
         return '\n'.join(line[1] for line in res).strip() or None
     except Exception:
+        if os.environ.get('MEMEX_OCR_DEBUG'):
+            import traceback
+            traceback.print_exc()
         return None
 
 

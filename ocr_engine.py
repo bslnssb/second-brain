@@ -74,12 +74,59 @@ def model_digest():
     return out
 
 
+def _ensure_frozen_cv2():
+    """macOS PyInstaller 包内优先按扩展模块加载 cv2。
+
+    onedir 包里 `Frameworks/cv2/`（包目录，带 __init__.py）与
+    `Resources/cv2/cv2.abi3.so` 同时存在。`cv2/__init__.py` 的 bootstrap
+    会先 pop 掉 sys.modules['cv2'] 再 `import cv2` 找原生扩展，但 sys.path[0]
+    是 Frameworks，于是又一次命中包目录，抛出「recursion is detected during
+    loading of cv2」。结果 OCR 引擎被静默吞掉，扫描版 PDF 抽不出一个字。
+    这里在 rapidocr 首次 import cv2 之前，直接把包内原生扩展注册成顶层 cv2。
+    源码运行 / Windows 不受影响。"""
+    if sys.platform != 'darwin' or not getattr(sys, 'frozen', False):
+        return
+    cur = sys.modules.get('cv2')
+    if cur is not None and hasattr(cur, 'imdecode'):
+        return
+    import glob
+    import importlib.util
+    import os
+    contents = os.path.dirname(os.path.dirname(os.path.abspath(sys.executable)))
+    roots = [os.path.join(contents, 'Resources', 'cv2'),
+             os.path.join(contents, 'Frameworks', 'cv2')]
+    meipass = getattr(sys, '_MEIPASS', '') or ''
+    if meipass:
+        roots.append(os.path.join(meipass, 'cv2'))
+    for d in roots:
+        try:
+            sos = sorted(glob.glob(os.path.join(d, 'cv2*.so')))
+        except OSError:
+            sos = []
+        for so in sos:
+            try:
+                spec = importlib.util.spec_from_file_location('cv2', so)
+                if spec is None or spec.loader is None:
+                    continue
+                mod = importlib.util.module_from_spec(spec)
+                sys.modules['cv2'] = mod
+                spec.loader.exec_module(mod)
+                try:
+                    delattr(sys, 'OpenCV_LOADER')
+                except Exception:
+                    pass
+                return
+            except Exception:
+                sys.modules.pop('cv2', None)
+
+
 def get_engine():
     """惰性加载单例；首次约 1~2 秒。"""
     global _engine
     if _engine is None:
         with _lock:
             if _engine is None:
+                _ensure_frozen_cv2()
                 from rapidocr import RapidOCR
                 # log_level=error：静默掉「某页没检出文字」这类 WARNING，别写进 debug.log
                 # 第 399 项：扫描件定位命中页会在后台连续 OCR，默认 -1 会让 onnxruntime

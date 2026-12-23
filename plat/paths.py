@@ -61,9 +61,22 @@ def scan_roots(plat: str | None = None, home: str | None = None) -> list[str]:
     push(os.path.join(h, 'Applications'))
     try:
         for name in sorted(os.listdir('/Volumes')):
-            if name.startswith('.') or name in ('Macintosh HD', 'Macintosh HD - Data'):
+            low = name.lower()
+            if name.startswith('.') or low in (
+                    'macintosh hd', 'macintosh hd - data',
+                    'macintoshhd', 'macintoshhd - data'):
                 continue
-            push(os.path.join('/Volumes', name))
+            vol = os.path.join('/Volumes', name)
+            # /Volumes/MacintoshHD 这类条目常是指向 / 的符号链接（外接盘卸载后
+            # 也可能留下同样形状的别名）。不跳过会把整个只读系统卷再扫一遍，
+            # 既重复又慢；外接卷/网络卷的 realpath 仍是 /Volumes/<name>。
+            try:
+                real = os.path.realpath(vol)
+            except OSError:
+                continue
+            if real in ('/', '/private') or real.startswith('/System/Volumes/'):
+                continue
+            push(vol)
     except OSError:
         pass
     return out
