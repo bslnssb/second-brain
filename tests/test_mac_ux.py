@@ -264,5 +264,20 @@ class MacHotkeyDefaultsTest(unittest.TestCase):
             self.assertFalse(chk.called)
 
 
+class QuickSearchStaleResultGuardTest(unittest.TestCase):
+    """快搜窗改词后旧结果不能残留（Q13）：输入即作废旧请求，慢查询先显示搜索中。"""
+
+    def test_input_invalidates_old_request_and_clears_stale_rows(self):
+        src = Path(brain.__file__).read_text(encoding='utf-8')
+        inp = src.index('function onInput') if 'function onInput' in src else src.index('clearTimeout(timer); clearTimeout(deeptimer); clearTimeout(busyTimer);')
+        block = src[inp:inp + 2500]
+        self.assertIn('seq++; abortMiniReq();', block)
+        self.assertIn('busyTimer=setTimeout(function(){', block)
+        self.assertIn("LIST.innerHTML='<div class=\"empty\">'+esc(MT('busy_all'))", block)
+        self.assertLess(block.index('seq++; abortMiniReq();'),
+                        block.index('timer=setTimeout(function(){ doPrefix(v); },80);'))
+        self.assertGreaterEqual(src.count('clearTimeout(busyTimer);'), 3)
+
+
 if __name__ == '__main__':
     unittest.main()

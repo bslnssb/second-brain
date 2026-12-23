@@ -26152,7 +26152,7 @@ var Q = document.getElementById('q'), LIST = document.getElementById('list'),
 
     EMPTY = document.getElementById('empty');
 
-var API = null, rows = [], cur = -1, seq = 0, timer = 0, deeptimer = 0, shown = 60;
+var API = null, rows = [], cur = -1, seq = 0, timer = 0, deeptimer = 0, busyTimer = 0, shown = 60;
 
 /* 第 473 项：?pin=1 = 独立搜索窗口。不自动失焦收起、Esc/× 关闭自己。
    （第 516 项试过改成「默认点别处就关 + 图钉固定」，用户 2026-12-08 说改回原来，已撤销。） */
@@ -27299,6 +27299,8 @@ function doPrefix(v){
 
       if(my!==seq)return;
 
+      clearTimeout(busyTimer);
+
       AWAY={folder:d.folder||'', n:d.n||0, away:d.away||''};
 
       render(d.items||[], d.q||v);
@@ -27324,6 +27326,8 @@ function doPrefix(v){
       /* 503：前缀超时/断连不再静默 —— 直接补一趟深搜当重试。
          深搜也有 12 秒上限，失败会走它自己的空态兜底，不会无限转圈。 */
       if(my!==seq)return;
+
+      clearTimeout(busyTimer);
 
       if(v) doDeep(v,true);
 
@@ -27763,7 +27767,7 @@ function schedule(){
 
   renderHome();
 
-  clearTimeout(timer); clearTimeout(deeptimer);
+  clearTimeout(timer); clearTimeout(deeptimer); clearTimeout(busyTimer);
 
   scheduleTrans();
 
@@ -27774,7 +27778,25 @@ function schedule(){
      而搜索结果的容器 class 也是 'rec' —— 沿用它就会命中这层缓存，
      于是输入框已经空了、列表里却还挂着上一条搜索的 5 条结果和「展示更多 “打”」的页脚。
      把 HOME_SIG 打成空串，逼它重算。 */
-  if(!v){ seq++; MODE='empty'; HOME_SIG=''; renderHome(); return; }
+  if(!v){ seq++; abortMiniReq(); MODE='empty'; HOME_SIG=''; renderHome(); return; }
+
+  /* 输入一变就立刻让上一轮请求作废：原来要等 80ms 后的 doPrefix 才 ++seq，
+     这期间旧请求回来会把上一轮结果重新画到新关键词下面；按回车还会打开旧行。 */
+  seq++; abortMiniReq();
+
+  /* 前缀结果通常 <100ms；慢的时候（尤其 Spotlight 兜底/正文扫描）先保留上一轮
+     结果会让人误以为“搜的是新词”，甚至点到旧文件。超过 180ms 还没回来就清屏
+     显示「正在搜索…」，快的时候完全不闪。 */
+  busyTimer=setTimeout(function(){
+    if(Q.value.trim()!==v) return;
+    rows=[]; cur=-1; MARKS=[]; ANCHOR=-1;
+    LIST.className='';
+    LIST.innerHTML='<div class="empty">'+esc(MT('busy_all'))+'<i>'+esc(v)+'</i></div>';
+    EMPTY.classList.add('hide');
+    FOOT.classList.add('hide');
+    RH.classList.add('hide');
+    resize();
+  }, 180);
 
   timer=setTimeout(function(){ doPrefix(v); },80);
 
