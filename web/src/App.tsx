@@ -2188,7 +2188,9 @@ export default function App() {
         pywebview?: { api?: { open_mini?: () => void; hide_main?: () => void } }
       }).pywebview?.api
       api?.open_mini?.()
-      setTimeout(() => api?.hide_main?.(), 120)
+      // Windows 的快搜窗是「主窗收起、只剩小窗」；macOS 的快搜窗是热键唤出的
+      // 悬浮窗，点顶栏按钮时保留主窗，Esc 关掉小窗后还留在原来的界面。
+      if (!isMac) setTimeout(() => api?.hide_main?.(), 120)
     } catch {
       /* 浏览器里没有原生桥，安静失败 */
     }
@@ -2566,12 +2568,12 @@ export default function App() {
             <IconTranslate size={15} />
           </button>
         )}
-        {!customTitle && !isMac && (
+        {!customTitle && (
           <button
             data-act="mini"
             onClick={openMini}
-            title={t('hdr_mini')}
-            aria-label={t('hdr_mini')}
+            title={isMac ? t('nav_mini') : t('hdr_mini')}
+            aria-label={isMac ? t('nav_mini') : t('hdr_mini')}
             className="grid h-9 w-9 place-items-center rounded-lg border border-line text-sub hover:text-ink"
           >
             <IconMini size={15} />

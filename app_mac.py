@@ -1728,8 +1728,20 @@ class MacApi:
         return True
 
     def open_mini(self):
-        # P5 的独立快搜窗还没搬；返回 False，前端会留在主窗。
-        return False
+        """顶栏快搜窗按钮：和双击 Ctrl 走同一条 show_quick 路线。
+
+        调用方是 webview 的 JS 桥线程，AppKit 操作必须回主线程；主窗不收起
+        （mac 的快搜窗是悬浮窗，Esc 关掉后用户还在原界面）。
+        """
+        try:
+            from PyObjCTools import AppHelper
+            if threading.current_thread() is threading.main_thread():
+                return bool(self.show_quick())
+            AppHelper.callAfter(self.show_quick)
+            return True
+        except Exception as e:
+            _log('open_mini 失败：%r' % (e,))
+            return False
 
     def set_tray_visible(self, visible: bool):
         """macOS 的托盘对应菜单栏 NSStatusItem；设置页开关可即时生效。"""
