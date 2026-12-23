@@ -89,6 +89,17 @@ footer{border-top:1px solid var(--line-soft);padding:26px 0 40px;margin-top:44px
 .aimore{min-height:40px;display:inline-flex;align-items:center}
 .dbtn2{height:40px}
 .dc a{padding:7px 0}
+
+/* ===== 标题统一为首页风格 ===== */
+body{background:radial-gradient(95% 560px at 50% 40px,rgba(170,211,251,.42) 0%,rgba(186,222,253,.24) 44%,rgba(232,244,255,.08) 72%,rgba(255,255,255,0) 100%),#fff;background-repeat:no-repeat}
+.hd{padding:88px 0 34px;text-align:center}
+.kicker{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:#0F1014;color:#fff;font-family:var(--sans);font-size:13px;font-weight:500;letter-spacing:.03em;line-height:1;padding:10px 16px 10px 14px;border-radius:999px;margin-bottom:30px;box-shadow:0 8px 20px -12px rgba(10,12,20,.6)}
+.kicker::before{content:"★";font-size:10px;line-height:1;color:#fff}
+.hd h1{font-family:var(--sans);font-weight:800;font-size:clamp(30px,4.2vw,56px);line-height:1.12;letter-spacing:-.03em;color:#0C0D10;margin:0 0 20px}
+.hd h1 .blue{color:#0D44E8}
+.hd p{font-size:17px;line-height:1.75;color:#5A606A;max-width:42em;margin:0 auto}
+.hd .legend{justify-content:center}
+@media (max-width:820px){.hd{padding-top:60px}}
 </style>
 <link rel="stylesheet" href="assets/dark-pricing.css?v=1">
 </head>
@@ -113,8 +124,8 @@ footer{border-top:1px solid var(--line-soft);padding:26px 0 40px;margin-top:44px
 
 <main class="wrap">
   <div class="hd">
-    <div class="kicker">PRICING / LICENSE</div>
-    <h1>定价与商用授权</h1>
+    <div class="kicker">定价与授权 · 个人免费，Pro 买断</div>
+    <h1>定价与<span class="blue">商用授权</span></h1>
     <p>个人使用免费，Pro 一次买断、不订阅。公司、团队和外包交付需要商用授权。内测期 Pro 功能全部开放，正式售价在 v1.0 前公布。</p>
   </div>
 

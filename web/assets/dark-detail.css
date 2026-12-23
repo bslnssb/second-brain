@@ -482,4 +482,13 @@ p.body{color:#D3D9E3}
 .an.green{color:#D3D9E3;background:#12171F;border-color:#2A313B}
 .an.blue{color:#8FB0FF;background:#12171F;border-color:#2A313B}
 .an.violet{color:#D3D9E3;background:#12171F;border-color:#2A313B}
+/* ===== 首屏标题统一为首页风格 ===== */
+.hero.hero2{background:linear-gradient(180deg,rgba(18,23,31,0.0) 60%,#12171F 94%),radial-gradient(95% 86% at 50% 54%,rgba(23,35,60,0.42) 0%,rgba(23,29,38,0.26) 44%,rgba(18,23,31,0.1) 72%,rgba(18,23,31,0.0) 100%),#12171F}
+.hh-center .eyebrow{box-shadow:0 8px 20px -12px rgba(10,12,20,0.6)}
+.hero .hh-center h1{color:#E9ECF2}
+.hero .hh-center h1 .ln.blue{color:#8FB0FF}
+.hh-center .lead{color:#D3D9E3}
+.hh-center .lead b{color:#E9ECF2}
+.hh-center .meta-row{color:#A7AFBD}
+.hh-center .meta-row span::before{background:#17233C}
 }

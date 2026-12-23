@@ -20,4 +20,10 @@ body{background:#0E131A;color:#E9ECF2}
 .nav a.on{color:#8FB0FF}
 .top-dl{background:#2A62E8;box-shadow:0 2px 6px -1px rgba(4,20,20,0.28),0 8px 18px -8px rgba(13,20,20,0.55)}
 .top-dl:hover{background:#2A62E8;box-shadow:0 3px 8px -1px rgba(4,20,20,0.3),0 12px 24px -8px rgba(13,20,20,0.6)}
+/* ===== 标题统一为首页风格 ===== */
+body{background:radial-gradient(95% 560px at 50% 40px,rgba(23,35,60,0.42) 0%,rgba(23,29,38,0.24) 44%,rgba(18,23,31,0.08) 72%,rgba(18,23,31,0.0) 100%),#12171F}
+.kicker{box-shadow:0 8px 20px -12px rgba(10,12,20,0.6)}
+.hd h1{color:#E9ECF2}
+.hd h1 .blue{color:#8FB0FF}
+.hd p{color:#D3D9E3}
 }

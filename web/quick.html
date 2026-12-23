@@ -1188,7 +1188,22 @@ html.js .rev.in{opacity:1;transform:none}
   .duoMini.pane::-webkit-scrollbar,.duoMainWrap.pane::-webkit-scrollbar{display:none}
   #showcase .duoMini.pane img,#showcase .duoMainWrap.pane img{width:600px!important;max-width:none}
   .duoMini.pane .paneVid,.duoMainWrap.pane .paneVid{width:600px;height:auto}
-}</style>
+}
+/* ===== 首屏标题统一为首页风格 ===== */
+.hero.hero2{background:linear-gradient(180deg,rgba(255,255,255,0) 60%,#FFFFFF 94%),radial-gradient(95% 86% at 50% 54%,rgba(170,211,251,.42) 0%,rgba(186,222,253,.26) 44%,rgba(232,244,255,.10) 72%,rgba(255,255,255,0) 100%),#fff;padding-top:88px;padding-bottom:40px}
+.hh-center{max-width:880px}
+.hh-center .eyebrow{display:inline-flex;align-items:center;justify-content:center;gap:8px;background:#0F1014;color:#fff;font-family:var(--sans);font-size:13px;font-weight:500;line-height:1;letter-spacing:.03em;padding:10px 16px 10px 14px;border-radius:999px;margin-bottom:30px;box-shadow:0 8px 20px -12px rgba(10,12,20,.6)}
+.hh-center .eyebrow::before{content:"★";font-size:10px;line-height:1;color:#fff}
+.hh-center .eyebrow::after{display:none}
+.hero .hh-center h1{font-family:var(--sans);font-weight:800;font-size:clamp(30px,4.2vw,56px);line-height:1.12;letter-spacing:-.03em;color:#0C0D10;margin:0 0 20px;white-space:normal;text-wrap:balance}
+.hero .hh-center h1 .ln{display:block;white-space:nowrap}
+.hero .hh-center h1 .ln.blue{color:#0D44E8}
+.hh-center .lead{font-size:17px;line-height:1.75;color:#5A606A;max-width:42em;margin:0 auto}
+.hh-center .lead b{color:#14161A;font-weight:600}
+.hh-center .meta-row{justify-content:center;gap:16px;margin-top:18px;font-family:var(--sans);font-size:13px;letter-spacing:.02em;color:#8B909A}
+.hh-center .meta-row span::before{background:#B3B8C2}
+@media (max-width:700px){.hero .hh-center h1 .ln{white-space:normal}}
+</style>
 <script>document.documentElement.classList.add('js');</script>
 <link rel="stylesheet" href="assets/dark-quick.css?v=1">
 </head>
@@ -1218,10 +1233,10 @@ html.js .rev.in{opacity:1;transform:none}
   <div class="wrap">
     <div class="hero-grid">
       <div class="hh-main hh-center">
-        <div class="eyebrow">MEMEX · LOCAL FULL-TEXT SEARCH · WINDOWS</div>
+        <div class="eyebrow">快搜窗 · 双击 Ctrl 随叫随到</div>
         <h1>
-          <span class="soft">双击 Ctrl，</span>
-          <span class="hl">一个框</span>搜完名字和正文。
+          <span class="ln">双击 Ctrl，</span>
+          <span class="ln blue">一个框搜完名字和正文。</span>
         </h1>
         <p class="lead">
           <b>快搜窗</b>是一条细带子：文件名先到，正文命中的随后补一张表，回车就打开。
@@ -1337,6 +1352,7 @@ html.js .rev.in{opacity:1;transform:none}
 .aimore{min-height:40px;display:inline-flex;align-items:center}
 .dbtn2{height:40px}
 .dc a{padding:7px 0}
+
 </style>
 
 <section class="sec qa-sec" id="faq">
