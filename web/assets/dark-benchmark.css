@@ -57,6 +57,15 @@ pre .c{color:#A7AFBD}
 .fill-bar b{color:#8FB0FF}
 .fill-key{background:#12171F;border:1px solid #2A313B;color:#E9ECF2}
 .fill-key kbd{color:#8FB0FF;background:#12171F;border:1px solid #2A313B}
+/* ===== 全站统一顶栏几何（与 index 完全一致） ===== */
+.topbar,.topbar.float{background:rgba(18,23,31,0.86)!important}
+.topbar .brand b{color:#E9ECF2!important}
+.topbar .brand-txt span,.topbar .brand-txt .sub{color:#A7AFBD!important}
+.topbar .nav a{color:#E9ECF2!important}
+.topbar .nav a:hover{color:#8FB0FF!important;background:#12171F!important}
+.topbar .nav a.on{color:#8FB0FF!important}
+.topbar .bt-dl,.js .topbar .bt-dl{background:#2A62E8!important;box-shadow:0 2px 6px -1px rgba(4,20,20,0.28),0 8px 18px -8px rgba(13,20,20,0.55)!important}
+.topbar .bt-dl:hover,.js .topbar .bt-dl:hover{background:#2A62E8!important;box-shadow:0 3px 8px -1px rgba(4,20,20,0.3),0 12px 24px -8px rgba(13,20,20,0.6)!important}
 /* CTA 按钮在深色下保持白底蓝字，避免被深色映射压暗 */
 .fill-cta .fill-btn{background:#12171F!important;color:#8FB0FF!important;border-color:#2A313B!important}
 .fill-cta .fill-btn.fill-ghost{background:rgba(18,23,31,0.12)!important;border-color:rgba(255,255,255,0.4)!important}

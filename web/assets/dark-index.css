@@ -563,4 +563,13 @@ footer{background:linear-gradient(180deg,#12171F 0%,#12171F 100%);color:#E9ECF2}
 .xbctrls button{border:1px solid #2A313B;background:#12171F;color:#E9ECF2;box-shadow:0 2px 6px rgba(16,20,20,0.06)}
 .xbctrls button:hover{background:#2A62E8}
 .xbctrls button:disabled{background:#12171F;color:#E9ECF2;border-color:#2A313B}
+/* ===== 全站统一顶栏几何（与 index 完全一致） ===== */
+.topbar,.topbar.float{background:rgba(18,23,31,0.86)!important}
+.topbar .brand b{color:#E9ECF2!important}
+.topbar .brand-txt span,.topbar .brand-txt .sub{color:#A7AFBD!important}
+.topbar .nav a{color:#E9ECF2!important}
+.topbar .nav a:hover{color:#8FB0FF!important;background:#12171F!important}
+.topbar .nav a.on{color:#8FB0FF!important}
+.topbar .bt-dl,.js .topbar .bt-dl{background:#2A62E8!important;box-shadow:0 2px 6px -1px rgba(4,20,20,0.28),0 8px 18px -8px rgba(13,20,20,0.55)!important}
+.topbar .bt-dl:hover,.js .topbar .bt-dl:hover{background:#2A62E8!important;box-shadow:0 3px 8px -1px rgba(4,20,20,0.3),0 12px 24px -8px rgba(13,20,20,0.6)!important}
 }
