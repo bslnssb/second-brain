@@ -201,7 +201,11 @@ jobs:
         run: |
           APP="dist/Memex.app/Contents/MacOS/Memex"
           mkdir -p "$RUNNER_TEMP/memex-frozen"
-          "$APP" --serve --port 8878 --data-dir "$RUNNER_TEMP/memex-frozen" > frozen.log 2>&1 &
+          # 用一份空 HOME 跑 frozen 冒烟：否则首启会自动扫 runner 的真实家目录
+          # （仓库里的示例文档等 15+ 篇），后台正文队列一直 busy，把「我们刚写进去的
+          # 1 个 txt 是否可搜」这条断言淹没在无关的 OCR 里（2026-12-23 CI 实测失败）。
+          mkdir -p "$RUNNER_TEMP/memex-home/Desktop" "$RUNNER_TEMP/memex-home/Documents" "$RUNNER_TEMP/memex-home/Downloads"
+          HOME="$RUNNER_TEMP/memex-home" "$APP" --serve --port 8878 --data-dir "$RUNNER_TEMP/memex-frozen" > frozen.log 2>&1 &
           pid=$!
           ok=0
           for i in $(seq 1 60); do
@@ -260,7 +264,7 @@ jobs:
           import urllib.request
 
           base = 'http://127.0.0.1:8878'
-          docs = os.path.join(os.environ['RUNNER_TEMP'], 'memex-smoke-docs')
+          docs = os.path.join(os.environ['RUNNER_TEMP'], 'memex-home', 'memex-smoke-docs')
           os.makedirs(docs, exist_ok=True)
           needle = 'mac_smoke_needle'
           with open(os.path.join(docs, needle + '.txt'), 'w', encoding='utf-8') as f:
@@ -278,33 +282,37 @@ jobs:
 
           out = call('/api/update', {'targets': [docs]})
           assert out.get('ok') is True, out
-          state = ''
-          for _ in range(40):
-              st = call('/api/status')
-              state = str(st.get('state') or '')
-              if state != 'busy':
+          # 不拿全局 state != busy 当完成条件：首启/后台正文队列可能还有别的目录在跑，
+          # 会把刚写入的 needle 的索引结果误判成没跑完（CI 曾因此 44s 超时红灯）。
+          # 直接轮询「文件名命中 + 正文命中 + docs>=1」，这才是本用例要验的事。
+          names = []
+          bpaths = []
+          last_state = {}
+          for _ in range(90):
+              res = call('/api/files?q=' + needle)
+              names = [str(x.get('n') or '') for x in (res.get('items') or [])]
+              body = call('/api?q=' + needle)
+              bpaths = [str(x.get('p') or '') for x in (body.get('hits') or [])]
+              env = call('/api/env')
+              ih = (env.get('info') or {}).get('index_health') or {}
+              last_state = {'ih': ih, 'state': call('/api/status').get('state')}
+              if any(needle in n for n in names) and any(needle in p for p in bpaths) \
+                      and int(ih.get('docs') or 0) >= 1:
                   break
               time.sleep(1)
-          assert state != 'busy', 'index still busy'
-          res = call('/api/files?q=' + needle)
-          names = [str(x.get('n') or '') for x in (res.get('items') or [])]
-          assert any(needle in n for n in names), names
+          assert any(needle in n for n in names), ('file name missed', last_state)
           # 只查文件名不够：M-038 的根因是 macOS 大小写敏感导致正文 index() 把
           # 所有 /Users/... 路径判成范围外，文件名索引照样能搜到，所以这里必须
           # 查正文命中 + docs 计数，才能拦住「文件名有、正文全空」的回归。
-          body = call('/api?q=' + needle)
-          bpaths = [str(x.get('p') or '') for x in (body.get('hits') or [])]
-          assert any(needle in p for p in bpaths), ('body search missed', body)
-          env = call('/api/env')
-          ih = (env.get('info') or {}).get('index_health') or {}
-          assert int(ih.get('docs') or 0) >= 1, ih
+          assert any(needle in p for p in bpaths), ('body search missed', last_state, bpaths)
+          assert int(ih.get('docs') or 0) >= 1, last_state
           print('macOS frozen search smoke OK:', names[:3], 'body hits:', bpaths[:3])
 
           # 实时索引不能只靠 /api/update 手动触发：往监听根里新建文件，
           # 等 FSEvents 自动进库，再搜回来。这个用例能抓住 watchdog 没打包、
           # FSEvents 权限被拒、监听根选错三类回归。
           watch_needle = 'mac_watch_needle_2026'
-          watch_dir = os.path.join(os.path.expanduser('~'), 'memex-watch-smoke')
+          watch_dir = os.path.join(os.environ['RUNNER_TEMP'], 'memex-home', 'memex-watch-smoke')
           os.makedirs(watch_dir, exist_ok=True)
           # 后端 READY 不等于 FSEvents observer 已经挂好；给它 5 秒再落文件。
           time.sleep(5)

@@ -690,7 +690,7 @@ def _delayed_tcc_rescan() -> None:
         _log('tcc-rescan 失败：%r' % (e,))
 
 
-def _start_backend(port: int):
+def _start_backend(port: int, headless: bool = False):
     import brain
     # macOS 用系统标题栏（左上角红黄绿）。Windows 那套自绘按钮在 WKWebView
     # 里没有 pywebview 桥，点下去只会像坏按钮；这里直接把自绘标题栏关掉。
@@ -708,11 +708,15 @@ def _start_backend(port: int):
                          name='memex-watch-boot').start()
     except Exception as e:
         _log('启动实时索引失败：%r' % (e,))
-    try:
-        threading.Thread(target=_delayed_tcc_rescan, daemon=True,
-                         name='memex-tcc-rescan').start()
-    except Exception as e:
-        _log('启动 TCC 补偿扫描失败：%r' % (e,))
+    # --serve 是 CI/排障用的纯后端：没有界面，也不该在 12 秒后替用户跑
+    # 「TCC 补偿扫描 + first_run_auto」。那会在测试刚写入 scope/索引后抢着把
+    # scope.json 覆盖成默认目录，导致 /api/update 的目标文件被判范围外（CI 红灯）。
+    if not headless:
+        try:
+            threading.Thread(target=_delayed_tcc_rescan, daemon=True,
+                             name='memex-tcc-rescan').start()
+        except Exception as e:
+            _log('启动 TCC 补偿扫描失败：%r' % (e,))
     # 桌面进程里不弹 AI 确认小窗；mac 第一版没有对应窗口。
     try:
         brain.AI_POPUP = False
@@ -2739,7 +2743,7 @@ def main(argv=None) -> int:
 
     srv = None
     try:
-        srv = _start_backend(port)
+        srv = _start_backend(port, headless=args.serve)
         try:
             # 剪贴板历史：Windows 版在 app_window 里 start_listener；mac 壳没有那段，
             # 不在这里拉起来的话「剪贴板」面板永远是空的。

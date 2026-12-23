@@ -43,6 +43,13 @@ class MacExtractEntryTest(unittest.TestCase):
         self.assertIn('_retry_stale_mac_failures()\n', src)
         self.assertIn("reason='解析失败' OR reason LIKE '这种旧格式%'", src)
 
+    def test_serve_mode_skips_delayed_tcc_rescan(self):
+        """--serve 纯后端不能 12 秒后自己触发首启/TCC 扫描，覆盖显式 scope。"""
+        src = (ROOT / 'app_mac.py').read_text(encoding='utf-8')
+        self.assertIn('def _start_backend(port: int, headless: bool = False):', src)
+        self.assertIn('headless=args.serve', src)
+        self.assertIn('if not headless:', src)
+
     @unittest.skipUnless(sys.platform == 'darwin', 'textutil 只在 macOS 上存在')
     def test_mac_textutil_reads_doc_rtf(self):
         import brain
